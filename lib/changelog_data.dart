@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.54',
+      title: 'Full IPTV Movies & Series Language Accordion & Focus Polish',
+      changes: [
+        'Normalized VOD |, SRS |, and IN | provider category prefixes and grouped South Indian languages (Malayalam, Tamil, Telugu, Kannada) under expandable parent folders with exact summed item counts',
+        'Added red lock icons and 4-digit Parental PIN verification before opening (18+) / ADULT categories, plus Switch to Series/Movies and Back to All filter bar pills',
+        'Upgraded IPTV Movies & Series sidebar rows and filter chips to solid #00D4FF / #06121E double-ring focus pills and poster cards to 3.5px #00D4FF border with 1.04x lift',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.53',
       title: 'Sidebar Menu Focus, Clipping & IPTV / SportsHub Count Badges',
       changes: [

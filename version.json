@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.53",
-  "build_number": "186",
-  "buildNumber": 186,
+  "version": "1.7.54",
+  "build_number": "187",
+  "buildNumber": 187,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.53+186/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.54+187/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.53+186: Fixed sidebar menu clipping, moved live channel count badge to IPTV, scoped SportsHub count to deduplicated sports channels & live events, and applied solid #00D4FF/#06121E double-ring focus pills."
+  "notes": "v1.7.54+187: Normalized IPTV VOD/Series language accordion prefixes, added exact parent item counts, red lock + PIN protection for 18+ categories, Movies/Series & Back to All pills, and uniform #00D4FF/#06121E focus pills."
 }

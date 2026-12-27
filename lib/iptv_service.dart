@@ -3406,7 +3406,10 @@ class FloxIptvDatabase {
 
   // ==================== VOD (Movies & Series) ====================
 
-  Future<List<FloxGroupCount>> queryVodGroups(String kind) async {
+  Future<List<FloxGroupCount>> queryVodGroups(
+    String kind, {
+    bool includeAdultLocked = false,
+  }) async {
     final table = kind == 'series' ? 'vod_series' : 'vod_movies';
     final db = await _getDb();
     if (db == null) {
@@ -3438,7 +3441,7 @@ class FloxIptvDatabase {
         for (final k in keys)
           FloxGroupCount(name: disp[k]!, count: map[k]!),
       ];
-      if (!ParentalControlService.instance.isAdultUnlocked) {
+      if (!includeAdultLocked && !ParentalControlService.instance.isAdultUnlocked) {
         return groups
             .where((g) => !ParentalControlService.instance.isAdultIptvText(g.name))
             .toList();
@@ -3459,7 +3462,7 @@ class FloxIptvDatabase {
               count: (r['cnt'] as num?)?.toInt() ?? 0,
             ))
         .toList();
-    if (!ParentalControlService.instance.isAdultUnlocked) {
+    if (!includeAdultLocked && !ParentalControlService.instance.isAdultUnlocked) {
       return groups
           .where((g) => !ParentalControlService.instance.isAdultIptvText(g.name))
           .toList();

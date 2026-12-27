@@ -45,7 +45,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   static const int _gridColumns = 5;
   static const double _sidebarRowHeight = 42.0;
   static const double _categoriesHeaderHeight = 26.0;
-  static const int _filterChipCount = 9; // Sort, Genre, Year, Rating, Language, Reset, Search, Ratings, Text
+
+  bool get _hasBackToAllChip =>
+      _selectedGroup != 'All' || _filterMode != 'all';
+  int get _activeFilterChipCount => _hasBackToAllChip ? 11 : 10;
 
   static const List<({String id, String label})> _sortOptions = [
     (id: 'recent', label: 'Recently added'),
@@ -137,16 +140,25 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     String raw,
   ) {
     var clean = raw.trim();
-    // Strip redundant leading "VOD | ", "VOD - ", "VOD: ", "VOD / " prefix
-    // so top-level groups become real regions/languages instead of one giant VOD folder.
-    final vodPrefixRx = RegExp(
-      r'^VOD\s*(?:\||:|—|–|-|/)\s*',
+    // Strip redundant leading "VOD |", "SRS |", "IN |" prefixes (including
+    // chained prefixes like "VOD | IN | ...") so sub-categories group cleanly
+    // under real language/region parent folders.
+    final providerPrefixRx = RegExp(
+      r'^(?:VOD|SRS|IN)\s*(?:\||:|—|–|-|/)\s*',
       caseSensitive: false,
     );
-    clean = clean.replaceFirst(vodPrefixRx, '').trim();
+    while (providerPrefixRx.hasMatch(clean)) {
+      final stripped = clean.replaceFirst(providerPrefixRx, '').trim();
+      if (stripped.isEmpty) break;
+      clean = stripped;
+    }
     if (clean.isEmpty) {
       clean = raw.trim();
     }
+
+    String pref;
+    String sub;
+    bool hasDelimiter = false;
     // Split on mixed delimiters ("|", " - ", ":") while preserving hyphenated
     // tokens like "MULTI-LANG" or "SCI-FI".
     final delimMatch =
@@ -154,13 +166,34 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     if (delimMatch != null &&
         delimMatch.start > 0 &&
         delimMatch.end < clean.length) {
-      final pref = clean.substring(0, delimMatch.start).trim();
-      final sub = clean.substring(delimMatch.end).trim();
+      pref = clean.substring(0, delimMatch.start).trim();
+      sub = clean.substring(delimMatch.end).trim();
       if (pref.isNotEmpty && sub.isNotEmpty) {
-        return (prefix: pref, subLabel: sub, hasDelimiter: true);
+        hasDelimiter = true;
+      } else {
+        pref = clean;
+        sub = clean;
       }
+    } else {
+      pref = clean;
+      sub = clean;
     }
-    return (prefix: clean, subLabel: clean, hasDelimiter: false);
+
+    final upperPref = pref.toUpperCase();
+    if (upperPref == 'MALAYALAM' ||
+        upperPref == 'TAMIL' ||
+        upperPref == 'TELUGU' ||
+        upperPref == 'KANNADA') {
+      final langTitle =
+          pref[0].toUpperCase() + pref.substring(1).toLowerCase();
+      return (
+        prefix: 'SOUTH INDIAN',
+        subLabel: hasDelimiter ? '$langTitle • $sub' : langTitle,
+        hasDelimiter: true,
+      );
+    }
+
+    return (prefix: pref, subLabel: sub, hasDelimiter: hasDelimiter);
   }
 
   static bool _isAdultCategory(String name) {
@@ -217,11 +250,13 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       } else {
         final expanded = _expandedPrefixes.contains(key);
         final subCats = [for (final c in children) c.group];
+        final totalItemCount =
+            children.fold<int>(0, (sum, c) => sum + c.group.count);
         out.add(
           _VodSidebarEntry(
             label: prefLabel,
             groupQuery: '__PREFIX__:$prefLabel',
-            count: children.length,
+            count: totalItemCount,
             isAdult: isAdult,
             isPrefixGroup: true,
             isExpanded: expanded,
@@ -337,7 +372,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     final targetSeq = seq ?? _loadSeq;
     final db = FloxIptvDatabase.instance;
     final results = await Future.wait([
-      db.queryVodGroups(_kind),
+      db.queryVodGroups(
+        _kind,
+        includeAdultLocked: !ParentalControlService.instance.isKidProfile,
+      ),
       db.getFavoriteIds(_kind),
     ]);
     if (!mounted || targetSeq != _loadSeq) return;
@@ -559,12 +597,27 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     _reloadItems(resetOffset: true);
   }
 
-  void _activateSidebarIndex(int index) {
+  Future<void> _activateSidebarIndex(int index) async {
     if (index < 0 || index >= _sidebarCount) return;
     if (index == 0) {
       _enterSearchEditing();
       return;
     }
+    if (index >= 5) {
+      final entryIdx = index - 5;
+      if (entryIdx >= 0 && entryIdx < _sidebarEntries.length) {
+        final entry = _sidebarEntries[entryIdx];
+        if (entry.isAdult && !ParentalControlService.instance.isAdultUnlocked) {
+          final ok = await ParentalControlService.instance.ensureParentalAccess(
+            context,
+            isAdultFlag: true,
+            group: entry.label,
+          );
+          if (!ok || !mounted) return;
+        }
+      }
+    }
+    if (!mounted) return;
     setState(() {
       if (index == 1) {
         _selectedSidebarIndex = index;
@@ -1003,6 +1056,30 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         );
         if (mounted) setState(() {});
         break;
+      case 9: // Movies / Series Mode Toggle
+        setState(() {
+          _kind = _kind == 'movie' ? 'series' : 'movie';
+          _filterMode = 'all';
+          _selectedGroup = 'All';
+          _expandedPrefixes.clear();
+          _carouselItemsCache.clear();
+          _selectedSidebarIndex = 1;
+          _focusedSidebarIndex = 1;
+          _focusedGridIndex = 0;
+        });
+        await _loadInitial();
+        break;
+      case 10: // Back to All
+        setState(() {
+          _filterMode = 'all';
+          _selectedGroup = 'All';
+          _selectedSidebarIndex = 1;
+          _focusedSidebarIndex = 1;
+          _focusedGridIndex = 0;
+          _focusedFilterIndex = 0;
+        });
+        await _reloadItems(resetOffset: true);
+        break;
     }
     if (mounted && !_isEditingSearch) {
       _requestRootFocus();
@@ -1076,7 +1153,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           return KeyEventResult.handled;
         }
         if (isArrowRight) {
-          if (_focusedFilterIndex < _filterChipCount - 1) {
+          if (_focusedFilterIndex < _activeFilterChipCount - 1) {
             setState(() => _focusedFilterIndex++);
           }
           return KeyEventResult.handled;
@@ -1679,6 +1756,17 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         active: FloxExtendedSettingsStore.appFontSize != 10,
         icon: Icons.format_size_rounded,
       ),
+      (
+        label: _kind == 'movie' ? 'Switch to Series' : 'Switch to Movies',
+        active: false,
+        icon: _kind == 'movie' ? Icons.tv_rounded : Icons.movie_outlined,
+      ),
+      if (_hasBackToAllChip)
+        (
+          label: 'Back to All',
+          active: true,
+          icon: Icons.arrow_back_rounded,
+        ),
     ];
 
     return ExcludeFocus(
@@ -2152,7 +2240,32 @@ class _VodFilterChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const cyan = Color(0xFF00E5FF);
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[
+          Icon(
+            icon,
+            size: 14,
+            color: focused
+                ? kFloxTvInvertedText
+                : (active ? kFloxTvAccent : Colors.white70),
+          ),
+          const SizedBox(width: 6),
+        ],
+        Text(
+          label,
+          style: TextStyle(
+            color: focused
+                ? kFloxTvInvertedText
+                : (active ? Colors.white : Colors.white70),
+            fontSize: 12,
+            fontWeight: focused || active ? FontWeight.w800 : FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -2162,43 +2275,35 @@ class _VodFilterChip extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
           decoration: BoxDecoration(
+            gradient: focused ? kTvFocusGradient : null,
             color: focused
-                ? cyan.withValues(alpha: 0.24)
+                ? kFloxTvFocusFill
                 : active
                     ? const Color(0xFF0E2A38)
                     : Colors.white.withValues(alpha: 0.06),
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
               color: focused
-                  ? cyan
+                  ? kFloxTvAccent
                   : active
-                      ? cyan.withValues(alpha: 0.5)
+                      ? kFloxTvAccent.withValues(alpha: 0.5)
                       : Colors.white12,
-              width: focused ? 2.2 : 1.0,
+              width: focused ? 2.0 : 1.0,
             ),
+            boxShadow: focused ? kFloxTvDoubleRingShadows : null,
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[
-                Icon(
-                  icon,
-                  size: 14,
-                  color: focused || active ? cyan : Colors.white70,
-                ),
-                const SizedBox(width: 6),
-              ],
-              Text(
-                label,
-                style: TextStyle(
-                  color: focused || active ? Colors.white : Colors.white70,
-                  fontSize: 12,
-                  fontWeight:
-                      focused || active ? FontWeight.w800 : FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
+          child: focused
+              ? IconTheme.merge(
+                  data: const IconThemeData(color: kFloxTvInvertedText),
+                  child: DefaultTextStyle.merge(
+                    style: const TextStyle(
+                      color: kFloxTvInvertedText,
+                      fontWeight: FontWeight.w800,
+                    ),
+                    child: content,
+                  ),
+                )
+              : content,
         ),
       ),
     );
@@ -2256,7 +2361,74 @@ class _BrowserSidebarRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const cyan = Color(0xFF00D4FF);
+    final rowContent = Row(
+      children: [
+        Icon(
+          icon,
+          size: 16,
+          color: focused
+              ? kFloxTvInvertedText
+              : (selected ? kFloxTvAccent : Colors.white60),
+        ),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: focused
+                  ? kFloxTvInvertedText
+                  : (selected ? Colors.white : Colors.white70),
+              fontSize: 13,
+              fontWeight:
+                  focused || selected ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+        ),
+        if (selected && !focused) ...[
+          Container(
+            width: 6,
+            height: 6,
+            margin: const EdgeInsets.only(right: 6),
+            decoration: const BoxDecoration(
+              color: kFloxTvAccent,
+              shape: BoxShape.circle,
+            ),
+          ),
+        ],
+        if (isAdultLocked && !ParentalControlService.instance.isAdultUnlocked) ...[
+          const Padding(
+            padding: EdgeInsets.only(right: 4),
+            child: Icon(
+              Icons.lock_rounded,
+              size: 13,
+              color: Color(0xFFEF4444),
+            ),
+          ),
+        ],
+        if (countText != null)
+          Text(
+            countText!,
+            style: TextStyle(
+              color: focused ? kFloxTvInvertedText : Colors.white54,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        if (trailingIcon != null) ...[
+          const SizedBox(width: 4),
+          Icon(
+            trailingIcon,
+            size: 16,
+            color: focused
+                ? kFloxTvInvertedText
+                : (selected ? kFloxTvAccent : Colors.white54),
+          ),
+        ],
+      ],
+    );
+
     return Padding(
       padding: EdgeInsets.only(bottom: 4, left: indent ? 14 : 0),
       child: GestureDetector(
@@ -2269,91 +2441,35 @@ class _BrowserSidebarRow extends StatelessWidget {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             decoration: BoxDecoration(
+              gradient: focused ? kTvFocusGradient : null,
               color: focused
-                  ? const Color(0x2400D4FF)
+                  ? kFloxTvFocusFill
                   : selected
                       ? const Color(0xFF0E2A38)
                       : Colors.transparent,
               borderRadius: BorderRadius.circular(8),
               border: Border.all(
                 color: focused
-                    ? cyan
+                    ? kFloxTvAccent
                     : selected
-                        ? cyan.withValues(alpha: 0.35)
+                        ? kFloxTvAccent.withValues(alpha: 0.35)
                         : Colors.transparent,
-                width: focused ? 2.5 : 1.0,
+                width: focused ? 2.0 : 1.0,
               ),
-              boxShadow: focused
-                  ? const [
-                      BoxShadow(
-                        color: Color(0x6600D4FF),
-                        blurRadius: 12,
-                        spreadRadius: 1,
+              boxShadow: focused ? kFloxTvDoubleRingShadows : const [],
+            ),
+            child: focused
+                ? IconTheme.merge(
+                    data: const IconThemeData(color: kFloxTvInvertedText),
+                    child: DefaultTextStyle.merge(
+                      style: const TextStyle(
+                        color: kFloxTvInvertedText,
+                        fontWeight: FontWeight.w700,
                       ),
-                    ]
-                  : const [],
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  icon,
-                  size: 16,
-                  color: focused || selected ? cyan : Colors.white60,
-                ),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: focused || selected ? Colors.white : Colors.white70,
-                      fontSize: 13,
-                      fontWeight:
-                          focused || selected ? FontWeight.w700 : FontWeight.w500,
+                      child: rowContent,
                     ),
-                  ),
-                ),
-                if (selected && !focused) ...[
-                  Container(
-                    width: 6,
-                    height: 6,
-                    margin: const EdgeInsets.only(right: 6),
-                    decoration: const BoxDecoration(
-                      color: cyan,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ],
-                if (isAdultLocked) ...[
-                  const Padding(
-                    padding: EdgeInsets.only(right: 4),
-                    child: Icon(
-                      Icons.lock_outline_rounded,
-                      size: 13,
-                      color: Color(0xFFFBBF24),
-                    ),
-                  ),
-                ],
-                if (countText != null)
-                  Text(
-                    countText!,
-                    style: TextStyle(
-                      color: focused ? Colors.white : Colors.white54,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                if (trailingIcon != null) ...[
-                  const SizedBox(width: 4),
-                  Icon(
-                    trailingIcon,
-                    size: 16,
-                    color: focused || selected ? cyan : Colors.white54,
-                  ),
-                ],
-              ],
-            ),
+                  )
+                : rowContent,
           ),
         ),
       ),
@@ -2384,22 +2500,22 @@ class _BrowserPosterCard extends StatelessWidget {
       onTap: onTap,
       onLongPress: onLongPress,
       child: AnimatedScale(
-        scale: focused ? 1.03 : 1.0,
+        scale: focused ? 1.04 : 1.0,
         duration: const Duration(milliseconds: 120),
         child: Container(
           decoration: BoxDecoration(
-            color: focused ? const Color(0x2400D4FF) : const Color(0xFF131B2E),
+            color: const Color(0xFF131B2E),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
               color: focused ? cyan : Colors.white.withValues(alpha: 0.1),
-              width: focused ? 2.5 : 1.0,
+              width: focused ? 3.5 : 1.0,
             ),
             boxShadow: focused
                 ? const [
                     BoxShadow(
-                      color: Color(0x6600D4FF),
-                      blurRadius: 12,
-                      spreadRadius: 1,
+                      color: Color(0x8C00D4FF),
+                      blurRadius: 16,
+                      spreadRadius: 2,
                     ),
                   ]
                 : const [],
