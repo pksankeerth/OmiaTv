@@ -13,6 +13,13 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.61',
+      title: 'Cleanup: Remove 5 Unused Legacy Screen Files',
+      changes: [
+        'Removed 5 confirmed unused legacy files (movies_screen.dart, series_screen.dart, my_media_screen.dart, flox_iptv_app_rail.dart, flox_recordings_screen.dart) with zero behavior or UI changes',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.60',
       title: 'Stabilization HotFix: Fire TV Crashes, Explore Speed, Source Priority & Playback Smoothness',
       changes: [

@@ -2,7 +2,7 @@ name: flox
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 1.7.60+193
+version: 1.7.61+194
 
 environment:
   sdk: ^3.14.0
