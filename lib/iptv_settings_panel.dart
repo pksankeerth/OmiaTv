@@ -1510,13 +1510,24 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Live TV = $dispLive  •  Movies = $dispVod  •  Series = $dispSeries  •  TV Programs = $dispProg',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: FloxTypography.bodyTitleSize,
-                          fontWeight: FontWeight.w700,
-                        ),
+                      FutureBuilder<int>(
+                        future: Future.wait([
+                          FloxIptvDatabase.instance.queryVodGroups('movie'),
+                          FloxIptvDatabase.instance.queryVodGroups('series'),
+                        ]).then((res) => res[0].length + res[1].length),
+                        builder: (_, snap) {
+                          final catPart = snap.hasData
+                              ? 'Categories: ${snap.data}  •  '
+                              : '';
+                          return Text(
+                            '${catPart}Live TV: $dispLive  •  Movies: $dispVod  •  Series: $dispSeries  •  Programs: $dispProg',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: FloxTypography.bodyTitleSize,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          );
+                        },
                       ),
                       const SizedBox(height: 4),
                       Text(

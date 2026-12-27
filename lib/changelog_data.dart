@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.58',
+      title: 'Button-Based IPTV Language Accordion & Catalog Parity Counts',
+      changes: [
+        'Rebuilt the IPTV Movies & Series category sidebar into a button-based expandable language accordion (28% width, #0D1B30 / #1E3454 rounded pills, left expand/collapse chevrons, uppercase parent labels, right-aligned count badges, red 18+ lock icons, and #00D4FF / #06121E double-ring focus)',
+        'Added explicit Refresh Catalog action with non-blocking download progress banner, Back to Carousels pill, and exact catalog parity bar (Categories, Movies, Series, Last Synced) in both Movies & Series and Settings -> Playlists / Sources',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.57',
       title: 'Explore Segmented Pill Tab Bar & Top-First D-Pad Navigation',
       changes: [
