@@ -458,7 +458,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || isMenuOpen || selectedMenuIndex != 1) return;
-        if (_heroPlayNode.canRequestFocus) {
+        if (_heroPlayNode.canRequestFocus && _heroPlayNode.context != null) {
           _heroPlayNode.requestFocus();
         } else {
           _moveUpToTopNav();
@@ -505,11 +505,15 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     _activeHomeItemIndex = 0;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || isMenuOpen || selectedMenuIndex != 1) return;
-      if (heroItems.isNotEmpty && _heroPlayNode.canRequestFocus) {
+      if (heroItems.isNotEmpty &&
+          _heroPlayNode.canRequestFocus &&
+          _heroPlayNode.context != null) {
         _heroPlayNode.requestFocus();
-      } else if (_firstCatalogCardNode.canRequestFocus) {
+      } else if (_firstCatalogCardNode.canRequestFocus &&
+          _firstCatalogCardNode.context != null) {
         _firstCatalogCardNode.requestFocus();
-      } else if (_homeMenuPillNode.canRequestFocus) {
+      } else if (_homeMenuPillNode.canRequestFocus &&
+          _homeMenuPillNode.context != null) {
         _homeMenuPillNode.requestFocus();
       }
     });
@@ -745,9 +749,12 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     await loadCinemetaCatalogs();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || isMenuOpen || selectedMenuIndex != 1) return;
-      if (heroItems.isNotEmpty && _heroPlayNode.canRequestFocus) {
+      if (heroItems.isNotEmpty &&
+          _heroPlayNode.canRequestFocus &&
+          _heroPlayNode.context != null) {
         _heroPlayNode.requestFocus();
-      } else if (_homeMenuPillNode.canRequestFocus) {
+      } else if (_homeMenuPillNode.canRequestFocus &&
+          _homeMenuPillNode.context != null) {
         _homeMenuPillNode.requestFocus();
       }
     });
@@ -2105,11 +2112,13 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                                             return;
                                           }
                                           if (heroItems.isNotEmpty &&
-                                              _heroPlayNode
-                                                  .canRequestFocus) {
+                                              _heroPlayNode.canRequestFocus &&
+                                              _heroPlayNode.context != null) {
                                             _heroPlayNode.requestFocus();
                                           } else if (_homeMenuPillNode
-                                              .canRequestFocus) {
+                                                  .canRequestFocus &&
+                                              _homeMenuPillNode.context !=
+                                                  null) {
                                             _homeMenuPillNode.requestFocus();
                                           }
                                         });

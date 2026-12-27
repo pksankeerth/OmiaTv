@@ -742,7 +742,7 @@ class _FloxMetadataPaneState extends State<FloxMetadataPane> {
     );
     if (returnNode != null && returnNode.canRequestFocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (returnNode.canRequestFocus) returnNode.requestFocus();
+        if (mounted && returnNode.canRequestFocus && returnNode.context != null) returnNode.requestFocus();
       });
     }
     if (picked != null && mounted) {
@@ -892,7 +892,7 @@ class _FloxMetadataPaneState extends State<FloxMetadataPane> {
     if (!_inMetadataDetail) return;
     setState(() => _inMetadataDetail = false);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_entryMetaFocus.canRequestFocus) {
+      if (mounted && _entryMetaFocus.canRequestFocus && _entryMetaFocus.context != null) {
         _entryMetaFocus.requestFocus();
       }
     });
@@ -928,7 +928,7 @@ class _FloxMetadataPaneState extends State<FloxMetadataPane> {
               onTap: () {
                 setState(() => _inMetadataDetail = true);
                 WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (_detailBackFocus.canRequestFocus) {
+                  if (mounted && _detailBackFocus.canRequestFocus && _detailBackFocus.context != null) {
                     _detailBackFocus.requestFocus();
                   }
                 });
@@ -1443,7 +1443,7 @@ class _FloxAppearancePaneState extends State<FloxAppearancePane> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final target = from == 'advanced' ? _advancedRowFocus : _activeLookFocus;
-      if (target.canRequestFocus) target.requestFocus();
+      if (mounted && target.canRequestFocus && target.context != null) target.requestFocus();
     });
     return true;
   }
@@ -2493,7 +2493,7 @@ class _FloxPlaybackPaneState extends State<FloxPlaybackPane> {
           'audio' => _hubAudioFocus,
           _ => _hubSubtitlesFocus,
         };
-        if (target.canRequestFocus) target.requestFocus();
+        if (mounted && target.canRequestFocus && target.context != null) target.requestFocus();
       });
       return true;
     }

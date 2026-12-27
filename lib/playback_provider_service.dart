@@ -2235,10 +2235,62 @@ class FloxPlaybackProviderService {
     return 0;
   }
 
-  /// Strict Source Priority Hierarchy:
-  /// Tier 1 (0): Cached Real-Debrid (RD/RD+) and TorBox (TB/TB+)
-  /// Tier 2 (1..3): FlixStreams (1) -> Easynews (2) -> HDHub (3)
-  /// Tier 3 (4): Remaining External Add-ons (sorted dynamically by stream count desc)
+  /// Returns a clean canonical display name for stream add-on/provider rows so
+  /// aliases like `FlixStreams | External HLS` / `Flix-Streams` or
+  /// `EasyNews` / `Easynews` never appear as duplicate rows.
+  static String canonicalSourceProviderName(
+    String rawName, {
+    String addonName = '',
+    String trackerName = '',
+    String sourceCategory = '',
+    bool isCachedDebrid = false,
+  }) {
+    final trimmed = rawName.trim();
+    final combined = '$trimmed $addonName $trackerName'.toLowerCase();
+    final cat = sourceCategory.trim().toUpperCase();
+
+    if (cat == 'RD' ||
+        combined.contains('real-debrid') ||
+        combined.contains('realdebrid') ||
+        trimmed.toUpperCase() == 'RD' ||
+        trimmed.toUpperCase() == 'RD+') {
+      return 'Real-Debrid';
+    }
+    if (cat == 'TB' ||
+        combined.contains('torbox') ||
+        trimmed.toUpperCase() == 'TB' ||
+        trimmed.toUpperCase() == 'TB+') {
+      return 'TorBox';
+    }
+    if (cat == 'AD' || combined.contains('alldebrid')) {
+      return 'AllDebrid';
+    }
+    if (cat == 'PM' || combined.contains('premiumize')) {
+      return 'Premiumize';
+    }
+    if (combined.contains('flixstreams') || combined.contains('flix-streams')) {
+      return 'Flix-Streams';
+    }
+    if (combined.contains('easynews')) {
+      return 'Easynews';
+    }
+    if (combined.contains('hdhub')) {
+      return 'HDHub';
+    }
+    if (trimmed.contains('|')) {
+      final head = trimmed.split('|').first.trim();
+      if (head.isNotEmpty) return head;
+    }
+    return trimmed.isNotEmpty
+        ? trimmed
+        : (addonName.trim().isNotEmpty ? addonName.trim() : 'External');
+  }
+
+  /// Strict 3-Tier Source Priority Hierarchy:
+  /// Tier 1 (0): Debrid API (Real-Debrid / TorBox / Cloud / AllDebrid / Premiumize)
+  ///             — cached/instant sorted first, then 4K > 1080p > 720p
+  /// Tier 2 (1): External Add-ons (grouped by canonical add-on name, most streams first)
+  /// Tier 3 (2): Public / IPTV VOD
   static int sourcePriorityTierForMetadata({
     required String providerName,
     String addonName = '',
@@ -2252,30 +2304,60 @@ class FloxPlaybackProviderService {
         '$providerName $addonName $trackerName ${qualityBadges.join(' ')}'
             .toUpperCase();
 
-    final isRdOrTb = cat == 'RD' ||
+    final isDebridApi = isCachedDebrid ||
+        cat == 'RD' ||
         cat == 'TB' ||
+        cat == 'AD' ||
+        cat == 'PM' ||
+        cat == 'CLOUD' ||
         upper.contains('RD+') ||
         upper.contains('TB+') ||
+        upper.contains('AD+') ||
+        upper.contains('PM+') ||
         upper.contains('REAL-DEBRID') ||
         upper.contains('REALDEBRID') ||
         upper.contains('TORBOX') ||
+        upper.contains('ALLDEBRID') ||
+        upper.contains('PREMIUMIZE') ||
+        upper.contains('DEBRID CLOUD') ||
+        upper.contains('[CLOUD]') ||
         upper.contains('(RD)') ||
         upper.contains('(TB)');
 
-    final hasExplicitCachedMarker = isCachedDebrid ||
-        upper.contains('RD+') ||
-        upper.contains('TB+') ||
-        upper.contains('CACHED') ||
-        upper.contains('INSTANT') ||
-        upper.contains('CLOUD');
-
-    if (isRdOrTb && hasExplicitCachedMarker) {
-      return 0; // Tier 1: Cached RD / TB
+    if (isDebridApi) {
+      return 0; // Tier 1: Debrid API (Real-Debrid / TorBox / Cloud)
     }
-    if (upper.contains('FLIXSTREAMS')) return 1; // Tier 2.1
-    if (upper.contains('EASYNEWS')) return 2; // Tier 2.2
-    if (upper.contains('HDHUB')) return 3; // Tier 2.3
-    return 4; // Tier 3: Remaining External Add-ons
+
+    final isPublicOrIptvVod = cat == 'IPTV' ||
+        cat == 'VOD' ||
+        cat == 'XTREAM' ||
+        cat == 'PUBLIC' ||
+        cat == 'P2P' ||
+        cat == 'TORRENT' ||
+        upper.contains('IPTV') ||
+        upper.contains('XTREAM') ||
+        upper.contains('M3U') ||
+        upper.contains('PUBLIC') ||
+        upper.contains('THEPIRATEBAY') ||
+        upper.contains('APIBAY') ||
+        upper.contains('KNABEN') ||
+        upper.contains('SOLIDTORRENTS') ||
+        upper.contains('THERARBG') ||
+        upper.contains('RARBG') ||
+        upper.contains('1337X') ||
+        upper.contains('NYAA') ||
+        upper.contains('YTS') ||
+        upper.contains('EZTV');
+
+    if (isPublicOrIptvVod &&
+        !upper.contains('FLIXSTREAMS') &&
+        !upper.contains('FLIX-STREAMS') &&
+        !upper.contains('EASYNEWS') &&
+        !upper.contains('HDHUB')) {
+      return 2; // Tier 3: Public / IPTV VOD
+    }
+
+    return 1; // Tier 2: External Add-ons (Flix-Streams, Easynews, etc.)
   }
 
   static void sortUnifiedStreamCandidates(
@@ -2284,8 +2366,14 @@ class FloxPlaybackProviderService {
     if (items.length <= 1) return;
     final providerCounts = <String, int>{};
     for (final c in items) {
-      providerCounts[c.providerName] =
-          (providerCounts[c.providerName] ?? 0) + 1;
+      final key = canonicalSourceProviderName(
+        c.providerName,
+        addonName: c.addonName,
+        trackerName: c.trackerName,
+        sourceCategory: c.sourceCategory,
+        isCachedDebrid: c.isCachedDebrid,
+      ).toLowerCase();
+      providerCounts[key] = (providerCounts[key] ?? 0) + 1;
     }
 
     items.sort((a, b) {
@@ -2313,40 +2401,80 @@ class FloxPlaybackProviderService {
       final tierCmp = aTier.compareTo(bTier);
       if (tierCmp != 0) return tierCmp;
 
-      // Tier 3: Remaining External Add-ons sorted dynamically by available stream count (descending).
-      if (aTier == 4) {
-        final aCount = providerCounts[a.providerName] ?? 0;
-        final bCount = providerCounts[b.providerName] ?? 0;
-        final cntCmp = bCount.compareTo(aCount);
-        if (cntCmp != 0) return cntCmp;
+      // Tier 1 (Debrid API): cached/instant first, then 4K > 1080p > 720p.
+      if (aTier == 0) {
+        final aCached = a.isCachedDebrid ||
+                aText.toUpperCase().contains('RD+') ||
+                aText.toUpperCase().contains('TB+') ||
+                aText.toUpperCase().contains('CACHED') ||
+                aText.toUpperCase().contains('INSTANT')
+            ? 1
+            : 0;
+        final bCached = b.isCachedDebrid ||
+                bText.toUpperCase().contains('RD+') ||
+                bText.toUpperCase().contains('TB+') ||
+                bText.toUpperCase().contains('CACHED') ||
+                bText.toUpperCase().contains('INSTANT')
+            ? 1
+            : 0;
+        if (aCached != bCached) return bCached.compareTo(aCached);
+
+        final resCmp =
+            resolutionRankOf(bText).compareTo(resolutionRankOf(aText));
+        if (resCmp != 0) return resCmp;
+
+        final aPref = defaultPreferenceRank(aText, subtitles: a.inlineSubtitles);
+        final bPref = defaultPreferenceRank(bText, subtitles: b.inlineSubtitles);
+        final prefCmp = bPref.compareTo(aPref);
+        if (prefCmp != 0) return prefCmp;
+
+        final aDirect = a.url.startsWith('http') ? 1 : 0;
+        final bDirect = b.url.startsWith('http') ? 1 : 0;
+        if (aDirect != bDirect) return bDirect.compareTo(aDirect);
+
+        final sizeCmp = b.sizeBytes.compareTo(a.sizeBytes);
+        if (sizeCmp != 0) return sizeCmp;
+        return b.score.compareTo(a.score);
       }
 
-      // Intra-Tier Sort:
-      // 1) Default "4K | EN Audio | EN Subtitles" preference score (inline subtitles only)
+      // Tier 2 (External Add-ons) & Tier 3 (Public / IPTV VOD):
+      // Group strictly by canonical add-on name ordered by most streams first.
+      final aGroup = canonicalSourceProviderName(
+        a.providerName,
+        addonName: a.addonName,
+        trackerName: a.trackerName,
+        sourceCategory: a.sourceCategory,
+        isCachedDebrid: a.isCachedDebrid,
+      ).toLowerCase();
+      final bGroup = canonicalSourceProviderName(
+        b.providerName,
+        addonName: b.addonName,
+        trackerName: b.trackerName,
+        sourceCategory: b.sourceCategory,
+        isCachedDebrid: b.isCachedDebrid,
+      ).toLowerCase();
+      if (aGroup != bGroup) {
+        final aCount = providerCounts[aGroup] ?? 0;
+        final bCount = providerCounts[bGroup] ?? 0;
+        final cntCmp = bCount.compareTo(aCount);
+        if (cntCmp != 0) return cntCmp;
+        final nameCmp = aGroup.compareTo(bGroup);
+        if (nameCmp != 0) return nameCmp;
+      }
+
+      // Intra-group sort: preference rank -> direct -> resolution -> size -> seeders.
       final aPref = defaultPreferenceRank(aText, subtitles: a.inlineSubtitles);
       final bPref = defaultPreferenceRank(bText, subtitles: b.inlineSubtitles);
       final prefCmp = bPref.compareTo(aPref);
       if (prefCmp != 0) return prefCmp;
 
-      // Explicit EN audio tie-breaker within same preference tier
-      final aExpEn = hasExplicitEnglishAudio(aText) ? 1 : 0;
-      final bExpEn = hasExplicitEnglishAudio(bText) ? 1 : 0;
-      if (aExpEn != bExpEn) return bExpEn.compareTo(aExpEn);
-
-      // 2) Cached / direct playable status
-      final aCached = a.isCachedDebrid ? 1 : 0;
-      final bCached = b.isCachedDebrid ? 1 : 0;
-      if (aCached != bCached) return bCached.compareTo(aCached);
-
       final aDirect = a.url.startsWith('http') ? 1 : 0;
       final bDirect = b.url.startsWith('http') ? 1 : 0;
       if (aDirect != bDirect) return bDirect.compareTo(aDirect);
 
-      // 3) Resolution (4K -> 1080p -> 720p -> SD)
       final resCmp = resolutionRankOf(bText).compareTo(resolutionRankOf(aText));
       if (resCmp != 0) return resCmp;
 
-      // 4) Size / bitrate & seeders
       final sizeCmp = b.sizeBytes.compareTo(a.sizeBytes);
       if (sizeCmp != 0) return sizeCmp;
 

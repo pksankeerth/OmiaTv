@@ -13,6 +13,17 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.60',
+      title: 'Stabilization HotFix: Fire TV Crashes, Explore Speed, Source Priority & Playback Smoothness',
+      changes: [
+        'Guarded remaining post-frame FocusNode.requestFocus() calls across screens with mounted && canRequestFocus && context != null checks to prevent Fire TV crashes on unmounted nodes',
+        'Moved cached IPTV catalog entry hydration and large (>16 KB) JSON cache decoding into background isolates via compute() to reduce main-thread spikes and OOM risk on Fire TV Stick',
+        'Debounced both local SQLite and network Search queries by 350ms (matching Discover at 350ms), wrapped Explore segmented tab bar, Search tab row, and Search cards in RepaintBoundary with ValueNotifier-driven focus updates, removed unfocused BoxShadows, and applied solid #00D4FF cyan fill with #06121E dark navy inverted text focus styling',
+        'Enforced strict 3-tier Sources priority ordering (Tier 1: Debrid API cached/instant first then 4K > 1080p > 720p; Tier 2: External Add-ons grouped by canonical name with most streams first; Tier 3: Public / IPTV VOD), deduplicated add-on rows/streams, and pinned Best Stream Available with Resolution/Audio/Subtitle badges above the scrollable list',
+        'Tuned Media3 VOD/Live buffering for Fire TV Stick stability, cached Audio and Subtitle track lists once per stream load for instant picker opening without full player tree rebuilds, and paused background player timers while app is inactive',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.59',
       title: 'SportsHub Multi-Provider Verified-First Ranking, Verified Only Filter & Live Stream Hotfix',
       changes: [

@@ -1841,7 +1841,7 @@ class _FloxServicesRailSectionState extends State<FloxServicesRailSection> {
       setState(() {});
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final node = _tileNodes[movingId];
-        if (mounted && node != null && node.canRequestFocus) {
+        if (mounted && node != null && node.canRequestFocus && node.context != null) {
           node.requestFocus();
         }
       });
@@ -2642,7 +2642,7 @@ class _FloxGenresRailSectionState extends State<FloxGenresRailSection> {
       setState(() {});
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final node = _tileNodes[movingId];
-        if (mounted && node != null && node.canRequestFocus) {
+        if (mounted && node != null && node.canRequestFocus && node.context != null) {
           node.requestFocus();
         }
       });

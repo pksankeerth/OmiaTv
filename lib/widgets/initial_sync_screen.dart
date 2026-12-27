@@ -103,7 +103,7 @@ class _FloxInitialSyncScreenState extends State<FloxInitialSyncScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (_preparingProfile) {
-        if (_skipFocus.canRequestFocus) {
+        if (_skipFocus.canRequestFocus && _skipFocus.context != null) {
           _skipFocus.requestFocus();
         }
         unawaited(_runProfilePrepare());
@@ -259,7 +259,7 @@ class _FloxInitialSyncScreenState extends State<FloxInitialSyncScreen> {
         _errorText = res.error;
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _retryFocus.canRequestFocus) {
+        if (mounted && _retryFocus.canRequestFocus && _retryFocus.context != null) {
           _retryFocus.requestFocus();
         }
       });

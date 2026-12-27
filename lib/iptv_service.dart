@@ -443,6 +443,16 @@ class FloxWatchHistoryItem {
 
 // Top-level isolate helpers for compute()
 
+Map<String, dynamic>? _decodeJsonMapIsolate(String raw) {
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is Map) {
+      return decoded.cast<String, dynamic>();
+    }
+  } catch (_) {}
+  return null;
+}
+
 List<Map<String, Object?>> _parseXtreamLiveSqlRowsIsolate(Map<String, Object> args) {
   final bytes = args['bytes'] as List<int>? ?? const [];
   final list = FloxIptvIngestionService.decodeJsonListStatic(bytes);
@@ -1602,7 +1612,9 @@ class FloxIptvDatabase {
       final cacheMap = <String, dynamic>{};
       if (rawCache.isNotEmpty) {
         try {
-          final decoded = jsonDecode(rawCache);
+          final decoded = rawCache.length > 16384
+              ? await compute(_decodeJsonMapIsolate, rawCache)
+              : jsonDecode(rawCache);
           if (decoded is Map) {
             cacheMap.addAll(decoded.cast<String, dynamic>());
           }
@@ -3966,7 +3978,9 @@ class FloxIptvDatabase {
         }
 
         if (rawJson.isNotEmpty) {
-          final decoded = jsonDecode(rawJson);
+          final decoded = rawJson.length > 16384
+              ? await compute(_decodeJsonMapIsolate, rawJson)
+              : jsonDecode(rawJson);
           if (decoded is Map) {
             final info = decoded['info'];
             if (info is Map) {

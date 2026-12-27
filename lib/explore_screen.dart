@@ -95,101 +95,103 @@ class _FloxExploreScreenState extends State<FloxExploreScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              padding: EdgeInsets.fromLTRB(136, topPad + 12, 28, 12),
-              decoration: BoxDecoration(
-                color: const Color(0xFF0C1220),
-                border: Border(
-                  bottom: BorderSide(
-                    color: Colors.white.withValues(alpha: 0.08),
+            RepaintBoundary(
+              child: Container(
+                padding: EdgeInsets.fromLTRB(136, topPad + 12, 28, 12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0C1220),
+                  border: Border(
+                    bottom: BorderSide(
+                      color: Colors.white.withValues(alpha: 0.08),
+                    ),
                   ),
                 ),
-              ),
-              child: Row(
-                children: [
-                  // Single Connected Segmented Pill Bar (Search | Discover)
-                  Container(
-                    width: 304,
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0B1628),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: const Color(0xFF1A2D4A),
-                        width: 1.2,
+                child: Row(
+                  children: [
+                    // Single Connected Segmented Pill Bar (Search | Discover)
+                    Container(
+                      width: 304,
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0B1628),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: const Color(0xFF1A2D4A),
+                          width: 1.2,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: FocusTraversalOrder(
+                              order: const NumericFocusOrder(0),
+                              child: _SegmentedExploreTab(
+                                focusNode: _searchTabFocus,
+                                icon: Icons.search_rounded,
+                                label: 'Search',
+                                selected: _activeTab == 0,
+                                onTap: () => _selectTab(0),
+                                onKeyEvent: (_, event) {
+                                  if (event is! KeyDownEvent) {
+                                    return KeyEventResult.ignored;
+                                  }
+                                  if (event.logicalKey ==
+                                      LogicalKeyboardKey.arrowRight) {
+                                    _selectTab(1);
+                                    safeRequestFocus(
+                                      _discoverTabFocus,
+                                      isMounted: () => mounted,
+                                    );
+                                    return KeyEventResult.handled;
+                                  }
+                                  if (event.logicalKey ==
+                                      LogicalKeyboardKey.arrowDown) {
+                                    _enterActiveTabContent();
+                                    return KeyEventResult.handled;
+                                  }
+                                  return KeyEventResult.ignored;
+                                },
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: FocusTraversalOrder(
+                              order: const NumericFocusOrder(1),
+                              child: _SegmentedExploreTab(
+                                focusNode: _discoverTabFocus,
+                                icon: Icons.explore_outlined,
+                                label: 'Discover',
+                                selected: _activeTab == 1,
+                                onTap: () => _selectTab(1),
+                                onKeyEvent: (_, event) {
+                                  if (event is! KeyDownEvent) {
+                                    return KeyEventResult.ignored;
+                                  }
+                                  if (event.logicalKey ==
+                                      LogicalKeyboardKey.arrowLeft) {
+                                    _selectTab(0);
+                                    safeRequestFocus(
+                                      _searchTabFocus,
+                                      isMounted: () => mounted,
+                                    );
+                                    return KeyEventResult.handled;
+                                  }
+                                  if (event.logicalKey ==
+                                      LogicalKeyboardKey.arrowDown) {
+                                    _enterActiveTabContent();
+                                    return KeyEventResult.handled;
+                                  }
+                                  return KeyEventResult.ignored;
+                                },
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: FocusTraversalOrder(
-                            order: const NumericFocusOrder(0),
-                            child: _SegmentedExploreTab(
-                              focusNode: _searchTabFocus,
-                              icon: Icons.search_rounded,
-                              label: 'Search',
-                              selected: _activeTab == 0,
-                              onTap: () => _selectTab(0),
-                              onKeyEvent: (_, event) {
-                                if (event is! KeyDownEvent) {
-                                  return KeyEventResult.ignored;
-                                }
-                                if (event.logicalKey ==
-                                    LogicalKeyboardKey.arrowRight) {
-                                  _selectTab(1);
-                                  safeRequestFocus(
-                                    _discoverTabFocus,
-                                    isMounted: () => mounted,
-                                  );
-                                  return KeyEventResult.handled;
-                                }
-                                if (event.logicalKey ==
-                                    LogicalKeyboardKey.arrowDown) {
-                                  _enterActiveTabContent();
-                                  return KeyEventResult.handled;
-                                }
-                                return KeyEventResult.ignored;
-                              },
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: FocusTraversalOrder(
-                            order: const NumericFocusOrder(1),
-                            child: _SegmentedExploreTab(
-                              focusNode: _discoverTabFocus,
-                              icon: Icons.explore_outlined,
-                              label: 'Discover',
-                              selected: _activeTab == 1,
-                              onTap: () => _selectTab(1),
-                              onKeyEvent: (_, event) {
-                                if (event is! KeyDownEvent) {
-                                  return KeyEventResult.ignored;
-                                }
-                                if (event.logicalKey ==
-                                    LogicalKeyboardKey.arrowLeft) {
-                                  _selectTab(0);
-                                  safeRequestFocus(
-                                    _searchTabFocus,
-                                    isMounted: () => mounted,
-                                  );
-                                  return KeyEventResult.handled;
-                                }
-                                if (event.logicalKey ==
-                                    LogicalKeyboardKey.arrowDown) {
-                                  _enterActiveTabContent();
-                                  return KeyEventResult.handled;
-                                }
-                                return KeyEventResult.ignored;
-                              },
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
             Expanded(

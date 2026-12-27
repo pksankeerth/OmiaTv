@@ -61,11 +61,11 @@ private class FloxAdaptiveLoadControl : LoadControl {
         .setAllocator(sharedAllocator)
         .setBufferDurationsMs(
             15_000,  // minBufferMs (absorbs live sports HLS/TS segment jitter on 1.5-2GB Fire TV)
-            45_000,  // maxBufferMs
+            50_000,  // maxBufferMs
             2_500,   // bufferForPlaybackMs
             5_000,   // bufferForPlaybackAfterRebufferMs
         )
-        .setTargetBufferBytes(48 * 1024 * 1024)
+        .setTargetBufferBytes(56 * 1024 * 1024)
         .setPrioritizeTimeOverSizeThresholds(true)
         .setBackBuffer(0, false)
         .build()
@@ -73,14 +73,14 @@ private class FloxAdaptiveLoadControl : LoadControl {
     private val vodControl = DefaultLoadControl.Builder()
         .setAllocator(sharedAllocator)
         .setBufferDurationsMs(
-            15_000,  // minBufferMs (bounded VOD buffer for 1.5-2GB Fire TV)
-            45_000,  // maxBufferMs
-            2_000,   // bufferForPlaybackMs
-            4_000,   // bufferForPlaybackAfterRebufferMs
+            30_000,  // minBufferMs (smooth high-bitrate 4K/Debrid buffering on Fire TV Stick)
+            60_000,  // maxBufferMs
+            2_500,   // bufferForPlaybackMs
+            6_000,   // bufferForPlaybackAfterRebufferMs
         )
-        .setTargetBufferBytes(48 * 1024 * 1024)
-        .setPrioritizeTimeOverSizeThresholds(false)
-        .setBackBuffer(10_000, false)
+        .setTargetBufferBytes(64 * 1024 * 1024)
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .setBackBuffer(15_000, false)
         .build()
 
     @Volatile
@@ -819,7 +819,7 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
             .setAllowCrossProtocolRedirects(true)
             .setKeepPostFor302Redirects(true)
             .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
+            .setReadTimeoutMs(25_000)
         if (filteredHeaders.isNotEmpty()) {
             httpFactory.setDefaultRequestProperties(filteredHeaders)
         }

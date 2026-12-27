@@ -225,17 +225,23 @@ class ResolvedStreamOption {
         isCachedDebrid: isCachedDebrid,
       );
 
+  String get canonicalProviderName =>
+      FloxPlaybackProviderService.canonicalSourceProviderName(
+        providerName,
+        addonName: addonName,
+        trackerName: trackerName,
+        sourceCategory: sourceCategory,
+        isCachedDebrid: isCachedDebrid,
+      );
+
   String? get providerBadgeLabel {
     final cat = effectiveSourceCategory;
     if (cat == 'RD') return isCachedDebrid ? 'RD+' : 'RD';
     if (cat == 'TB') return isCachedDebrid ? 'TB+' : 'TB';
     if (cat == 'AD') return isCachedDebrid ? 'AD+' : 'AD';
     if (cat == 'PM') return isCachedDebrid ? 'PM+' : 'PM';
-    if (sourcePriorityTier == 1) return 'FlixStreams';
-    if (sourcePriorityTier == 2) return 'Easynews';
-    if (sourcePriorityTier == 3) return 'HDHub';
-    final trimmed = providerName.trim();
-    return trimmed.isNotEmpty ? trimmed : null;
+    final clean = canonicalProviderName.trim();
+    return clean.isNotEmpty ? clean : null;
   }
 
   List<String> get conciseMatchBadges {
@@ -7098,6 +7104,13 @@ class _FloxChooseSourceScreenState extends State<FloxChooseSourceScreen> {
       ..sort((a, b) {
         final tierCmp = a.sourcePriorityTier.compareTo(b.sourcePriorityTier);
         if (tierCmp != 0) return tierCmp;
+        if (a.sourcePriorityTier == 0) {
+          final aCached = a.isCachedDebrid ? 1 : 0;
+          final bCached = b.isCachedDebrid ? 1 : 0;
+          if (aCached != bCached) return bCached.compareTo(aCached);
+          final resCmp = b.resolutionRank.compareTo(a.resolutionRank);
+          if (resCmp != 0) return resCmp;
+        }
         final prefCmp = b.defaultPreferenceRank.compareTo(a.defaultPreferenceRank);
         if (prefCmp != 0) return prefCmp;
         final aCached = a.isCachedDebrid ? 1 : 0;
@@ -7253,14 +7266,87 @@ class _FloxChooseSourceScreenState extends State<FloxChooseSourceScreen> {
     }
   }
 
-  List<ResolvedStreamOption> _applySort(List<ResolvedStreamOption> input) {
-    if (selectedSort == _DebrifySortMode.addonOrder || input.length <= 1) {
-      return input;
+  List<ResolvedStreamOption> _deduplicateStreams(
+    List<ResolvedStreamOption> input,
+  ) {
+    final seen = <String>{};
+    final out = <ResolvedStreamOption>[];
+    for (final s in input) {
+      final url = s.url.trim().toLowerCase();
+      final hash = s.infoHash.trim().toLowerCase();
+      final prov = s.canonicalProviderName.toLowerCase();
+      final key = url.startsWith('http')
+          ? 'u:$prov:$url'
+          : (hash.isNotEmpty
+              ? 'h:$prov:$hash:${s.fileIdx ?? -1}'
+              : 't:$prov:${s.title.trim().toLowerCase()}:${s.effectiveSizeBytes.round()}');
+      if (seen.add(key)) {
+        out.add(s);
+      }
     }
+    return out;
+  }
+
+  List<ResolvedStreamOption> _applySort(List<ResolvedStreamOption> input) {
+    if (input.length <= 1) return input;
     final sorted = List<ResolvedStreamOption>.from(input);
     switch (selectedSort) {
       case _DebrifySortMode.addonOrder:
-        break;
+        final countsByGroup = <String, int>{};
+        for (final s in sorted) {
+          final g = s.canonicalProviderName.toLowerCase();
+          countsByGroup[g] = (countsByGroup[g] ?? 0) + 1;
+        }
+        sorted.sort((a, b) {
+          final tierCmp = a.sourcePriorityTier.compareTo(b.sourcePriorityTier);
+          if (tierCmp != 0) return tierCmp;
+
+          // Tier 1 (Debrid API): cached/instant first, then 4K > 1080p > 720p.
+          if (a.sourcePriorityTier == 0) {
+            final aCached = a.isCachedDebrid ? 1 : 0;
+            final bCached = b.isCachedDebrid ? 1 : 0;
+            if (aCached != bCached) return bCached.compareTo(aCached);
+
+            final resCmp = b.resolutionRank.compareTo(a.resolutionRank);
+            if (resCmp != 0) return resCmp;
+
+            final prefCmp =
+                b.defaultPreferenceRank.compareTo(a.defaultPreferenceRank);
+            if (prefCmp != 0) return prefCmp;
+
+            final aDirect =
+                a.url.startsWith('http') && !a.needsDebridResolution ? 1 : 0;
+            final bDirect =
+                b.url.startsWith('http') && !b.needsDebridResolution ? 1 : 0;
+            if (aDirect != bDirect) return bDirect.compareTo(aDirect);
+
+            return b.effectiveSizeBytes.compareTo(a.effectiveSizeBytes);
+          }
+
+          // Tier 2 (External Add-ons) & Tier 3 (Public / IPTV VOD):
+          // grouped strictly by canonical add-on name, ordered by most streams first.
+          final aGroup = a.canonicalProviderName.toLowerCase();
+          final bGroup = b.canonicalProviderName.toLowerCase();
+          if (aGroup != bGroup) {
+            final cntCmp = (countsByGroup[bGroup] ?? 0)
+                .compareTo(countsByGroup[aGroup] ?? 0);
+            if (cntCmp != 0) return cntCmp;
+            final nameCmp = aGroup.compareTo(bGroup);
+            if (nameCmp != 0) return nameCmp;
+          }
+
+          final prefCmp =
+              b.defaultPreferenceRank.compareTo(a.defaultPreferenceRank);
+          if (prefCmp != 0) return prefCmp;
+
+          final resCmp = b.resolutionRank.compareTo(a.resolutionRank);
+          if (resCmp != 0) return resCmp;
+
+          final sizeCmp = b.effectiveSizeBytes.compareTo(a.effectiveSizeBytes);
+          if (sizeCmp != 0) return sizeCmp;
+
+          return (b.seeders ?? -1).compareTo(a.seeders ?? -1);
+        });
       case _DebrifySortMode.quality:
         sorted.sort((a, b) {
           final rCmp = b.resolutionRank.compareTo(a.resolutionRank);
@@ -7659,52 +7745,74 @@ class _FloxChooseSourceScreenState extends State<FloxChooseSourceScreen> {
     List<ResolvedStreamOption> activeStreams,
     List<FloxProviderSourceStatus> statuses,
   ) {
-    final merged = <FloxProviderSourceStatus>[];
-    final seen = <String>{};
-    for (final st in statuses) {
-      if (seen.add(st.name)) {
-        final liveCount =
-            activeStreams.where((s) => s.providerName == st.name).length;
-        merged.add(
-          st.copyWith(
-            count: st.isLoading ? liveCount : (liveCount > 0 ? liveCount : st.count),
-          ),
-        );
-      }
-    }
+    final byCanonicalKey = <String, FloxProviderSourceStatus>{};
+    final liveCounts = <String, int>{};
+    final bestTierByKey = <String, int>{};
+
     for (final s in activeStreams) {
-      if (seen.add(s.providerName)) {
-        merged.add(
-          FloxProviderSourceStatus(
-            name: s.providerName,
-            isLoading: false,
-            count: activeStreams
-                .where((item) => item.providerName == s.providerName)
-                .length,
-          ),
-        );
-      }
-    }
-    // Sort Sources sidebar by Source Priority Order:
-    // Tier 1 (Cached RD/TB) -> Tier 2 (FlixStreams, Easynews, HDHub) -> Tier 3 (by stream count desc).
-    // 0-stream finished providers move to the bottom.
-    final bestTierByProvider = <String, int>{};
-    for (final s in activeStreams) {
+      final cleanName = s.canonicalProviderName;
+      final key = cleanName.toLowerCase();
+      liveCounts[key] = (liveCounts[key] ?? 0) + 1;
       final t = s.sourcePriorityTier;
-      final prev = bestTierByProvider[s.providerName];
-      if (prev == null || t < prev) {
-        bestTierByProvider[s.providerName] = t;
+      final prevTier = bestTierByKey[key];
+      if (prevTier == null || t < prevTier) {
+        bestTierByKey[key] = t;
+      }
+      if (!byCanonicalKey.containsKey(key)) {
+        byCanonicalKey[key] = FloxProviderSourceStatus(
+          name: cleanName,
+          isLoading: false,
+          count: 0,
+        );
       }
     }
 
+    for (final st in statuses) {
+      final cleanName = FloxPlaybackProviderService.canonicalSourceProviderName(
+        st.name,
+      );
+      final key = cleanName.toLowerCase();
+      final existing = byCanonicalKey[key];
+      final liveCount = liveCounts[key] ?? 0;
+      if (existing == null) {
+        byCanonicalKey[key] = FloxProviderSourceStatus(
+          name: cleanName,
+          isLoading: st.isLoading,
+          count: st.isLoading
+              ? liveCount
+              : (liveCount > 0 ? liveCount : st.count),
+          error: st.error,
+        );
+      } else {
+        final mergedCount = liveCount > 0
+            ? liveCount
+            : (existing.count > st.count ? existing.count : st.count);
+        byCanonicalKey[key] = FloxProviderSourceStatus(
+          name: existing.name,
+          isLoading: existing.isLoading || st.isLoading,
+          count: mergedCount,
+          error: existing.error ?? st.error,
+        );
+      }
+    }
+
+    // Finalize live counts so merged duplicate add-on aliases never drift.
+    final merged = byCanonicalKey.entries.map((e) {
+      final live = liveCounts[e.key] ?? 0;
+      return live > 0 ? e.value.copyWith(count: live) : e.value;
+    }).toList();
+
     int providerTier(FloxProviderSourceStatus p) {
-      final fromStreams = bestTierByProvider[p.name];
+      final fromStreams = bestTierByKey[p.name.toLowerCase()];
       if (fromStreams != null) return fromStreams;
       return FloxPlaybackProviderService.sourcePriorityTierForMetadata(
         providerName: p.name,
       );
     }
 
+    // Strict 3-tier order:
+    // Tier 1 (Debrid API) -> Tier 2 (External Add-ons, most streams first) ->
+    // Tier 3 (Public / IPTV VOD). 0-stream finished providers move to bottom.
     merged.sort((a, b) {
       final aHasStreams = a.count > 0 || a.isLoading;
       final bHasStreams = b.count > 0 || b.isLoading;
@@ -8064,7 +8172,9 @@ class _FloxChooseSourceScreenState extends State<FloxChooseSourceScreen> {
           : 'All';
 
       final filteredStreams = activeStreams.where((s) {
-        if (effectiveSource != 'All' && s.providerName != effectiveSource) {
+        if (effectiveSource != 'All' &&
+            s.canonicalProviderName.toLowerCase() !=
+                effectiveSource.toLowerCase()) {
           return false;
         }
         return _matchesTitleFilter(s) &&
@@ -8073,7 +8183,7 @@ class _FloxChooseSourceScreenState extends State<FloxChooseSourceScreen> {
             _matchesSubtitleFilter(s);
       }).toList();
 
-      final visibleStreams = _applySort(filteredStreams);
+      final visibleStreams = _applySort(_deduplicateStreams(filteredStreams));
       _scheduleBestStreamVerification(visibleStreams);
       if (!_requestedInitialCardFocus && visibleStreams.isNotEmpty) {
         _requestedInitialCardFocus = true;
@@ -8733,54 +8843,138 @@ class _FloxChooseSourceScreenState extends State<FloxChooseSourceScreen> {
                                               ],
                                             ),
                                     )
-                                  : ListView.separated(
-                                      itemCount: visibleStreams.length + 1,
-                                      separatorBuilder: (ctx, idx) =>
-                                          const SizedBox(height: 10),
-                                      itemBuilder: (context, index) {
-                                        if (index == 0) {
-                                          final bestStream =
-                                              _verifiedBestStream ??
-                                                  visibleStreams.first;
-                                          final bestPinned =
-                                              widget.pinnedStream?.url ==
-                                                      bestStream.url &&
-                                                  widget.pinnedStream?.title ==
-                                                      bestStream.title;
-                                          return _PinnedBestStreamCard(
-                                            stream: bestStream,
-                                            probeState: _bestProbeState,
-                                            autofocus: true,
-                                            onPlay: () => widget
-                                                .onSelectStream(bestStream),
-                                            onOpenOptions: () =>
-                                                _openTvStreamActionDialog(
-                                              bestStream,
-                                              bestPinned,
-                                            ),
-                                          );
-                                        }
-                                        final stream =
-                                            visibleStreams[index - 1];
-                                        final isPinned =
+                                  : Builder(
+                                      builder: (context) {
+                                        final bestStream =
+                                            _verifiedBestStream ??
+                                                visibleStreams.first;
+                                        final bestPinned =
                                             widget.pinnedStream?.url ==
-                                                    stream.url &&
+                                                    bestStream.url &&
                                                 widget.pinnedStream?.title ==
-                                                    stream.title;
-
-                                        return _TvStreamSourceCard(
-                                          stream: stream,
-                                          isPinned: isPinned,
-                                          showProviderName:
-                                              effectiveSource == 'All',
-                                          autofocus: false,
-                                          onPlay: () =>
-                                              widget.onSelectStream(stream),
-                                          onOpenOptions: () =>
-                                              _openTvStreamActionDialog(
-                                            stream,
-                                            isPinned,
-                                          ),
+                                                    bestStream.title;
+                                        final showGroupHeaders =
+                                            effectiveSource == 'All' &&
+                                                selectedSort ==
+                                                    _DebrifySortMode.addonOrder;
+                                        return Column(
+                                          children: [
+                                            RepaintBoundary(
+                                              child: _PinnedBestStreamCard(
+                                                stream: bestStream,
+                                                probeState: _bestProbeState,
+                                                autofocus: true,
+                                                onPlay: () => widget
+                                                    .onSelectStream(bestStream),
+                                                onOpenOptions: () =>
+                                                    _openTvStreamActionDialog(
+                                                  bestStream,
+                                                  bestPinned,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 12),
+                                            Expanded(
+                                              child: ListView.separated(
+                                                itemCount:
+                                                    visibleStreams.length,
+                                                separatorBuilder: (ctx, idx) =>
+                                                    const SizedBox(height: 10),
+                                                itemBuilder: (context, index) {
+                                                  final stream =
+                                                      visibleStreams[index];
+                                                  final isPinned = widget
+                                                              .pinnedStream
+                                                              ?.url ==
+                                                          stream.url &&
+                                                      widget.pinnedStream
+                                                              ?.title ==
+                                                          stream.title;
+                                                  String? groupHeader;
+                                                  if (showGroupHeaders) {
+                                                    final tier = stream
+                                                        .sourcePriorityTier;
+                                                    final groupKey = tier == 0
+                                                        ? 't0'
+                                                        : 't${tier}_${stream.canonicalProviderName.toLowerCase()}';
+                                                    String? prevKey;
+                                                    if (index > 0) {
+                                                      final prev =
+                                                          visibleStreams[
+                                                              index - 1];
+                                                      final pt = prev
+                                                          .sourcePriorityTier;
+                                                      prevKey = pt == 0
+                                                          ? 't0'
+                                                          : 't${pt}_${prev.canonicalProviderName.toLowerCase()}';
+                                                    }
+                                                    if (groupKey != prevKey) {
+                                                      groupHeader = switch (
+                                                          tier) {
+                                                        0 =>
+                                                          'TIER 1 • DEBRID API (REAL-DEBRID / TORBOX / CLOUD)',
+                                                        1 =>
+                                                          'TIER 2 • ${stream.canonicalProviderName.toUpperCase()}',
+                                                        _ =>
+                                                          'TIER 3 • PUBLIC / IPTV VOD • ${stream.canonicalProviderName.toUpperCase()}',
+                                                      };
+                                                    }
+                                                  }
+                                                  final card = RepaintBoundary(
+                                                    child: _TvStreamSourceCard(
+                                                      stream: stream,
+                                                      isPinned: isPinned,
+                                                      showProviderName:
+                                                          effectiveSource ==
+                                                              'All',
+                                                      autofocus: false,
+                                                      onPlay: () =>
+                                                          widget.onSelectStream(
+                                                              stream),
+                                                      onOpenOptions: () =>
+                                                          _openTvStreamActionDialog(
+                                                        stream,
+                                                        isPinned,
+                                                      ),
+                                                    ),
+                                                  );
+                                                  if (groupHeader == null) {
+                                                    return card;
+                                                  }
+                                                  return Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      Padding(
+                                                        padding:
+                                                            EdgeInsets.fromLTRB(
+                                                          4,
+                                                          index == 0 ? 0 : 8,
+                                                          4,
+                                                          6,
+                                                        ),
+                                                        child: Text(
+                                                          groupHeader,
+                                                          style: TextStyle(
+                                                            color: Colors.white
+                                                                .withValues(
+                                                                    alpha:
+                                                                        0.56),
+                                                            fontSize: 11,
+                                                            fontWeight:
+                                                                FontWeight.w800,
+                                                            letterSpacing: 0.9,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      card,
+                                                    ],
+                                                  );
+                                                },
+                                              ),
+                                            ),
+                                          ],
                                         );
                                       },
                                     ),
@@ -9221,14 +9415,15 @@ class _PinnedBestStreamCardState extends State<_PinnedBestStreamCard> {
                   : statusColor.withValues(alpha: isVerified ? 0.72 : 0.45),
               width: isFocused ? 2.2 : 1.5,
             ),
-            boxShadow: [
-              BoxShadow(
-                color: (isFocused ? const Color(0xFF00D4FF) : statusColor)
-                    .withValues(alpha: isFocused ? 0.28 : 0.10),
-                blurRadius: isFocused ? 18 : 10,
-                offset: const Offset(0, 4),
-              ),
-            ],
+            boxShadow: isFocused
+                ? [
+                    BoxShadow(
+                      color: const Color(0xFF00D4FF).withValues(alpha: 0.32),
+                      blurRadius: 16,
+                      offset: const Offset(0, 4),
+                    ),
+                  ]
+                : null,
           ),
           child: Row(
             children: [

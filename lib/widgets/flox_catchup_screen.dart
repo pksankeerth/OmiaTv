@@ -67,7 +67,7 @@ class _FloxCatchUpScreenState extends State<FloxCatchUpScreen> {
     FloxExtendedSettingsStore.revision.addListener(_onSportsPrefsChanged);
     unawaited(_loadCatchup());
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _backFocus.canRequestFocus) {
+      if (mounted && _backFocus.canRequestFocus && _backFocus.context != null) {
         _backFocus.requestFocus();
       }
     });

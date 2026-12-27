@@ -508,10 +508,31 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     final bg = state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden;
-    if (bg != _appInBackground && mounted) {
-      setState(() => _appInBackground = bg);
-    } else {
-      _appInBackground = bg;
+    if (bg != _appInBackground) {
+      if (mounted) {
+        setState(() => _appInBackground = bg);
+      } else {
+        _appInBackground = bg;
+      }
+      if (bg) {
+        _clockTimer?.cancel();
+        _clockTimer = null;
+        _historyTimer?.cancel();
+        _historyTimer = null;
+        _osdTimer?.cancel();
+      } else {
+        _updateClock();
+        _clockTimer ??= Timer.periodic(
+          const Duration(seconds: 30),
+          (_) => _updateClock(),
+        );
+        if (!_isLiveMode) {
+          _historyTimer ??= Timer.periodic(
+            const Duration(seconds: 10),
+            (_) => _persistWatchProgress(),
+          );
+        }
+      }
     }
   }
 
@@ -577,6 +598,12 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   }
 
   void _updateClock() {
+    if (_appInBackground) return;
+    if (!_isLiveMode &&
+        !FloxExtendedSettingsStore.alwaysShowClockWhileWatching &&
+        !_showOsd) {
+      return;
+    }
     final now = DateTime.now();
     final hour12 = now.hour == 0 ? 12 : (now.hour > 12 ? now.hour - 12 : now.hour);
     final hh = hour12.toString().padLeft(2, '0');
@@ -686,7 +713,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
               _player.errorMessage.value != null) {
             return;
           }
-          if (_skipActionFocusNode.canRequestFocus) {
+          if (_skipActionFocusNode.canRequestFocus && _skipActionFocusNode.context != null) {
             _skipActionFocusNode.requestFocus();
           }
         });
@@ -732,11 +759,13 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
       if (!mounted || _showingModalSheet || _player.errorMessage.value != null) {
         return;
       }
-      if (_showOsd && _firstUtilityFocusNode.canRequestFocus) {
+      if (_showOsd &&
+          _firstUtilityFocusNode.canRequestFocus &&
+          _firstUtilityFocusNode.context != null) {
         _firstUtilityFocusNode.requestFocus();
         return;
       }
-      if (_rootFocus.canRequestFocus) {
+      if (_rootFocus.canRequestFocus && _rootFocus.context != null) {
         _rootFocus.requestFocus();
       }
     });
@@ -1069,7 +1098,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
           return;
         }
         final target = _firstUtilityFocusNode;
-        if (target.canRequestFocus) {
+        if (target.canRequestFocus && target.context != null) {
           target.requestFocus();
         }
       });
@@ -1084,7 +1113,8 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted &&
           _resumePromptMs != null &&
-          _resumeBtnFocusNode.canRequestFocus) {
+          _resumeBtnFocusNode.canRequestFocus &&
+          _resumeBtnFocusNode.context != null) {
         _resumeBtnFocusNode.requestFocus();
       }
     });
@@ -1136,12 +1166,12 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
       if (!mounted || _showingModalSheet) return;
       if (_showOsd) {
         final target = _firstUtilityFocusNode;
-        if (target.canRequestFocus) {
+        if (target.canRequestFocus && target.context != null) {
           target.requestFocus();
           return;
         }
       }
-      if (_rootFocus.canRequestFocus) {
+      if (_rootFocus.canRequestFocus && _rootFocus.context != null) {
         _rootFocus.requestFocus();
       }
     });
@@ -1399,7 +1429,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
       _showOsd = false;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _showQuickSyncHud && _quickSyncHudFocusNode.canRequestFocus) {
+      if (mounted && _showQuickSyncHud && _quickSyncHudFocusNode.canRequestFocus && _quickSyncHudFocusNode.context != null) {
         _quickSyncHudFocusNode.requestFocus();
       }
     });
@@ -1412,7 +1442,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (_rootFocus.canRequestFocus) {
+      if (_rootFocus.canRequestFocus && _rootFocus.context != null) {
         _rootFocus.requestFocus();
       }
     });
@@ -1699,7 +1729,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
           setState(() => _showOsd = true);
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted || _player.errorMessage.value == null) return;
-            if (_errorVlcFocusNode.canRequestFocus) {
+            if (_errorVlcFocusNode.canRequestFocus && _errorVlcFocusNode.context != null) {
               _errorVlcFocusNode.requestFocus();
             }
           });
@@ -1796,7 +1826,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
         setState(() => _showOsd = true);
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || _player.errorMessage.value == null) return;
-          if (_errorVlcFocusNode.canRequestFocus) {
+          if (_errorVlcFocusNode.canRequestFocus && _errorVlcFocusNode.context != null) {
             _errorVlcFocusNode.requestFocus();
           }
         });
@@ -1882,7 +1912,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     _player.errorMessage.value = originalError;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _player.errorMessage.value == null) return;
-      if (_errorVlcFocusNode.canRequestFocus) {
+      if (_errorVlcFocusNode.canRequestFocus && _errorVlcFocusNode.context != null) {
         _errorVlcFocusNode.requestFocus();
       }
     });
@@ -2459,11 +2489,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     FocusNode? returnFocusNode,
   }) async {
     _osdTimer?.cancel();
-    if (mounted && !_showingModalSheet) {
-      setState(() => _showingModalSheet = true);
-    } else {
-      _showingModalSheet = true;
-    }
+    _showingModalSheet = true;
     try {
       await showDialog<void>(
         context: context,
@@ -2473,38 +2499,41 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
         ),
       );
     } finally {
+      _showingModalSheet = false;
       if (mounted) {
-        setState(() => _showingModalSheet = false);
-        _scheduleOsdHide();
+        if (_showOsd) {
+          _scheduleOsdHide();
+        }
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || _showingModalSheet || _showQuickSyncHud) return;
           final target = returnFocusNode != null &&
                   returnFocusNode.canRequestFocus
               ? returnFocusNode
               : (_showOsd ? _firstUtilityFocusNode : _rootFocus);
-          if (target.canRequestFocus) {
+          if (target.canRequestFocus && target.context != null) {
             target.requestFocus();
           }
         });
-      } else {
-        _showingModalSheet = false;
       }
     }
   }
 
   Future<void> _openAudioTrackPicker() async {
     _osdTimer?.cancel();
-    if (mounted) setState(() => _showingModalSheet = true);
-    try {
-      await _player.refreshTracks();
-    } catch (e) {
-      debugPrint('[PlayerScreen] refreshTracks (audio) error: $e');
+    _showingModalSheet = true;
+    // Open instantly from cached track lists; refresh in the background only if
+    // tracks have not been cached for this stream yet.
+    if (!_player.hasCachedTracksForStream && _player.audioTracks.value.isEmpty) {
+      unawaited(
+        _player.refreshTracks().catchError((Object e) {
+          debugPrint('[PlayerScreen] refreshTracks (audio) error: $e');
+        }),
+      );
     }
     if (!mounted) {
       _showingModalSheet = false;
       return;
     }
-    final tracks = _player.audioTracks.value;
     await _showStickyOptionDialog(
       returnFocusNode: _osdAudioFocusNode,
       builder: (ctx) => AlertDialog(
@@ -2530,40 +2559,43 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
         ),
         content: SizedBox(
           width: 380,
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              _StickyOptionTile(
-                autofocus: tracks.every((t) => !t.selected),
-                title: 'Auto (HDMI Passthrough / PCM)',
-                selected: tracks.every((t) => !t.selected),
-                onActivate: () async {
-                  Navigator.pop(ctx);
-                  try {
-                    await _player.selectAudioTrack(-1, 0);
-                  } catch (e) {
-                    debugPrint('[PlayerScreen] selectAudioTrack error: $e');
-                  }
-                },
-              ),
-              for (final t in tracks)
+          child: ValueListenableBuilder<List<FloxAudioTrack>>(
+            valueListenable: _player.audioTracks,
+            builder: (_, tracks, _) => ListView(
+              shrinkWrap: true,
+              children: [
                 _StickyOptionTile(
-                  autofocus: t.selected,
-                  title: sanitizeFloxDisplayText(t.displayLabel),
-                  selected: t.selected,
+                  autofocus: tracks.every((t) => !t.selected),
+                  title: 'Auto (HDMI Passthrough / PCM)',
+                  selected: tracks.every((t) => !t.selected),
                   onActivate: () async {
                     Navigator.pop(ctx);
                     try {
-                      await _player.selectAudioTrackByUser(
-                        t.groupIndex,
-                        t.trackIndex,
-                      );
+                      await _player.selectAudioTrack(-1, 0);
                     } catch (e) {
-                      debugPrint('[PlayerScreen] selectAudioTrackByUser error: $e');
+                      debugPrint('[PlayerScreen] selectAudioTrack error: $e');
                     }
                   },
                 ),
-            ],
+                for (final t in tracks)
+                  _StickyOptionTile(
+                    autofocus: t.selected,
+                    title: sanitizeFloxDisplayText(t.displayLabel),
+                    selected: t.selected,
+                    onActivate: () async {
+                      Navigator.pop(ctx);
+                      try {
+                        await _player.selectAudioTrackByUser(
+                          t.groupIndex,
+                          t.trackIndex,
+                        );
+                      } catch (e) {
+                        debugPrint('[PlayerScreen] selectAudioTrackByUser error: $e');
+                      }
+                    },
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -2572,11 +2604,16 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
 
   Future<void> _openSubtitlePicker() async {
     _osdTimer?.cancel();
-    if (mounted) setState(() => _showingModalSheet = true);
-    try {
-      await _player.refreshTracks();
-    } catch (e) {
-      debugPrint('[PlayerScreen] refreshTracks (subs) error: $e');
+    _showingModalSheet = true;
+    // Open instantly from cached track lists; refresh in the background only if
+    // tracks have not been cached for this stream yet.
+    if (!_player.hasCachedTracksForStream &&
+        _player.subtitleTracks.value.isEmpty) {
+      unawaited(
+        _player.refreshTracks().catchError((Object e) {
+          debugPrint('[PlayerScreen] refreshTracks (subs) error: $e');
+        }),
+      );
     }
     if (_player.externalSubtitles.value.isEmpty &&
         !_isLiveMode &&
@@ -2966,7 +3003,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                     return KeyEventResult.handled;
                   }
                   if (key == LogicalKeyboardKey.arrowLeft) {
-                    if (_skipActionFocusNode.canRequestFocus) {
+                    if (_skipActionFocusNode.canRequestFocus && _skipActionFocusNode.context != null) {
                       _skipActionFocusNode.requestFocus();
                     }
                     return KeyEventResult.handled;
@@ -3590,7 +3627,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                                   }
                                   if (event.logicalKey ==
                                       LogicalKeyboardKey.arrowLeft) {
-                                    if (_skipActionFocusNode.canRequestFocus) {
+                                    if (_skipActionFocusNode.canRequestFocus && _skipActionFocusNode.context != null) {
                                       _skipActionFocusNode.requestFocus();
                                     }
                                     return KeyEventResult.handled;

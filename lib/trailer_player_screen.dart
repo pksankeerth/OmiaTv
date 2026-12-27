@@ -269,7 +269,7 @@ class _FloxTrailerPlayerScreenState extends State<FloxTrailerPlayerScreen> {
         _errorMessage = null;
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_isClosing && _closeNode.canRequestFocus) {
+        if (mounted && !_isClosing && _closeNode.canRequestFocus && _closeNode.context != null) {
           _closeNode.requestFocus();
         }
       });

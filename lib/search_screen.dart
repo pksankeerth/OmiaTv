@@ -120,7 +120,8 @@ class FloxSearchScreen extends StatefulWidget {
 class _FloxSearchScreenState extends State<FloxSearchScreen>
     with RouteAware {
   static const Color _bg = Color(0xFF090B10);
-  static const Color _accentCyan = Color(0xFF00E5FF);
+  static const Color _accentCyan = Color(0xFF00D4FF);
+  static const Color _focusTextNavy = Color(0xFF06121E);
   static const String _recentPrefsKey = 'flox_recent_searches_v1';
 
   static const List<String> _abcKeys = [
@@ -229,9 +230,13 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     unawaited(_discoverSearchableStremioCatalogs());
     if (!widget.embeddedInExplore) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _searchBarFocus.canRequestFocus) {
+        if (mounted &&
+            _searchBarFocus.canRequestFocus &&
+            _searchBarFocus.context != null) {
           _searchBarFocus.requestFocus();
-        } else if (mounted && _keyboardAnchorFocus.canRequestFocus) {
+        } else if (mounted &&
+            _keyboardAnchorFocus.canRequestFocus &&
+            _keyboardAnchorFocus.context != null) {
           _keyboardAnchorFocus.requestFocus();
         }
       });
@@ -515,15 +520,15 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
       return;
     }
 
-    // 1. Instant 0ms Local SQLite search (IPTV VOD + Emby/Jellyfin/Silo/WebDAV)
-    unawaited(_runInstantLocalSqliteSearch(clean, seq));
-
-    // 2. Debounced 350ms Wide Federated Network Search (TMDB Pages 1-3 + Stremio + Live Emby/Jellyfin)
-    setState(() => _isSearchingNetwork = true);
+    // Debounce both local SQLite and federated network search by 350ms so
+    // rapid typing or D-pad key presses never trigger continuous rebuilds.
     _debounceTimer = Timer(const Duration(milliseconds: 350), () {
-      if (mounted && seq == _searchSeq) {
-        unawaited(_runFederatedNetworkSearch(clean, seq));
+      if (!mounted || seq != _searchSeq) return;
+      if (!_isSearchingNetwork) {
+        setState(() => _isSearchingNetwork = true);
       }
+      unawaited(_runInstantLocalSqliteSearch(clean, seq));
+      unawaited(_runFederatedNetworkSearch(clean, seq));
     });
   }
 
@@ -1575,8 +1580,9 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                                   child: Text(
                                     'Widen to All Platforms',
                                     style: TextStyle(
-                                      color:
-                                          focused ? Colors.black : Colors.white,
+                                      color: focused
+                                          ? _focusTextNavy
+                                          : Colors.white,
                                       fontSize: FloxTypography.badgeSize,
                                       fontWeight: FontWeight.w800,
                                     ),
@@ -1587,66 +1593,68 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                           ),
                         ),
                       ],
-                      FocusTraversalGroup(
-                        policy: OrderedTraversalPolicy(),
-                        child: SizedBox(
-                          height: 40,
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: ListView.separated(
-                                  scrollDirection: Axis.horizontal,
-                                  itemCount: _sourceTabs.length,
-                                  separatorBuilder: (_, _) =>
-                                      const SizedBox(width: 8),
-                                  itemBuilder: (context, idx) {
-                                    final tab = _sourceTabs[idx];
-                                    final count = _countForBucket(tab.bucket);
-                                    final label = _query.trim().isEmpty
-                                        ? tab.label
-                                        : '${tab.label} ($count)';
-                                    return _SearchPillButton(
-                                      focusNode: idx == 0
-                                          ? _resultsAnchorFocus
-                                          : null,
-                                      label: label,
-                                      selected: _selectedBucket == tab.bucket,
-                                      onArrowLeft: idx == 0
-                                          ? () {
-                                              if (_keyboardAnchorFocus
-                                                  .canRequestFocus) {
-                                                _keyboardAnchorFocus
-                                                    .requestFocus();
+                      RepaintBoundary(
+                        child: FocusTraversalGroup(
+                          policy: OrderedTraversalPolicy(),
+                          child: SizedBox(
+                            height: 40,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: ListView.separated(
+                                    scrollDirection: Axis.horizontal,
+                                    itemCount: _sourceTabs.length,
+                                    separatorBuilder: (_, _) =>
+                                        const SizedBox(width: 8),
+                                    itemBuilder: (context, idx) {
+                                      final tab = _sourceTabs[idx];
+                                      final count = _countForBucket(tab.bucket);
+                                      final label = _query.trim().isEmpty
+                                          ? tab.label
+                                          : '${tab.label} ($count)';
+                                      return _SearchPillButton(
+                                        focusNode: idx == 0
+                                            ? _resultsAnchorFocus
+                                            : null,
+                                        label: label,
+                                        selected: _selectedBucket == tab.bucket,
+                                        onArrowLeft: idx == 0
+                                            ? () {
+                                                if (_keyboardAnchorFocus
+                                                    .canRequestFocus) {
+                                                  _keyboardAnchorFocus
+                                                      .requestFocus();
+                                                }
                                               }
-                                            }
-                                          : null,
-                                      onTap: () => setState(
-                                          () => _selectedBucket = tab.bucket),
-                                    );
+                                            : null,
+                                        onTap: () => setState(
+                                            () => _selectedBucket = tab.bucket),
+                                      );
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                _SearchPillButton(
+                                  label: _selectedGenre.isAll
+                                      ? 'All Genres'
+                                      : _selectedGenre.label,
+                                  compact: true,
+                                  selected: !_selectedGenre.isAll,
+                                  onTap: _openGenrePicker,
+                                ),
+                                const SizedBox(width: 8),
+                                FloxRatingsFilterChip(
+                                  height: 36,
+                                  onChanged: () {
+                                    if (mounted && _query.trim().isNotEmpty) {
+                                      _triggerFederatedSearch(_query);
+                                    }
                                   },
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              _SearchPillButton(
-                                label: _selectedGenre.isAll
-                                    ? 'All Genres'
-                                    : _selectedGenre.label,
-                                compact: true,
-                                selected: !_selectedGenre.isAll,
-                                onTap: _openGenrePicker,
-                              ),
-                              const SizedBox(width: 8),
-                              FloxRatingsFilterChip(
-                                height: 36,
-                                onChanged: () {
-                                  if (mounted && _query.trim().isNotEmpty) {
-                                    _triggerFederatedSearch(_query);
-                                  }
-                                },
-                              ),
-                              const SizedBox(width: 8),
-                              const FloxFontSizeFilterChip(height: 36),
-                            ],
+                                const SizedBox(width: 8),
+                                const FloxFontSizeFilterChip(height: 36),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -1913,59 +1921,76 @@ class _SearchKeyTile extends StatefulWidget {
 }
 
 class _SearchKeyTileState extends State<_SearchKeyTile> {
-  bool _focused = false;
+  final ValueNotifier<bool> _focused = ValueNotifier<bool>(false);
+
+  @override
+  void dispose() {
+    _focused.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return FloxTvFocusable(
-      focusNode: widget.focusNode,
-      autofocus: widget.autofocus,
-      onFocusChange: (f) => setState(() => _focused = f),
-      onKeyEvent: (_, event) {
-        final onArrowRight = widget.onArrowRight;
-        if (event is KeyDownEvent &&
-            event.logicalKey == LogicalKeyboardKey.arrowRight &&
-            onArrowRight != null) {
-          onArrowRight();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      onTap: widget.onTap,
-      child: AnimatedScale(
-        duration: const Duration(milliseconds: 90),
-        scale: _focused ? 1.06 : 1.0,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 90),
-          alignment: Alignment.center,
-          padding: EdgeInsets.symmetric(
-            horizontal: widget.compact ? 6 : 4,
-            vertical: widget.compact ? 9 : 4,
-          ),
-          decoration: BoxDecoration(
-            color: _focused ? const Color(0xFF1A2639) : const Color(0xEB141923),
-            borderRadius: BorderRadius.circular(9),
-            border: Border.all(
-              color: _focused ? const Color(0xFF00E5FF) : Colors.white24,
-              width: _focused ? 2.5 : 1.4,
-            ),
-            boxShadow: _focused
-                ? [
-                    BoxShadow(
-                      color: const Color(0xFF00E5FF).withValues(alpha: 0.45),
-                      blurRadius: 12,
-                    ),
-                  ]
-                : null,
-          ),
-          child: Text(
-            widget.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: _focused ? const Color(0xFF00E5FF) : Colors.white,
-              fontSize: widget.compact ? 12 : 14.5,
-              fontWeight: FontWeight.w900,
+    return RepaintBoundary(
+      child: FloxTvFocusable(
+        focusNode: widget.focusNode,
+        autofocus: widget.autofocus,
+        onFocusChange: (f) => _focused.value = f,
+        onKeyEvent: (_, event) {
+          final onArrowRight = widget.onArrowRight;
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.arrowRight &&
+              onArrowRight != null) {
+            onArrowRight();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        onTap: widget.onTap,
+        child: ValueListenableBuilder<bool>(
+          valueListenable: _focused,
+          builder: (_, focused, _) => AnimatedScale(
+            duration: const Duration(milliseconds: 90),
+            scale: focused ? 1.06 : 1.0,
+            child: Container(
+              alignment: Alignment.center,
+              padding: EdgeInsets.symmetric(
+                horizontal: widget.compact ? 6 : 4,
+                vertical: widget.compact ? 9 : 4,
+              ),
+              decoration: BoxDecoration(
+                color: focused
+                    ? _FloxSearchScreenState._accentCyan
+                    : const Color(0xEB141923),
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(
+                  color: focused
+                      ? _FloxSearchScreenState._accentCyan
+                      : Colors.white24,
+                  width: focused ? 2.0 : 1.2,
+                ),
+                boxShadow: focused
+                    ? [
+                        BoxShadow(
+                          color: _FloxSearchScreenState._accentCyan
+                              .withValues(alpha: 0.45),
+                          blurRadius: 12,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Text(
+                widget.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: focused
+                      ? _FloxSearchScreenState._focusTextNavy
+                      : Colors.white,
+                  fontSize: widget.compact ? 12 : 14.5,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
             ),
           ),
         ),
@@ -1998,79 +2023,95 @@ class _SearchPillButton extends StatefulWidget {
 }
 
 class _SearchPillButtonState extends State<_SearchPillButton> {
-  bool _focused = false;
+  final ValueNotifier<bool> _focused = ValueNotifier<bool>(false);
+
+  @override
+  void dispose() {
+    _focused.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return FloxTvFocusable(
-      focusNode: widget.focusNode,
-      onFocusChange: (f) => setState(() => _focused = f),
-      onKeyEvent: (_, event) {
-        final onArrowLeft = widget.onArrowLeft;
-        if (event is KeyDownEvent &&
-            event.logicalKey == LogicalKeyboardKey.arrowLeft &&
-            onArrowLeft != null) {
-          onArrowLeft();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      onTap: widget.onTap,
-      child: AnimatedScale(
-        duration: const Duration(milliseconds: 95),
-        scale: _focused ? 1.05 : 1.0,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 95),
-          padding: EdgeInsets.symmetric(
-            horizontal: widget.compact ? 11 : 14,
-            vertical: widget.compact ? 5 : 7,
-          ),
-          decoration: BoxDecoration(
-            color: _focused
-                ? const Color(0xFF1A2639)
-                : widget.selected
-                    ? const Color(0xFF192739)
-                    : const Color(0xEB141923),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: _focused
-                  ? const Color(0xFF00E5FF)
-                  : widget.selected
-                      ? const Color(0xFF00E5FF).withValues(alpha: 0.75)
-                      : Colors.white24,
-              width: _focused ? 2.5 : 1.5,
-            ),
-            boxShadow: _focused
-                ? [
-                    BoxShadow(
-                      color: const Color(0xFF00E5FF).withValues(alpha: 0.42),
-                      blurRadius: 12,
-                    ),
-                  ]
-                : null,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (widget.icon != null) ...[
-                Icon(
-                  widget.icon,
-                  size: 14,
-                  color: _focused || widget.selected
-                      ? const Color(0xFF00E5FF)
-                      : Colors.white,
-                ),
-                const SizedBox(width: 6),
-              ],
-              Text(
-                widget.label,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w800,
-                ),
+    return RepaintBoundary(
+      child: FloxTvFocusable(
+        focusNode: widget.focusNode,
+        onFocusChange: (f) => _focused.value = f,
+        onKeyEvent: (_, event) {
+          final onArrowLeft = widget.onArrowLeft;
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.arrowLeft &&
+              onArrowLeft != null) {
+            onArrowLeft();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        onTap: widget.onTap,
+        child: ValueListenableBuilder<bool>(
+          valueListenable: _focused,
+          builder: (_, focused, _) => AnimatedScale(
+            duration: const Duration(milliseconds: 95),
+            scale: focused ? 1.05 : 1.0,
+            child: Container(
+              padding: EdgeInsets.symmetric(
+                horizontal: widget.compact ? 11 : 14,
+                vertical: widget.compact ? 5 : 7,
               ),
-            ],
+              decoration: BoxDecoration(
+                color: focused
+                    ? _FloxSearchScreenState._accentCyan
+                    : widget.selected
+                        ? const Color(0xFF192739)
+                        : const Color(0xEB141923),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: focused
+                      ? _FloxSearchScreenState._accentCyan
+                      : widget.selected
+                          ? _FloxSearchScreenState._accentCyan
+                              .withValues(alpha: 0.75)
+                          : Colors.white24,
+                  width: focused ? 2.0 : 1.2,
+                ),
+                boxShadow: focused
+                    ? [
+                        BoxShadow(
+                          color: _FloxSearchScreenState._accentCyan
+                              .withValues(alpha: 0.42),
+                          blurRadius: 12,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.icon != null) ...[
+                    Icon(
+                      widget.icon,
+                      size: 14,
+                      color: focused
+                          ? _FloxSearchScreenState._focusTextNavy
+                          : (widget.selected
+                              ? _FloxSearchScreenState._accentCyan
+                              : Colors.white),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  Text(
+                    widget.label,
+                    style: TextStyle(
+                      color: focused
+                          ? _FloxSearchScreenState._focusTextNavy
+                          : Colors.white,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -2095,7 +2136,7 @@ class _SearchResultPosterCard extends StatefulWidget {
 }
 
 class _SearchResultPosterCardState extends State<_SearchResultPosterCard> {
-  bool _focused = false;
+  final ValueNotifier<bool> _focused = ValueNotifier<bool>(false);
   Timer? _longPressTimer;
   bool _longPressTriggered = false;
   String? _resolvedTmdbPoster;
@@ -2155,6 +2196,7 @@ class _SearchResultPosterCardState extends State<_SearchResultPosterCard> {
   @override
   void dispose() {
     _longPressTimer?.cancel();
+    _focused.dispose();
     super.dispose();
   }
 
@@ -2224,66 +2266,74 @@ class _SearchResultPosterCardState extends State<_SearchResultPosterCard> {
 
     final bool showFallbackCard = activeUrl.isEmpty;
 
-    return MouseRegion(
-      onEnter: (_) => setWebPosterContextMenuSuppressed(true),
-      onExit: (_) => setWebPosterContextMenuSuppressed(false),
-      child: GestureDetector(
-        onLongPress: _openPosterActions,
-        onSecondaryTapDown: (_) => _openPosterActions(),
-        child: FloxTvFocusable(
-          onFocusChange: (f) {
-            if (!f) {
-              _longPressTimer?.cancel();
-              _longPressTriggered = false;
-            }
-            setState(() => _focused = f);
-          },
-          onKeyEvent: (_, event) {
-            if (event is KeyDownEvent) {
-              final onArrowLeft = widget.onArrowLeft;
-              if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
-                  onArrowLeft != null) {
-                onArrowLeft();
+    return RepaintBoundary(
+      child: MouseRegion(
+        onEnter: (_) => setWebPosterContextMenuSuppressed(true),
+        onExit: (_) => setWebPosterContextMenuSuppressed(false),
+        child: GestureDetector(
+          onLongPress: _openPosterActions,
+          onSecondaryTapDown: (_) => _openPosterActions(),
+          child: FloxTvFocusable(
+            onFocusChange: (f) {
+              if (!f) {
+                _longPressTimer?.cancel();
+                _longPressTriggered = false;
+              }
+              _focused.value = f;
+            },
+            onKeyEvent: (_, event) {
+              if (event is KeyDownEvent) {
+                final onArrowLeft = widget.onArrowLeft;
+                if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
+                    onArrowLeft != null) {
+                  onArrowLeft();
+                  return KeyEventResult.handled;
+                }
+                if (isPosterContextMenuKey(event)) {
+                  _openPosterActions();
+                  return KeyEventResult.handled;
+                }
+                if (isTvSelectKey(event.logicalKey)) {
+                  _startLongPressTimer();
+                  return KeyEventResult.handled;
+                }
+              } else if (event is KeyUpEvent && isTvSelectKey(event.logicalKey)) {
+                _cancelLongPressTimer(triggerTapIfShort: true);
                 return KeyEventResult.handled;
               }
-              if (isPosterContextMenuKey(event)) {
-                _openPosterActions();
-                return KeyEventResult.handled;
-              }
-              if (isTvSelectKey(event.logicalKey)) {
-                _startLongPressTimer();
-                return KeyEventResult.handled;
-              }
-            } else if (event is KeyUpEvent && isTvSelectKey(event.logicalKey)) {
-              _cancelLongPressTimer(triggerTapIfShort: true);
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
-          },
-          onTap: widget.onTap,
-          child: AnimatedScale(
-            duration: const Duration(milliseconds: 100),
-            scale: _focused ? 1.05 : 1.0,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 100),
-              width: 138,
-              decoration: BoxDecoration(
-                color: const Color(0xFF121826),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: _focused ? const Color(0xFF00E5FF) : Colors.white12,
-                  width: _focused ? 2.5 : 1.2,
+              return KeyEventResult.ignored;
+            },
+            onTap: widget.onTap,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _focused,
+              builder: (_, focused, cardBody) => AnimatedScale(
+                duration: const Duration(milliseconds: 100),
+                scale: focused ? 1.05 : 1.0,
+                child: Container(
+                  width: 138,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF121826),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: focused
+                          ? _FloxSearchScreenState._accentCyan
+                          : Colors.white12,
+                      width: focused ? 2.5 : 1.2,
+                    ),
+                    boxShadow: focused
+                        ? [
+                            BoxShadow(
+                              color: _FloxSearchScreenState._accentCyan
+                                  .withValues(alpha: 0.42),
+                              blurRadius: 14,
+                            ),
+                          ]
+                        : null,
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: cardBody,
                 ),
-                boxShadow: _focused
-                    ? [
-                        BoxShadow(
-                          color: const Color(0xFF00E5FF).withValues(alpha: 0.42),
-                          blurRadius: 14,
-                        ),
-                      ]
-                    : null,
               ),
-              clipBehavior: Clip.antiAlias,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -2345,7 +2395,7 @@ class _SearchResultPosterCardState extends State<_SearchResultPosterCard> {
                             color: const Color(0xDE090B10),
                             borderRadius: BorderRadius.circular(6),
                             border: Border.all(
-                              color: const Color(0xFF00E5FF)
+                              color: _FloxSearchScreenState._accentCyan
                                   .withValues(alpha: 0.65),
                             ),
                           ),
@@ -2354,7 +2404,7 @@ class _SearchResultPosterCardState extends State<_SearchResultPosterCard> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              color: Color(0xFF00E5FF),
+                              color: _FloxSearchScreenState._accentCyan,
                               fontSize: 9.5,
                               fontWeight: FontWeight.w900,
                             ),
@@ -2458,45 +2508,80 @@ class _LoadMoreCard extends StatefulWidget {
 }
 
 class _LoadMoreCardState extends State<_LoadMoreCard> {
-  bool _focused = false;
+  final ValueNotifier<bool> _focused = ValueNotifier<bool>(false);
+
+  @override
+  void dispose() {
+    _focused.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return FloxTvFocusable(
-      onFocusChange: (f) => setState(() => _focused = f),
-      onTap: widget.onTap,
-      child: AnimatedScale(
-        duration: const Duration(milliseconds: 100),
-        scale: _focused ? 1.05 : 1.0,
-        child: Container(
-          width: 138,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: _focused ? const Color(0xFF1A2639) : const Color(0xEB141923),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: _focused ? const Color(0xFF00E5FF) : Colors.white24,
-              width: _focused ? 2.5 : 1.5,
+    return RepaintBoundary(
+      child: FloxTvFocusable(
+        onFocusChange: (f) => _focused.value = f,
+        onTap: widget.onTap,
+        child: ValueListenableBuilder<bool>(
+          valueListenable: _focused,
+          builder: (_, focused, _) => AnimatedScale(
+            duration: const Duration(milliseconds: 100),
+            scale: focused ? 1.05 : 1.0,
+            child: Container(
+              width: 138,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: focused
+                    ? _FloxSearchScreenState._accentCyan
+                    : const Color(0xEB141923),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: focused
+                      ? _FloxSearchScreenState._accentCyan
+                      : Colors.white24,
+                  width: focused ? 2.0 : 1.2,
+                ),
+                boxShadow: focused
+                    ? [
+                        BoxShadow(
+                          color: _FloxSearchScreenState._accentCyan
+                              .withValues(alpha: 0.42),
+                          blurRadius: 12,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: widget.isLoading
+                  ? CircularProgressIndicator(
+                      color: focused
+                          ? _FloxSearchScreenState._focusTextNavy
+                          : _FloxSearchScreenState._accentCyan,
+                    )
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.add_circle_outline_rounded,
+                          color: focused
+                              ? _FloxSearchScreenState._focusTextNavy
+                              : _FloxSearchScreenState._accentCyan,
+                          size: 30,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Load More',
+                          style: TextStyle(
+                            color: focused
+                                ? _FloxSearchScreenState._focusTextNavy
+                                : Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
             ),
           ),
-          child: widget.isLoading
-              ? const CircularProgressIndicator(color: Color(0xFF00E5FF))
-              : const Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.add_circle_outline_rounded,
-                        color: Color(0xFF00E5FF), size: 30),
-                    SizedBox(height: 8),
-                    Text(
-                      'Load More',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ],
-                ),
         ),
       ),
     );

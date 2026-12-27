@@ -391,6 +391,8 @@ class FloxPlayerService {
       ValueNotifier<List<FloxAudioTrack>>(const []);
   final ValueNotifier<List<FloxSubtitleTrack>> subtitleTracks =
       ValueNotifier<List<FloxSubtitleTrack>>(const []);
+  bool _tracksCachedForStream = false;
+  bool get hasCachedTracksForStream => _tracksCachedForStream;
   final ValueNotifier<List<FloxExternalSubtitleOption>> externalSubtitles =
       ValueNotifier<List<FloxExternalSubtitleOption>>(const []);
   final ValueNotifier<String?> selectedExternalSubtitleId =
@@ -669,6 +671,7 @@ class FloxPlayerService {
           subtitleTracks.value = parsedSubs;
           _autoEnableDefaultSubtitleIfNeeded(parsedSubs);
         }
+        _tracksCachedForStream = true;
         _applyEnglishPreferences();
         break;
       case 'cues':
@@ -811,6 +814,7 @@ class FloxPlayerService {
       errorMessage.value = null;
       reconnectingStatus.value = null;
       activeCues.value = const [];
+      _tracksCachedForStream = false;
       audioTracks.value = const [];
       subtitleTracks.value = const [];
       videoSize.value = const Size(16, 9);
@@ -1089,6 +1093,7 @@ class FloxPlayerService {
     isReconnectingNative.value = false;
     reconnectingStatus.value = null;
     activeCues.value = const [];
+    _tracksCachedForStream = false;
     audioTracks.value = const [];
     subtitleTracks.value = const [];
     externalSubtitles.value = const [];
@@ -1204,9 +1209,27 @@ class FloxPlayerService {
       });
 
   /// User-initiated audio pick (OSD) - stops English auto-selection from
-  /// overriding the choice later in the session.
+  /// overriding the choice later in the session, and updates cached selection
+  /// immediately for instant UI feedback.
   Future<void> selectAudioTrackByUser(int groupIndex, int trackIndex) {
     _userPickedAudio = true;
+    final current = audioTracks.value;
+    if (current.isNotEmpty) {
+      audioTracks.value = [
+        for (final t in current)
+          FloxAudioTrack(
+            groupIndex: t.groupIndex,
+            trackIndex: t.trackIndex,
+            id: t.id,
+            label: t.label,
+            language: t.language,
+            codecs: t.codecs,
+            channelCount: t.channelCount,
+            bitrate: t.bitrate,
+            selected: t.groupIndex == groupIndex && t.trackIndex == trackIndex,
+          ),
+      ];
+    }
     return selectAudioTrack(groupIndex, trackIndex);
   }
 
@@ -1647,8 +1670,13 @@ class FloxPlayerService {
         });
       });
 
-  Future<void> refreshTracks() => _serialize(() async {
+  Future<void> refreshTracks({bool force = false}) => _serialize(() async {
         if (!isAndroidNative) return;
+        if (!force &&
+            _tracksCachedForStream &&
+            (audioTracks.value.isNotEmpty || subtitleTracks.value.isNotEmpty)) {
+          return;
+        }
         final res =
             await _methodChannel.invokeMapMethod<String, dynamic>('getTracks');
         if (res != null) {

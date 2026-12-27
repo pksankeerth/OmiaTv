@@ -2855,7 +2855,7 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
     _loadDetails();
     unawaited(_startHybridProbe());
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _primaryPlayFocusNode.canRequestFocus) {
+      if (mounted && _primaryPlayFocusNode.canRequestFocus && _primaryPlayFocusNode.context != null) {
         _primaryPlayFocusNode.requestFocus();
       }
     });

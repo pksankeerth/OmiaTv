@@ -1002,7 +1002,7 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
       unawaited(_executeDiscoverQuery(page: 1, append: false));
       return;
     }
-    _debounceTimer = Timer(const Duration(milliseconds: 280), () {
+    _debounceTimer = Timer(const Duration(milliseconds: 350), () {
       if (mounted) {
         unawaited(_executeDiscoverQuery(page: 1, append: false));
       }

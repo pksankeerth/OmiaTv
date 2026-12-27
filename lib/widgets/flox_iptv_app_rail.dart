@@ -53,7 +53,7 @@ class _FloxIptvAppRailDrawerState extends State<FloxIptvAppRailDrawer> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _firstItemFocus.canRequestFocus) {
+      if (mounted && _firstItemFocus.canRequestFocus && _firstItemFocus.context != null) {
         _firstItemFocus.requestFocus();
       }
     });

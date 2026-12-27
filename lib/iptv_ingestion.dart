@@ -11,6 +11,32 @@ import 'settings_screen.dart';
 import 'settings_theme_store.dart';
 import 'widgets/flox_poster_artwork.dart';
 
+/// Top-level isolate helper to hydrate cached IPTV JSON maps without blocking
+/// or spiking UI-isolate memory on Fire TV Stick.
+({List<IptvChannelEntry> entries, int live, int vod, int series})
+    _hydrateIptvCacheIsolate(List<Map<String, dynamic>> rawMaps) {
+  final hydrated = <IptvChannelEntry>[];
+  int live = 0;
+  int vod = 0;
+  int series = 0;
+  for (final m in rawMaps) {
+    final entry = IptvChannelEntry.fromJson(m);
+    hydrated.add(entry);
+    switch (entry.mediaKind) {
+      case 'live':
+        live++;
+        break;
+      case 'movie':
+        vod++;
+        break;
+      case 'series':
+        series++;
+        break;
+    }
+  }
+  return (entries: hydrated, live: live, vod: vod, series: series);
+}
+
 class IptvIngestionProgress {
   final bool isUpdating;
   final String phaseLabel;
@@ -1044,20 +1070,16 @@ class FloxIptvIngestionStore {
     try {
       final decodedMaps = await flox_io.loadGzipJsonCache(pid);
       if (decodedMaps.isEmpty || entries.isNotEmpty) return;
-      final hydrated = [
-        for (final m in decodedMaps) IptvChannelEntry.fromJson(m),
-      ];
-      final l = hydrated.where((e) => e.mediaKind == 'live').length;
-      final v = hydrated.where((e) => e.mediaKind == 'movie').length;
-      final s = hydrated.where((e) => e.mediaKind == 'series').length;
+      final parsed = await compute(_hydrateIptvCacheIsolate, decodedMaps);
+      if (entries.isNotEmpty) return;
       updateSnapshot(
-        nextEntries: hydrated,
-        live: l > 0 ? l : liveCount,
-        vod: v > 0 ? v : vodCount,
-        series: s > 0 ? s : seriesCount,
+        nextEntries: parsed.entries,
+        live: parsed.live > 0 ? parsed.live : liveCount,
+        vod: parsed.vod > 0 ? parsed.vod : vodCount,
+        series: parsed.series > 0 ? parsed.series : seriesCount,
         programs: epgProgramCount > 0
             ? epgProgramCount
-            : ((l > 0 ? l : liveCount) * 2),
+            : ((parsed.live > 0 ? parsed.live : liveCount) * 2),
         persistCounts: false,
         preserveUpdatedAt: true,
       );
