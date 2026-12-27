@@ -877,6 +877,8 @@ class FloxIptvIngestionStore {
       effectiveVodCount > 0 ||
       effectiveSeriesCount > 0;
 
+  static bool get hasCachedChannels => hasHydratedContent;
+
   static String get effectiveSummaryText =>
       'Live Channels: $effectiveLiveCount | Movies: $effectiveVodCount | Series: $effectiveSeriesCount';
 
@@ -1068,9 +1070,12 @@ class FloxIptvIngestionStore {
     await _loadCountsFromPrefsIfNeeded(pid);
     if (kIsWeb || entries.isNotEmpty) return;
     try {
-      final decodedMaps = await flox_io.loadGzipJsonCache(pid);
+      final decodedMaps = await flox_io
+          .loadGzipJsonCache(pid)
+          .timeout(const Duration(seconds: 6));
       if (decodedMaps.isEmpty || entries.isNotEmpty) return;
-      final parsed = await compute(_hydrateIptvCacheIsolate, decodedMaps);
+      final parsed = await compute(_hydrateIptvCacheIsolate, decodedMaps)
+          .timeout(const Duration(seconds: 8));
       if (entries.isNotEmpty) return;
       updateSnapshot(
         nextEntries: parsed.entries,
@@ -1283,8 +1288,11 @@ class FloxIptvIngestionService {
   static String _autoSyncedLoginKey = '';
   static Timer? _etaTicker;
   static int _lastMeasuredSyncSeconds = 14;
-  static const Duration syncCooldown = Duration(seconds: 45);
-  static const Duration failureCooldown = Duration(seconds: 8);
+  static const Duration syncCooldown = Duration(minutes: 15);
+  static const Duration failureCooldown = Duration(minutes: 2);
+  static const Duration ingestionFetchTimeout = Duration(seconds: 25);
+  static const Duration maxAutoSyncDuration = Duration(seconds: 60);
+  static const Duration maxManualSyncDuration = Duration(seconds: 90);
 
   static void resetSyncCooldown() {
     _lastSuccessfulSyncAt = null;
@@ -2823,7 +2831,7 @@ class FloxIptvIngestionService {
           '$base/player_api.php?username=$encUser&password=$encPass',
           customHeader: customHeader,
           useStreamHeaders: true,
-          timeout: const Duration(seconds: 30),
+          timeout: const Duration(seconds: 15),
         );
         if (infoRes.statusCode != 200) {
           accountError = 'Account HTTP ${infoRes.statusCode}';
@@ -2866,7 +2874,7 @@ class FloxIptvIngestionService {
           '$base/player_api.php?username=$encUser&password=$encPass&action=$action',
           customHeader: customHeader,
           useStreamHeaders: true,
-          timeout: const Duration(seconds: 60),
+          timeout: const Duration(seconds: 15),
         );
         if (r.statusCode != 200) return;
         for (final c in _decodeJsonList(r.bodyBytes)) {
@@ -2895,6 +2903,7 @@ class FloxIptvIngestionService {
     final errors = <String>[];
 
     Future<void> loadLive() async {
+      if (FloxIptvIngestionStore.stopRequested) return;
       try {
         FloxIptvIngestionStore.progressNotifier.value = IptvIngestionProgress(
           isUpdating: !FloxIptvIngestionStore.stopRequested,
@@ -2909,7 +2918,7 @@ class FloxIptvIngestionService {
           '$base/player_api.php?username=$encUser&password=$encPass&action=get_live_streams',
           customHeader: customHeader,
           useStreamHeaders: true,
-          timeout: const Duration(seconds: 60),
+          timeout: ingestionFetchTimeout,
         );
         if (!isValidJsonResponse(res)) {
           errors.add('Live ${describeHttpError(res)}');
@@ -2967,7 +2976,7 @@ class FloxIptvIngestionService {
           '$base/player_api.php?username=$encUser&password=$encPass&action=get_vod_streams',
           customHeader: customHeader,
           useStreamHeaders: true,
-          timeout: const Duration(seconds: 60),
+          timeout: ingestionFetchTimeout,
         );
         if (!isValidJsonResponse(res)) {
           errors.add('VOD ${describeHttpError(res)}');
@@ -3018,7 +3027,7 @@ class FloxIptvIngestionService {
           '$base/player_api.php?username=$encUser&password=$encPass&action=get_series',
           customHeader: customHeader,
           useStreamHeaders: true,
-          timeout: const Duration(seconds: 60),
+          timeout: ingestionFetchTimeout,
         );
         if (!isValidJsonResponse(res)) {
           errors.add('Series ${describeHttpError(res)}');
@@ -3462,7 +3471,9 @@ class FloxIptvIngestionService {
     }
 
     final client =
-        createClient(connectionTimeout: const Duration(seconds: 60));
+        createClient(connectionTimeout: ingestionFetchTimeout);
+    final m3uSw = Stopwatch()..start();
+    const maxM3uDuration = Duration(seconds: 45);
     final initialAuth = extractUrlAuthAndHeaders(
       url,
       baseHeaders: headers,
@@ -3478,6 +3489,11 @@ class FloxIptvIngestionService {
         Uri currentUri = initialUri;
         Map<String, String> currentHeaders = Map<String, String>.from(attemptHeaders);
         for (int hop = 0; hop < 6; hop++) {
+          if (FloxIptvIngestionStore.stopRequested ||
+              _activeCancelToken?.isCancelled == true ||
+              m3uSw.elapsed >= maxM3uDuration) {
+            return (stream: null, error: 'TimeoutException: M3U fetch aborted or timed out');
+          }
           final hopAuth = kIsWeb
               ? (url: currentUri.toString(), headers: currentHeaders)
               : extractUrlAuthAndHeaders(
@@ -3493,7 +3509,7 @@ class FloxIptvIngestionService {
             req.headers.addAll(currentHeaders);
           }
           final streamed =
-              await client.send(req).timeout(const Duration(seconds: 60));
+              await client.send(req).timeout(ingestionFetchTimeout);
           final status = streamed.statusCode;
           if (status == 301 ||
               status == 302 ||
@@ -3551,8 +3567,13 @@ class FloxIptvIngestionService {
           .transform(const Utf8Decoder(allowMalformed: true))
           .transform(const LineSplitter());
       await for (final rawLine in lineStream.timeout(
-        const Duration(seconds: 60),
+        ingestionFetchTimeout,
       )) {
+        if (FloxIptvIngestionStore.stopRequested ||
+            _activeCancelToken?.isCancelled == true ||
+            m3uSw.elapsed >= maxM3uDuration) {
+          break;
+        }
         final line = rawLine.trim();
         if (line.isEmpty) continue;
         if (line.startsWith('#EXTINF:')) {
@@ -3732,10 +3753,12 @@ class FloxIptvIngestionService {
     }
   }
 
-  /// Hydrates cached playlist & non-zero counts immediately on login, and
-  /// strictly respects persisted `initialSyncCompleted`, `lastFullSyncAt`, and
-  /// the configured update interval so reopening the app never triggers an
-  /// unnecessary re-sync.
+  /// Hydrates cached playlist & non-zero counts immediately on login.
+  /// Shows cached channels right away without blocking behind a full re-sync;
+  /// only runs an automatic sync when no cached channels exist, no sync is
+  /// already running, and no recent sync attempt/completion occurred.
+  /// Manual refresh remains explicit via [syncAllConfiguredProviders] with
+  /// `force: true`.
   static Future<IptvIngestionResult> triggerAutoSyncOnLogin({
     required String profileId,
     bool includeEpg = true,
@@ -3743,6 +3766,15 @@ class FloxIptvIngestionService {
     final pid = profileId.trim().toLowerCase();
     FloxIptvIngestionStore.hydrateFromSources(FloxSettingsStore.iptvSources);
     await FloxIptvIngestionStore.loadCachedIntoStoreIfNeeded(pid);
+
+    if (FloxIptvIngestionStore.hasCachedChannels) {
+      return IptvIngestionResult(
+        entries: FloxIptvIngestionStore.entries,
+        liveCount: FloxIptvIngestionStore.effectiveLiveCount,
+        vodCount: FloxIptvIngestionStore.effectiveVodCount,
+        seriesCount: FloxIptvIngestionStore.effectiveSeriesCount,
+      );
+    }
 
     if (!hasConfiguredPlaylist()) {
       return IptvIngestionResult(
@@ -3764,6 +3796,31 @@ class FloxIptvIngestionService {
       return _inFlightSyncFuture!;
     }
 
+    final now = DateTime.now();
+    if (_lastSyncedProfileId == pid) {
+      if (_lastSuccessfulSyncAt != null &&
+          now.difference(_lastSuccessfulSyncAt!) < syncCooldown) {
+        return IptvIngestionResult(
+          entries: FloxIptvIngestionStore.entries,
+          liveCount: FloxIptvIngestionStore.effectiveLiveCount,
+          vodCount: FloxIptvIngestionStore.effectiveVodCount,
+          seriesCount: FloxIptvIngestionStore.effectiveSeriesCount,
+        );
+      }
+      if (_lastSyncAttemptAt != null &&
+          now.difference(_lastSyncAttemptAt!) < failureCooldown) {
+        return IptvIngestionResult(
+          entries: FloxIptvIngestionStore.entries,
+          liveCount: FloxIptvIngestionStore.effectiveLiveCount,
+          vodCount: FloxIptvIngestionStore.effectiveVodCount,
+          seriesCount: FloxIptvIngestionStore.effectiveSeriesCount,
+          error: FloxIptvIngestionStore.lastError.isNotEmpty
+              ? FloxIptvIngestionStore.lastError
+              : null,
+        );
+      }
+    }
+
     final interval = FloxExtendedSettingsStore.iptvAutoUpdateIntervalDuration;
     if (!FloxExtendedSettingsStore.iptvAutoSyncOnLogin || interval == null) {
       return IptvIngestionResult(
@@ -3779,7 +3836,6 @@ class FloxIptvIngestionService {
     final enabledSources =
         FloxSettingsStore.iptvSources.where((s) => s.isEnabled).toList();
     if (enabledSources.isNotEmpty) {
-      final now = DateTime.now();
       final anyNeedsSync = enabledSources.any((s) {
         if (!s.initialSyncCompleted) return true;
         final rawTs = s.lastFullSyncAt.trim().isNotEmpty
@@ -3801,8 +3857,7 @@ class FloxIptvIngestionService {
 
     if (_autoSyncedLoginKey == pid &&
         _lastSyncedProfileId == pid &&
-        _lastSuccessfulSyncAt != null &&
-        FloxIptvIngestionStore.entries.isNotEmpty) {
+        _lastSuccessfulSyncAt != null) {
       return IptvIngestionResult(
         entries: FloxIptvIngestionStore.entries,
         liveCount: FloxIptvIngestionStore.effectiveLiveCount,
@@ -3821,7 +3876,23 @@ class FloxIptvIngestionService {
     }
 
     _autoSyncedLoginKey = pid;
-    return syncAllConfiguredProviders(force: false, includeEpg: includeEpg);
+    try {
+      return await syncAllConfiguredProviders(force: false, includeEpg: includeEpg)
+          .timeout(maxAutoSyncDuration);
+    } catch (e) {
+      cancelActiveSync();
+      final errText = 'Auto-sync timed out or failed: $e';
+      FloxIptvIngestionStore.lastError = errText;
+      FloxIptvIngestionStore.serverStatus =
+          FloxIptvIngestionStore.formatErrorStatus(errText);
+      return IptvIngestionResult(
+        entries: FloxIptvIngestionStore.entries,
+        liveCount: FloxIptvIngestionStore.effectiveLiveCount,
+        vodCount: FloxIptvIngestionStore.effectiveVodCount,
+        seriesCount: FloxIptvIngestionStore.effectiveSeriesCount,
+        error: errText,
+      );
+    }
   }
 
   /// Strict singleton refresh for all configured `iptv.provider` playlists.
@@ -3886,22 +3957,65 @@ class FloxIptvIngestionService {
     _isRefreshing = true;
     _lastSyncAttemptAt = now;
     _lastSyncedProfileId = currentPid;
+    final overallTimeout = force ? maxManualSyncDuration : maxAutoSyncDuration;
     late final Future<IptvIngestionResult> future;
     future = _executeSyncAllConfiguredProviders(
       currentPid: currentPid,
       includeEpg: includeEpg,
       pauseWhenPlaybackActive: !force,
-    ).whenComplete(() {
-      _stopEtaTicker();
-      _isRefreshing = false;
-      if (identical(_inFlightSyncFuture, future)) {
-        _inFlightSyncFuture = null;
-      }
-      if (identical(_inFlightPerPlaylist[activeKey], future)) {
-        _inFlightPerPlaylist.remove(activeKey);
-      }
-      FloxIptvIngestionStore.isSyncing = false;
-    });
+    )
+        .timeout(
+          overallTimeout,
+          onTimeout: () {
+            cancelActiveSync();
+            final errMsg =
+                'TimeoutException: IPTV sync timed out after ${overallTimeout.inSeconds}s';
+            FloxIptvIngestionStore.lastError = errMsg;
+            FloxIptvIngestionStore.serverStatus =
+                FloxIptvIngestionStore.formatErrorStatus(errMsg);
+            return IptvIngestionResult(
+              entries: FloxIptvIngestionStore.entries,
+              liveCount: FloxIptvIngestionStore.effectiveLiveCount,
+              vodCount: FloxIptvIngestionStore.effectiveVodCount,
+              seriesCount: FloxIptvIngestionStore.effectiveSeriesCount,
+              error: errMsg,
+            );
+          },
+        )
+        .catchError((Object e) {
+          cancelActiveSync();
+          final errMsg = 'Sync error: $e';
+          FloxIptvIngestionStore.lastError = errMsg;
+          FloxIptvIngestionStore.serverStatus =
+              FloxIptvIngestionStore.formatErrorStatus(errMsg);
+          return IptvIngestionResult(
+            entries: FloxIptvIngestionStore.entries,
+            liveCount: FloxIptvIngestionStore.effectiveLiveCount,
+            vodCount: FloxIptvIngestionStore.effectiveVodCount,
+            seriesCount: FloxIptvIngestionStore.effectiveSeriesCount,
+            error: errMsg,
+          );
+        })
+        .whenComplete(() {
+          _stopEtaTicker();
+          _isRefreshing = false;
+          if (identical(_inFlightSyncFuture, future)) {
+            _inFlightSyncFuture = null;
+          }
+          if (identical(_inFlightPerPlaylist[activeKey], future)) {
+            _inFlightPerPlaylist.remove(activeKey);
+          }
+          FloxIptvIngestionStore.isSyncing = false;
+          if (FloxIptvIngestionStore.progressNotifier.value.isUpdating) {
+            FloxIptvIngestionStore.progressNotifier.value = IptvIngestionProgress(
+              isUpdating: false,
+              phaseLabel: FloxIptvIngestionStore.lastError.isNotEmpty
+                  ? 'Sync stopped'
+                  : 'Idle',
+              processedCount: FloxIptvIngestionStore.entries.length,
+            );
+          }
+        });
     _inFlightSyncFuture = future;
     _inFlightPerPlaylist[activeKey] = future;
     return future;
@@ -4034,6 +4148,10 @@ class FloxIptvIngestionService {
         }
         if (xtResult.error != null) {
           errors.add('$label Xtream: ${xtResult.error}');
+          final lowerErr = xtResult.error!.toLowerCase();
+          if (lowerErr.contains('timeout') || lowerErr.contains('cancel')) {
+            return;
+          }
         }
       }
 

@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.65',
+      title: 'Fix: Load Cached IPTV Channels Immediately & Stop Startup Sync Loop',
+      changes: [
+        'Load cached IPTV channels immediately on startup without blocking behind a full playlist re-sync when cache exists',
+        'Extended auto-sync cooldown guards (15 min success / 2 min failure) and added bounded wall-clock timeouts and error catches across Xtream/M3U ingestion fetches to prevent 5-minute loops and Fire TV OOM crashes',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.64',
       title: 'Cleanup: Extract Global State Stores into lib/services/',
       changes: [
