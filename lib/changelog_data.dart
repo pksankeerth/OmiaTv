@@ -13,6 +13,13 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.64',
+      title: 'Cleanup: Extract Global State Stores into lib/services/',
+      changes: [
+        'Extracted FloxSettingsStore, IptvPlaylistSource, ServiceConnectionItem, and settings enums into lib/services/settings_store.dart (re-exported by settings_screen.dart) and AddonsRegistry, FloxExtensionItem, and addon enums into lib/services/addons_registry.dart (re-exported by addons_screen.dart) with zero behavior, UI, or focus changes',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.63',
       title: 'Cleanup: Split details_screen.dart into 3 Focused Files',
       changes: [
