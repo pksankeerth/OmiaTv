@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.66',
+      title: 'Fix: Skip Automatic Live TV Re-Fetch When Cache Is Already Loaded',
+      changes: [
+        'Stopped showing and running automatic background Live TV fetches (and cancelled stale silent background fetches on mount) when cached channels are already populated within the 24-hour freshness window',
+        'Added an in-flight guard for manual Reload Playlist actions and ensured Stop update immediately hides the banner and cleanly cancels active requests without dangling state callbacks',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.65',
       title: 'Fix: Load Cached IPTV Channels Immediately & Stop Startup Sync Loop',
       changes: [

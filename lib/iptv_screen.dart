@@ -179,6 +179,9 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   bool _isExiting = false;
   bool _appInBackground = false;
   bool _initialFocusRequested = false;
+  bool _userInitiatedSync = false;
+  bool _isSyncRequestInFlight = false;
+  bool _syncBannerDismissed = false;
   Set<String> _suppressedLogoUrls = const {};
 
   final ScrollController _channelScroll = ScrollController();
@@ -349,9 +352,77 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     _reloadGroupsAndChannels(resetScroll: _channels.isEmpty);
   }
 
+  bool get _hasPopulatedLocalCache {
+    if (_channels.isNotEmpty || _totalChannels > 0) return true;
+    final totalLoadedChannels =
+        _providers.fold<int>(0, (sum, p) => sum + p.count);
+    return totalLoadedChannels > 0 || FloxIptvIngestionStore.hasCachedChannels;
+  }
+
+  void _startManualPlaylistRefresh() {
+    if (_isSyncRequestInFlight ||
+        _db.isSyncing.value ||
+        FloxIptvIngestionService.isRefreshing) {
+      return;
+    }
+    _isSyncRequestInFlight = true;
+    if (mounted) {
+      setState(() {
+        _userInitiatedSync = true;
+        _syncBannerDismissed = false;
+      });
+    } else {
+      _userInitiatedSync = true;
+      _syncBannerDismissed = false;
+    }
+    unawaited(
+      _db
+          .syncActivePlaylistToSqlite(force: true)
+          .catchError((Object _) {
+        return (
+          liveCount: _totalChannels,
+          vodCount: 0,
+          seriesCount: 0,
+          epgCount: 0,
+          error: 'Sync failed',
+        );
+      }).whenComplete(() {
+        _isSyncRequestInFlight = false;
+        if (!mounted) {
+          _userInitiatedSync = false;
+          return;
+        }
+        setState(() {
+          _userInitiatedSync = false;
+        });
+      }),
+    );
+  }
+
+  void _stopActiveSync() {
+    _isSyncRequestInFlight = false;
+    if (mounted) {
+      setState(() {
+        _userInitiatedSync = false;
+        _syncBannerDismissed = true;
+      });
+    } else {
+      _userInitiatedSync = false;
+      _syncBannerDismissed = true;
+    }
+    try {
+      FloxIptvIngestionStore.requestStopUpdate();
+    } catch (_) {}
+    try {
+      _db.cancelActiveSync();
+    } catch (_) {}
+  }
+
   void _onSyncStateChanged() {
     if (!mounted) return;
     if (!_db.isSyncing.value) {
+      _isSyncRequestInFlight = false;
+      _userInitiatedSync = false;
       _reloadGroupsAndChannels(resetScroll: _channels.isEmpty);
     } else {
       setState(() {});
@@ -383,6 +454,18 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     // Open straight into cached Live TV immediately with zero automatic re-sync
     // or blocking XMLTV parsing overlay on mount.
     await _reloadGroupsAndChannels(resetScroll: true);
+
+    if (!mounted) return;
+    final hasPopulatedCache = counts.live > 0 || _hasPopulatedLocalCache;
+    if (hasPopulatedCache &&
+        _db.isSyncing.value &&
+        !_userInitiatedSync &&
+        !FloxIptvIngestionStore.progressNotifier.value.isUpdating &&
+        FloxIptvIngestionStore.isCacheFreshWithin(
+          FloxIptvIngestionStore.defaultCacheFreshnessWindow,
+        )) {
+      _stopActiveSync();
+    }
 
     if (widget.initialChannel != null && mounted) {
       final target = widget.initialChannel!;
@@ -1027,19 +1110,18 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
               ValueListenableBuilder<bool>(
                 valueListenable: _db.isSyncing,
                 builder: (context, syncing, _) {
-                  final activeSync =
-                      syncing && !FloxIptvIngestionStore.stopRequested;
+                  final activeSync = syncing &&
+                      !_syncBannerDismissed &&
+                      !FloxIptvIngestionStore.stopRequested &&
+                      (_userInitiatedSync || !_hasPopulatedLocalCache);
                   return _LiveChipPill(
                     focusNode: _syncFocusNode,
                     icon: activeSync ? Icons.sync : Icons.refresh,
                     label: activeSync ? 'Reloading…' : 'Reload Playlist',
                     selected: activeSync,
                     onPressed: activeSync
-                        ? () {
-                            FloxIptvIngestionStore.requestStopUpdate();
-                            _db.cancelActiveSync();
-                          }
-                        : () => _db.syncActivePlaylistToSqlite(force: true),
+                        ? _stopActiveSync
+                        : _startManualPlaylistRefresh,
                   );
                 },
               ),
@@ -1239,9 +1321,16 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   }
 
   Widget _buildNonBlockingSyncBanner(IptvIngestionProgress progress, bool dbSyncing) {
+    final foregroundProgressActive =
+        progress.isUpdating && !progress.isSilentBackground;
+    final allowedToShow = _userInitiatedSync ||
+        !_hasPopulatedLocalCache ||
+        foregroundProgressActive;
     final active = (progress.isUpdating || dbSyncing) &&
         !progress.isSilentBackground &&
-        !FloxIptvIngestionStore.stopRequested;
+        !_syncBannerDismissed &&
+        !FloxIptvIngestionStore.stopRequested &&
+        allowedToShow;
     if (!active) return const SizedBox.shrink();
     final stage = progress.phaseLabel.isNotEmpty && progress.phaseLabel != 'Idle'
         ? progress.phaseLabel
@@ -1289,10 +1378,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                 compact: true,
                 accentColor: _accentPink,
                 selected: true,
-                onPressed: () {
-                  FloxIptvIngestionStore.requestStopUpdate();
-                  _db.cancelActiveSync();
-                },
+                onPressed: _stopActiveSync,
               ),
             ],
           ),
@@ -1398,10 +1484,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                                   icon: Icons.refresh,
                                   label: 'Reload Playlist',
                                   selected: true,
-                                  onPressed: () =>
-                                      _db.syncActivePlaylistToSqlite(
-                                    force: true,
-                                  ),
+                                  onPressed: _startManualPlaylistRefresh,
                                 ),
                             ],
                           ],

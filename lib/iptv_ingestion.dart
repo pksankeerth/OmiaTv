@@ -871,6 +871,8 @@ class FloxIptvIngestionStore {
     return l > 0 ? l * 2 : 0;
   }
 
+  static const Duration defaultCacheFreshnessWindow = Duration(hours: 24);
+
   static bool get hasHydratedContent =>
       entries.isNotEmpty ||
       effectiveLiveCount > 0 ||
@@ -878,6 +880,27 @@ class FloxIptvIngestionStore {
       effectiveSeriesCount > 0;
 
   static bool get hasCachedChannels => hasHydratedContent;
+
+  /// Returns `true` when local cached channels are populated and the latest
+  /// persisted sync timestamp is within [maxAge].
+  static bool isCacheFreshWithin([
+    Duration maxAge = defaultCacheFreshnessWindow,
+  ]) {
+    if (!hasCachedChannels) return false;
+    DateTime? latest = lastUpdatedAt;
+    for (final s in FloxSettingsStore.iptvSources) {
+      if (!s.isEnabled) continue;
+      final rawTs = s.lastFullSyncAt.trim().isNotEmpty
+          ? s.lastFullSyncAt.trim()
+          : s.lastUpdatedAt.trim();
+      final dt = DateTime.tryParse(rawTs);
+      if (dt != null && (latest == null || dt.isAfter(latest))) {
+        latest = dt;
+      }
+    }
+    if (latest == null) return false;
+    return DateTime.now().difference(latest) < maxAge;
+  }
 
   static String get effectiveSummaryText =>
       'Live Channels: $effectiveLiveCount | Movies: $effectiveVodCount | Series: $effectiveSeriesCount';
@@ -3916,6 +3939,20 @@ class FloxIptvIngestionService {
 
     final currentPid = FloxProfileStorage.activeProfileId.trim().toLowerCase();
     final now = DateTime.now();
+    if (!force &&
+        FloxIptvIngestionStore.hasCachedChannels &&
+        FloxIptvIngestionStore.isCacheFreshWithin(
+          FloxIptvIngestionStore.defaultCacheFreshnessWindow,
+        )) {
+      return Future<IptvIngestionResult>.value(
+        IptvIngestionResult(
+          entries: FloxIptvIngestionStore.entries,
+          liveCount: FloxIptvIngestionStore.effectiveLiveCount,
+          vodCount: FloxIptvIngestionStore.effectiveVodCount,
+          seriesCount: FloxIptvIngestionStore.effectiveSeriesCount,
+        ),
+      );
+    }
     if (!force && _lastSyncedProfileId == currentPid) {
       if (_lastSuccessfulSyncAt != null &&
           now.difference(_lastSuccessfulSyncAt!) < cooldown &&
