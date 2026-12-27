@@ -47,4 +47,23 @@ Whenever creating, editing, refactoring, or modifying ANY screen, tab, modal, di
 3. **Deterministic Directional Traversal:** Wrap multi-section screens and modals in `FocusTraversalGroup(policy: OrderedTraversalPolicy())` with explicit `NumericFocusOrder` so **Up / Down / Left / Right** follow visual reading order cleanly, `Scrollable.ensureVisible(...)` keeps focused items in view, and **Back** closes dialogs/restores focus without trapping.
 4. **No Regressions Allowed:** No screen update, feature addition, or bug fix may weaken, remove, or bypass these three rules.
 
+## Strict Change Isolation Rules (Permanent)
+1. **Explicit Allowlist Only:** Every task prompt names the exact files allowed to be edited (plus the 5 version files). Refuse to modify any unlisted file without asking first.
+2. **Freeze Core Shared Hubs:** Never edit `lib/tv_focus.dart` (in=42), `lib/profile_storage.dart` (in=36), `lib/iptv_ingestion.dart` (in=35), `lib/flox_typography.dart` (in=32), `lib/settings_theme_store.dart` (in=20), or `lib/services/flox_nav_shell.dart` (in=17) during feature/bug fixes unless explicitly targeted.
+3. **Protect Overloaded State/UI Files:** When editing `lib/settings_screen.dart` (8,418 lines) or `lib/addons_screen.dart` (2,949 lines), never alter `FloxSettingsStore`, `IptvPlaylistSource`, or `AddonsRegistry` contracts/signatures—only touch the specific UI section requested.
+4. **Scope Dual-Screen God Files:**
+   - `lib/details_screen.dart`: Edit **either** `FloxDetailsScreen` (lines ~521–6625) **or** `FloxChooseSourceScreen` (lines ~6976–10140), never both in one wave.
+   - `lib/vod_screen.dart`: Edit **either** `FloxVodScreen` (lines ~28–2805) **or** `FloxVodDetailsScreen` (lines ~2806–3942), never both in one wave.
+5. **Ignore Dead Files:** Do not edit `lib/movies_screen.dart`, `lib/series_screen.dart`, `lib/my_media_screen.dart`, `lib/widgets/flox_iptv_app_rail.dart`, or `lib/widgets/flox_recordings_screen.dart` unless asked to delete them.
+6. **Per-Feature File Map:**
+   - **Sidebar / Drawer:** `lib/services/flox_nav_shell.dart`, `lib/widgets/flox_aurora_preview_pane.dart`
+   - **Explore Tabs:** `lib/explore_screen.dart` (keep `search_screen.dart` / `discover_screen.dart` separate)
+   - **Live TV:** `lib/iptv_screen.dart`
+   - **IPTV Movies/Series Accordion:** `lib/vod_screen.dart` (`FloxVodScreen` only)
+   - **Details (TMDB):** `lib/details_screen.dart` (`FloxDetailsScreen` only)
+   - **Sources Priority / Picker:** `lib/playback_provider_service.dart`, `lib/details_screen.dart` (`FloxChooseSourceScreen` only), `lib/services/hybrid_source_engine.dart`
+   - **SportsHub / Verifier:** `lib/sports_hub_screen.dart`, `lib/sports_match_detail_screen.dart`, `lib/services/sports_stream_verifier.dart`, `lib/services/verified_sports_match_store.dart`
+   - **Player / Media3:** `lib/player_screen.dart`, `lib/flox_media_engine.dart`, `android/app/src/main/kotlin/com/flox/app/flox/FloxExoPlayerBridge.kt`
+7. **No Opportunistic Refactors:** Never rename `flox_` files/symbols or sweep hardcoded cyan hex colors outside the exact widget being modified. Keep `#00D4FF` (`kFloxTvFocusFill`) + `#06121E` (`kFloxTvInvertedText`) locally on touched widgets using `tv_focus.dart` constants.
+
 
