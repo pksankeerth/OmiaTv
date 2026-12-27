@@ -13,6 +13,7 @@ import '../profile_screen.dart';
 import '../profile_storage.dart';
 import '../tv_focus.dart';
 import '../widgets/flox_aurora_preview_pane.dart';
+import 'sports_service.dart';
 import 'update_service.dart';
 
 class FloxMenuEntry {
@@ -1188,6 +1189,7 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
         ),
     };
     unawaited(_loadProfile());
+    unawaited(FloxSportsService.instance.refreshSportsHubCounts());
     _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() {});
     });
@@ -1360,12 +1362,12 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
           ),
           child: SafeArea(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 12, 24, 30),
+              padding: const EdgeInsets.fromLTRB(24, 10, 24, 28),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _buildTopHeaderBar(context),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
                   Expanded(
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1500,6 +1502,15 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
     );
   }
 
+  String _formatCompactCount(int count) {
+    if (count <= 0) return '';
+    if (count < 1000) return '$count';
+    final k = count / 1000.0;
+    final raw = k >= 10 ? k.toStringAsFixed(0) : k.toStringAsFixed(1);
+    final clean = raw.endsWith('.0') ? raw.substring(0, raw.length - 2) : raw;
+    return '${clean}K';
+  }
+
   Widget _buildMenuRowItem(int index, int selectedMenu) {
     final entry = kFloxMenuEntries[index];
     final isSelected = selectedMenu == index;
@@ -1510,8 +1521,28 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
     final isHighlighted = isFocused || isFlyoutParentOpen;
     final node = _itemNodes[index];
 
+    Widget buildCountPill(String text) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: isHighlighted
+              ? kFloxTvInvertedText.withValues(alpha: 0.14)
+              : kAuroraCyan.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          text,
+          style: TextStyle(
+            color: isHighlighted ? kFloxTvInvertedText : kAuroraCyan,
+            fontSize: FloxTypography.badge,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      );
+    }
+
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 1),
+      padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 4),
       child: Focus(
         focusNode: node,
         onFocusChange: (hasFocus) {
@@ -1526,7 +1557,7 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
                 if (!mounted || node.context == null) return;
                 Scrollable.ensureVisible(
                   node.context!,
-                  alignment: 0.45,
+                  alignment: index <= 1 ? 0.0 : 0.45,
                   duration: const Duration(milliseconds: 110),
                   curve: Curves.easeOut,
                 );
@@ -1589,87 +1620,84 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
           },
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 90),
-            padding: const EdgeInsets.fromLTRB(0, 7, 12, 7),
+            padding: const EdgeInsets.fromLTRB(0, 5.5, 10, 5.5),
             decoration: BoxDecoration(
+              gradient: isHighlighted ? kTvFocusGradient : null,
               color: isHighlighted
-                  ? kAuroraCyan.withValues(alpha: 0.14)
+                  ? kFloxTvFocusFill
                   : (isSelected
-                      ? Colors.white.withValues(alpha: 0.06)
+                      ? Colors.white.withValues(alpha: 0.07)
                       : Colors.transparent),
               borderRadius: BorderRadius.circular(11),
               border: Border.all(
-                color: isHighlighted
-                    ? kAuroraCyan.withValues(alpha: 0.42)
-                    : Colors.transparent,
-                width: 1.0,
+                color: isHighlighted ? kFloxTvAccent : Colors.transparent,
+                width: isHighlighted ? 1.5 : 1.0,
               ),
+              boxShadow: isHighlighted ? kFloxTvDoubleRingShadows : null,
             ),
             child: Row(
               children: [
                 AnimatedContainer(
                   duration: const Duration(milliseconds: 90),
                   width: 3.5,
-                  height: isHighlighted ? 18 : (isSelected ? 12 : 0),
+                  height: isHighlighted ? 16 : (isSelected ? 12 : 0),
                   decoration: BoxDecoration(
                     color: isHighlighted
-                        ? kAuroraCyan
+                        ? kFloxTvInvertedText
                         : Colors.white.withValues(alpha: 0.45),
                     borderRadius: BorderRadius.circular(3),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 9),
                 Icon(
                   entry.icon,
                   size: 17,
                   color: isHighlighted
-                      ? kAuroraCyan
+                      ? kFloxTvInvertedText
                       : (isSelected ? Colors.white : Colors.white70),
                 ),
-                const SizedBox(width: 11),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     entry.label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: isHighlighted || isSelected
-                          ? Colors.white
-                          : Colors.white70,
-                      fontWeight: isHighlighted || isSelected
+                      color: isHighlighted
+                          ? kFloxTvInvertedText
+                          : (isSelected ? Colors.white : Colors.white70),
+                      fontWeight: isHighlighted
                           ? FontWeight.w800
-                          : FontWeight.w600,
+                          : (isSelected ? FontWeight.w700 : FontWeight.w600),
                       fontSize: FloxTypography.bodyTitleSize,
                     ),
                   ),
                 ),
-                if (index == 4)
+                if (index == 3)
                   ValueListenableBuilder<IptvHydratedCounts>(
                     valueListenable: FloxIptvIngestionStore.countsNotifier,
                     builder: (_, counts, _) {
                       final count = counts.liveCount > 0
                           ? counts.liveCount
                           : FloxIptvIngestionStore.effectiveLiveCount;
-                      if (count <= 0) {
+                      final label = _formatCompactCount(count);
+                      if (label.isEmpty) {
                         return const SizedBox.shrink();
                       }
-                      return Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: kAuroraCyan.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          '$count',
-                          style: const TextStyle(
-                            color: kAuroraCyan,
-                            fontSize: FloxTypography.badge,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      );
+                      return buildCountPill(label);
+                    },
+                  ),
+                if (index == 4)
+                  ValueListenableBuilder<({int sportsChannels, int liveEvents})>(
+                    valueListenable:
+                        FloxSportsService.instance.sportsHubCountsNotifier,
+                    builder: (_, counts, _) {
+                      final total = counts.sportsChannels + counts.liveEvents;
+                      final label = _formatCompactCount(total);
+                      if (label.isEmpty) {
+                        return const SizedBox.shrink();
+                      }
+                      return buildCountPill(label);
                     },
                   ),
                 if (index == 8)
@@ -1685,17 +1713,23 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF34D399)
-                              .withValues(alpha: 0.20),
+                          color: isHighlighted
+                              ? kFloxTvInvertedText.withValues(alpha: 0.14)
+                              : const Color(0xFF34D399)
+                                  .withValues(alpha: 0.20),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
-                            color: const Color(0xFF34D399),
+                            color: isHighlighted
+                                ? kFloxTvInvertedText
+                                : const Color(0xFF34D399),
                           ),
                         ),
-                        child: const Text(
+                        child: Text(
                           'UPDATE',
                           style: TextStyle(
-                            color: Color(0xFF34D399),
+                            color: isHighlighted
+                                ? kFloxTvInvertedText
+                                : const Color(0xFF34D399),
                             fontSize: FloxTypography.badge,
                             fontWeight: FontWeight.w900,
                           ),
@@ -1705,14 +1739,23 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
                   ),
                 if (entry.hasSubmenu) ...[
                   const SizedBox(width: 6),
-                  Text(
-                    '▸',
-                    style: TextStyle(
-                      color: isHighlighted ? kAuroraCyan : Colors.white54,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w900,
+                  SizedBox(
+                    width: 14,
+                    child: Center(
+                      child: Text(
+                        '▸',
+                        style: TextStyle(
+                          color: isHighlighted
+                              ? kFloxTvInvertedText
+                              : Colors.white54,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
                     ),
                   ),
+                ] else if (index == 4) ...[
+                  const SizedBox(width: 20),
                 ],
               ],
             ),
@@ -1729,7 +1772,7 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
   }) {
     const int settingsIndex = 8;
     return Container(
-      width: 262,
+      width: 266,
       decoration: BoxDecoration(
         color: const Color(0xB80C1428),
         borderRadius: BorderRadius.circular(20),
@@ -1741,7 +1784,7 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(20),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+          padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1757,9 +1800,10 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
                   ),
                 ),
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 2),
               Expanded(
                 child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -1777,7 +1821,7 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
               // Pin Settings in a guaranteed visible bottom slot above Profile.
               if (settingsIndex < kFloxMenuEntries.length)
                 _buildMenuRowItem(settingsIndex, selectedMenu),
-              const SizedBox(height: 4),
+              const SizedBox(height: 6),
               Focus(
                 focusNode: _profileNode,
                 onFocusChange: (hasFocus) {
@@ -1830,20 +1874,25 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
                   },
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 90),
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
                       vertical: 7,
                     ),
                     decoration: BoxDecoration(
+                      gradient: _profileFocused ? kTvFocusGradient : null,
                       color: _profileFocused
-                          ? kAuroraCyan.withValues(alpha: 0.16)
+                          ? kFloxTvFocusFill
                           : Colors.white.withValues(alpha: 0.05),
                       borderRadius: BorderRadius.circular(13),
                       border: Border.all(
                         color: _profileFocused
-                            ? kAuroraCyan.withValues(alpha: 0.55)
+                            ? kFloxTvAccent
                             : Colors.white.withValues(alpha: 0.10),
+                        width: _profileFocused ? 1.5 : 1.0,
                       ),
+                      boxShadow:
+                          _profileFocused ? kFloxTvDoubleRingShadows : null,
                     ),
                     child: Row(
                       children: [
@@ -1851,7 +1900,9 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
                           width: 30,
                           height: 30,
                           decoration: BoxDecoration(
-                            color: kAuroraCyan.withValues(alpha: 0.20),
+                            color: _profileFocused
+                                ? kFloxTvInvertedText.withValues(alpha: 0.14)
+                                : kAuroraCyan.withValues(alpha: 0.20),
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Center(
@@ -1859,8 +1910,10 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
                               profileName.isNotEmpty
                                   ? profileName[0].toUpperCase()
                                   : 'A',
-                              style: const TextStyle(
-                                color: kAuroraCyan,
+                              style: TextStyle(
+                                color: _profileFocused
+                                    ? kFloxTvInvertedText
+                                    : kAuroraCyan,
                                 fontWeight: FontWeight.w900,
                                 fontSize: 15,
                               ),
@@ -1877,8 +1930,10 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
                                 profileName,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
+                                style: TextStyle(
+                                  color: _profileFocused
+                                      ? kFloxTvInvertedText
+                                      : Colors.white,
                                   fontWeight: FontWeight.w800,
                                   fontSize: FloxTypography.bodyTitleSize,
                                 ),
@@ -1889,9 +1944,14 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   color: _profileFocused
-                                      ? kAuroraCyan
+                                      ? kFloxTvInvertedText.withValues(
+                                          alpha: 0.85,
+                                        )
                                       : Colors.white54,
                                   fontSize: FloxTypography.subtitleSize,
+                                  fontWeight: _profileFocused
+                                      ? FontWeight.w700
+                                      : FontWeight.normal,
                                 ),
                               ),
                             ],
@@ -1900,7 +1960,9 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
                         Icon(
                           Icons.swap_horiz_rounded,
                           size: 18,
-                          color: _profileFocused ? kAuroraCyan : Colors.white54,
+                          color: _profileFocused
+                              ? kFloxTvInvertedText
+                              : Colors.white54,
                         ),
                       ],
                     ),
@@ -1974,21 +2036,20 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
             onTap: () => _activateFlyoutItem(parentIndex, item),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 90),
+              margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
               padding: const EdgeInsets.symmetric(
                 horizontal: 12,
-                vertical: 10,
+                vertical: 9,
               ),
               decoration: BoxDecoration(
-                color: isFocused
-                    ? kAuroraCyan.withValues(alpha: 0.15)
-                    : Colors.transparent,
+                gradient: isFocused ? kTvFocusGradient : null,
+                color: isFocused ? kFloxTvFocusFill : Colors.transparent,
                 borderRadius: BorderRadius.circular(11),
                 border: Border.all(
-                  color: isFocused
-                      ? kAuroraCyan.withValues(alpha: 0.55)
-                      : Colors.transparent,
-                  width: 1.0,
+                  color: isFocused ? kFloxTvAccent : Colors.transparent,
+                  width: isFocused ? 1.5 : 1.0,
                 ),
+                boxShadow: isFocused ? kFloxTvDoubleRingShadows : null,
               ),
               child: Row(
                 children: [
@@ -1996,7 +2057,7 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
                     item.icon,
                     size: 18,
                     color: isFocused
-                        ? kAuroraCyan
+                        ? kFloxTvInvertedText
                         : (item.isBackItem ? kAuroraCyan : Colors.white70),
                   ),
                   const SizedBox(width: 11),
@@ -2005,7 +2066,7 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
                       item.label,
                       style: TextStyle(
                         color: isFocused
-                            ? Colors.white
+                            ? kFloxTvInvertedText
                             : (item.isBackItem ? kAuroraCyan : Colors.white70),
                         fontWeight:
                             isFocused ? FontWeight.w800 : FontWeight.w600,
@@ -2018,7 +2079,7 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
                       width: 7,
                       height: 7,
                       decoration: const BoxDecoration(
-                        color: kAuroraCyan,
+                        color: kFloxTvInvertedText,
                         shape: BoxShape.circle,
                       ),
                     ),

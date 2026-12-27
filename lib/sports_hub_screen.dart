@@ -1106,6 +1106,9 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
 
   Widget _buildRightFrameContent() {
     final fixtures = _visibleFixtures;
+    final liveEventsCount = _allFixtures.where((f) => f.isLive).length;
+    final sportsChannelsCount =
+        FloxSportsService.instance.computeDeduplicatedSportsChannelCount();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1119,6 +1122,15 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
                 style: TextStyle(
                   color: Colors.white.withValues(alpha: 0.65),
                   fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                '• $sportsChannelsCount Sports Channels • $liveEventsCount Live Events',
+                style: TextStyle(
+                  color: _accentCyan.withValues(alpha: 0.85),
+                  fontSize: 12,
                   fontWeight: FontWeight.w700,
                 ),
               ),

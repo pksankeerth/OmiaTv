@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show compute, debugPrint, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show ValueNotifier, compute, debugPrint, kIsWeb;
 import 'package:http/http.dart' as http;
 import '../iptv_ingestion.dart';
 import '../iptv_service.dart';
@@ -685,6 +686,10 @@ class FloxSportsService {
 
   static final FloxSportsService instance = FloxSportsService._();
 
+  final ValueNotifier<({int sportsChannels, int liveEvents})>
+      sportsHubCountsNotifier =
+      ValueNotifier((sportsChannels: 0, liveEvents: 0));
+
   final Map<String, SportsMatchDetailData> _detailCache = {};
   final Map<String, String> _leagueLogoCache = {};
 
@@ -789,7 +794,48 @@ class FloxSportsService {
       if (a.isLive != b.isLive) return a.isLive ? -1 : 1;
       return a.kickoffMs.compareTo(b.kickoffMs);
     });
+    _updateSportsHubCounts(list);
     return list;
+  }
+
+  static final RegExp _sportsKeywordRe = RegExp(
+    r'\b(SPORTS?|ESPN|FOX\s*SPORTS|FS1|FS2|SKY\s*SPORTS|TNT\s*SPORTS|BT\s*SPORT|'
+    r'BEIN|DAZN|STAR\s*SPORTS|SONY\s*TEN|SONY\s*SIX|SONY\s*SPORTS|WILLOW|'
+    r'SUPERSPORT|TSN|SPORTSNET|NBCSN|CBS\s*SPORTS|NFL|NBA|MLB|NHL|MLS|UFC|'
+    r'WWE|F1|FORMULA\s*1|CRICKET|TENNIS|GOLF|PREMIER\s*LEAGUE|LA\s*LIGA|'
+    r'SERIE\s*A|BUNDESLIGA|EUROSPORT|ASTRO\s*SPORTS|OPTUS\s*SPORT)\b',
+    caseSensitive: false,
+  );
+
+  int computeDeduplicatedSportsChannelCount() {
+    final seen = <String>{};
+    for (final v in VerifiedSportsMatchStore.instance.entries) {
+      final norm = SportsChannelMatcher.normalize(v.channelTitle);
+      if (norm.isNotEmpty) seen.add(norm);
+    }
+    for (final e in FloxIptvIngestionStore.entries) {
+      if (e.mediaKind != 'live') continue;
+      if (_sportsKeywordRe.hasMatch(e.group) ||
+          _sportsKeywordRe.hasMatch(e.name)) {
+        final norm = SportsChannelMatcher.normalize(e.name);
+        if (norm.isNotEmpty) seen.add(norm);
+      }
+    }
+    return seen.length;
+  }
+
+  void _updateSportsHubCounts(List<SportsFixture> fixtures) {
+    final liveEvents = fixtures.where((f) => f.isLive).length;
+    final sportsChannels = computeDeduplicatedSportsChannelCount();
+    final next = (sportsChannels: sportsChannels, liveEvents: liveEvents);
+    if (sportsHubCountsNotifier.value != next) {
+      sportsHubCountsNotifier.value = next;
+    }
+  }
+
+  Future<void> refreshSportsHubCounts() async {
+    await VerifiedSportsMatchStore.instance.ensureLoaded();
+    await queryAllCachedFixtures();
   }
 
   Future<String?> _fetchJsonText(http.Client client, String url) async {

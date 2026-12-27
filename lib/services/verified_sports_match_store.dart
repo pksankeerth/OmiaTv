@@ -55,6 +55,9 @@ class VerifiedSportsMatchStore {
   bool _loaded = false;
   Future<void>? _loadingFuture;
 
+  int get count => _entries.length;
+  Iterable<VerifiedSportsMatchEntry> get entries => _entries.values;
+
   Future<void> ensureLoaded() async {
     if (_loaded) return;
     _loadingFuture ??= _load();

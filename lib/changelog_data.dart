@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.53',
+      title: 'Sidebar Menu Focus, Clipping & IPTV / SportsHub Count Badges',
+      changes: [
+        'Moved the deduplicated Live TV channel count badge (formatted cleanly, hidden when 0) to the IPTV sidebar entry',
+        'Replaced the raw playlist total on SportsHub with the deduplicated sports channels & live events count, and added the Sports Channels & Live Events breakdown to the SportsHub header',
+        'Fixed top/bottom sidebar clipping on Home and Settings, aligned right-side chevrons consistently, and applied solid #00D4FF / #06121E double-ring focus pills across main menu, flyout, and profile rows',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.52',
       title: 'Fire TV Soft Keyboard & Cloud Vault Sync Input Fix',
       changes: [
