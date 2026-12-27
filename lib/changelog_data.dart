@@ -13,6 +13,13 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.62',
+      title: 'Cleanup: Split vod_screen.dart into Separate Browse & Details Files',
+      changes: [
+        'Extracted FloxVodDetailsScreen and its dedicated helper widgets (_VodTogglePill, _cleanEpisodeDisplayTitle, _EpisodeFocusRow, _DetailsActionButton) into lib/vod_details_screen.dart with shared VodMetaBadge and zero behavior, UI, or focus changes',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.61',
       title: 'Cleanup: Remove 5 Unused Legacy Screen Files',
       changes: [
