@@ -4111,7 +4111,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                         showFavorite: showFavorite,
                         isFavorite: isFavorite,
                         aspectLabel: aspectLabel,
-                        showTransportAndVolume: false,
+                        showTransportAndVolume: true,
                         playFocusNode: _osdPlayFocusNode,
                         prevFocusNode: _osdPrevFocusNode,
                         nextFocusNode: _osdNextFocusNode,
@@ -4640,30 +4640,27 @@ class _OsdChipButtonState extends State<_OsdChipButton> {
         onTap: widget.enabled ? widget.onPressed : () {},
         child: AnimatedScale(
         duration: const Duration(milliseconds: 110),
-        scale: _focused ? 1.05 : 1.0,
+        scale: _focused ? 1.04 : 1.0,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 110),
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 13),
           decoration: BoxDecoration(
             color: _focused
-                ? const Color(0xFF1A2639)
+                ? kFloxTvFocusFill
                 : widget.highlight
-                    ? const Color(0xFF192434)
-                    : const Color(0xEB141923),
-            borderRadius: BorderRadius.circular(9),
+                    ? kFloxTvAccent.withValues(alpha: 0.18)
+                    : const Color(0xD90E1522),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: _focused ? const Color(0xFF00E5FF) : Colors.white24,
-              width: _focused ? 2.2 : 1.3,
+              color: _focused
+                  ? kFloxTvAccent
+                  : widget.highlight
+                      ? kFloxTvAccent.withValues(alpha: 0.55)
+                      : Colors.white.withValues(alpha: 0.14),
+              width: _focused ? 2.0 : 1.2,
             ),
-            boxShadow: _focused
-                ? [
-                    BoxShadow(
-                      color: const Color(0xFF00E5FF).withValues(alpha: 0.45),
-                      blurRadius: 14,
-                    ),
-                  ]
-                : null,
+            boxShadow: _focused ? kFloxTvDoubleRingShadows : null,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -4672,21 +4669,24 @@ class _OsdChipButtonState extends State<_OsdChipButton> {
               if (widget.icon != null) ...[
                 Icon(
                   widget.icon,
-                  size: 15,
+                  size: 16,
                   color: _focused
-                      ? const Color(0xFF00E5FF)
-                      : (widget.iconColor ?? Colors.white),
+                      ? kFloxTvInvertedText
+                      : (widget.iconColor ??
+                          (widget.highlight ? kFloxTvAccent : Colors.white)),
                 ),
-                const SizedBox(width: 5),
+                const SizedBox(width: 6),
               ],
               Text(
                 widget.label,
                 maxLines: 1,
                 softWrap: false,
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: _focused
+                      ? kFloxTvInvertedText
+                      : (widget.highlight ? kFloxTvAccent : Colors.white),
                   fontSize: 12.5,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: _focused ? FontWeight.w700 : FontWeight.w800,
                 ),
               ),
             ],

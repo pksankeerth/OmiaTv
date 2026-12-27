@@ -15,6 +15,7 @@ import 'package:xml/xml.dart';
 import 'package:xml/xml_events.dart';
 import 'iptv_ingestion.dart';
 import 'profile_storage.dart';
+import 'services/hybrid_source_engine.dart';
 import 'services/media_taxonomy.dart';
 import 'services/parental_control_service.dart';
 import 'services/sports_channel_matcher.dart';
@@ -209,6 +210,9 @@ class FloxVodSeriesDetails {
   final String releaseDate;
   final String rating;
   final String backdropUrl;
+  final String cast;
+  final String director;
+  final String tmdbId;
   final List<FloxVodSeason> seasons;
 
   const FloxVodSeriesDetails({
@@ -218,11 +222,42 @@ class FloxVodSeriesDetails {
     required this.releaseDate,
     required this.rating,
     required this.backdropUrl,
+    this.cast = '',
+    this.director = '',
+    this.tmdbId = '',
     required this.seasons,
   });
 
   int get totalEpisodes =>
       seasons.fold<int>(0, (sum, s) => sum + s.episodes.length);
+}
+
+class FloxVodMovieDetails {
+  final FloxVodItem movie;
+  final String plot;
+  final String genre;
+  final String releaseDate;
+  final String duration;
+  final String rating;
+  final String cast;
+  final String director;
+  final String backdropUrl;
+  final String tmdbId;
+  final String maturityRating;
+
+  const FloxVodMovieDetails({
+    required this.movie,
+    this.plot = '',
+    this.genre = '',
+    this.releaseDate = '',
+    this.duration = '',
+    this.rating = '',
+    this.cast = '',
+    this.director = '',
+    this.backdropUrl = '',
+    this.tmdbId = '',
+    this.maturityRating = '',
+  });
 }
 
 class FloxWatchHistoryItem {
@@ -876,6 +911,7 @@ class FloxIptvDatabase {
   static const int _vodHarvestChunkSize = 750;
   static const String _vodHarvestCacheKey = 'flox_vod_harvest_cache_v1';
   static const String _seriesInfoCachePrefPrefix = 'flox_series_info_v1_';
+  static const String _movieInfoCachePrefPrefix = 'flox_vod_movie_info_v1_';
 
   final ValueNotifier<int> revision = ValueNotifier<int>(0);
   final ValueNotifier<bool> isSyncing = ValueNotifier<bool>(false);
@@ -897,6 +933,7 @@ class FloxIptvDatabase {
   final List<Map<String, Object?>> _memMyMedia = [];
   final List<Map<String, Object?>> _memSportsFixtures = [];
   final Map<String, FloxVodSeriesDetails> _seriesInfoCache = {};
+  final Map<String, FloxVodMovieDetails> _movieInfoCache = {};
   Future<({int liveCount, int vodCount, int seriesCount, int epgCount, String? error})>?
       _inFlightSync;
   Future<({int vodCount, int seriesCount, int providerCount, String? error})>?
@@ -3898,6 +3935,9 @@ class FloxIptvDatabase {
     String releaseDate = series.releaseDate;
     String rating = series.rating;
     String backdropUrl = series.backdropUrl.isNotEmpty ? series.backdropUrl : series.posterUrl;
+    String cast = '';
+    String director = '';
+    String tmdbId = series.tmdbId.trim();
 
     if (series.xtreamBaseUrl.isNotEmpty && series.xtreamSeriesId.isNotEmpty) {
       try {
@@ -3945,6 +3985,15 @@ class FloxIptvDatabase {
               final bp = info['backdrop_path'];
               if (bp is List && bp.isNotEmpty && bp.first.toString().trim().isNotEmpty) {
                 backdropUrl = bp.first.toString().trim();
+              }
+              if ((info['cast'] ?? '').toString().trim().isNotEmpty) {
+                cast = info['cast'].toString().trim();
+              }
+              if ((info['director'] ?? '').toString().trim().isNotEmpty) {
+                director = info['director'].toString().trim();
+              }
+              if (tmdbId.isEmpty && (info['tmdb_id'] ?? info['tmdb'] ?? '').toString().trim().isNotEmpty) {
+                tmdbId = (info['tmdb_id'] ?? info['tmdb']).toString().trim();
               }
             }
 
@@ -4054,17 +4103,481 @@ class FloxIptvDatabase {
       }
     }
 
+    // Fallback to TMDB / Cinemeta if series plot, cast, or episode descriptions are missing
+    final needsSeriesEnrichment = plot.trim().isEmpty ||
+        cast.trim().isEmpty ||
+        seasons.any((s) => s.episodes.any((e) => e.plot.trim().isEmpty));
+    if (needsSeriesEnrichment) {
+      try {
+        final ids = await FloxHybridSourceEngine.resolveUniversalIds(
+          sourceType: 'iptv',
+          mediaType: 'series',
+          title: series.name,
+          providerTmdbId: tmdbId,
+          releaseYear: releaseDate,
+        );
+        if (tmdbId.isEmpty && ids.tmdbId.isNotEmpty) {
+          tmdbId = ids.tmdbId;
+        }
+        final tmdbKey = FloxSettingsStore.tmdbApiKey.trim();
+        final epOverviewByKey = <String, ({String plot, String still, String title, String runtime})>{};
+
+        if (tmdbKey.isNotEmpty && tmdbId.isNotEmpty) {
+          try {
+            final req = FloxIptvIngestionService.buildTmdbRequest(
+              '/3/tv/$tmdbId',
+              apiKeyOrToken: tmdbKey,
+              queryParameters: const {'append_to_response': 'credits'},
+            );
+            final res = await FloxIptvIngestionService.resilientGet(
+              req.uri.toString(),
+              extraHeaders: req.headers,
+              timeout: const Duration(seconds: 7),
+            );
+            if (res.statusCode == 200) {
+              final d = jsonDecode(utf8.decode(res.bodyBytes, allowMalformed: true));
+              if (d is Map) {
+                if (plot.trim().isEmpty) {
+                  plot = (d['overview'] ?? '').toString().trim();
+                }
+                if (genre.trim().isEmpty && d['genres'] is List) {
+                  genre = (d['genres'] as List)
+                      .whereType<Map>()
+                      .map((g) => (g['name'] ?? '').toString().trim())
+                      .where((n) => n.isNotEmpty)
+                      .take(4)
+                      .join(', ');
+                }
+                if (releaseDate.trim().isEmpty) {
+                  releaseDate = (d['first_air_date'] ?? '').toString().trim();
+                }
+                if (rating.trim().isEmpty && d['vote_average'] != null) {
+                  final v = double.tryParse(d['vote_average'].toString()) ?? 0;
+                  if (v > 0) rating = v.toStringAsFixed(1);
+                }
+                if (cast.trim().isEmpty && d['credits'] is Map) {
+                  final castRaw = (d['credits'] as Map)['cast'];
+                  if (castRaw is List) {
+                    cast = castRaw
+                        .whereType<Map>()
+                        .map((c) => (c['name'] ?? '').toString().trim())
+                        .where((n) => n.isNotEmpty)
+                        .take(5)
+                        .join(', ');
+                  }
+                }
+                if (director.trim().isEmpty && d['created_by'] is List) {
+                  director = (d['created_by'] as List)
+                      .whereType<Map>()
+                      .map((c) => (c['name'] ?? '').toString().trim())
+                      .where((n) => n.isNotEmpty)
+                      .take(2)
+                      .join(', ');
+                }
+              }
+            }
+          } catch (_) {}
+
+          // Fetch TMDB season metadata for seasons with missing episode plots
+          final seasonsNeedingPlots = seasons
+              .where((s) => s.episodes.any((e) => e.plot.trim().isEmpty))
+              .take(5)
+              .toList();
+          for (final s in seasonsNeedingPlots) {
+            try {
+              final sReq = FloxIptvIngestionService.buildTmdbRequest(
+                '/3/tv/$tmdbId/season/${s.seasonNumber}',
+                apiKeyOrToken: tmdbKey,
+              );
+              final sRes = await FloxIptvIngestionService.resilientGet(
+                sReq.uri.toString(),
+                extraHeaders: sReq.headers,
+                timeout: const Duration(seconds: 6),
+              );
+              if (sRes.statusCode == 200) {
+                final sd = jsonDecode(utf8.decode(sRes.bodyBytes, allowMalformed: true));
+                if (sd is Map && sd['episodes'] is List) {
+                  for (final ep in sd['episodes'] as List) {
+                    if (ep is! Map) continue;
+                    final epNum = int.tryParse((ep['episode_number'] ?? '').toString()) ?? 0;
+                    if (epNum <= 0) continue;
+                    final stillPath = (ep['still_path'] ?? '').toString().trim();
+                    final stillUrl = stillPath.isNotEmpty
+                        ? 'https://image.tmdb.org/t/p/w500$stillPath'
+                        : '';
+                    final rt = int.tryParse((ep['runtime'] ?? '').toString()) ?? 0;
+                    epOverviewByKey['${s.seasonNumber}:$epNum'] = (
+                      plot: (ep['overview'] ?? '').toString().trim(),
+                      still: stillUrl,
+                      title: (ep['name'] ?? '').toString().trim(),
+                      runtime: rt > 0 ? '${rt}m' : '',
+                    );
+                  }
+                }
+              }
+            } catch (_) {}
+          }
+        } else if (ids.imdbId.isNotEmpty) {
+          // Cinemeta fallback when TMDB key is not configured
+          try {
+            final cRes = await FloxIptvIngestionService.resilientGet(
+              'https://v3-cinemeta.strem.io/meta/series/${ids.imdbId}.json',
+              timeout: const Duration(seconds: 6),
+            );
+            if (cRes.statusCode == 200) {
+              final dec = jsonDecode(utf8.decode(cRes.bodyBytes, allowMalformed: true));
+              final meta = dec is Map ? dec['meta'] : null;
+              if (meta is Map) {
+                if (plot.trim().isEmpty) {
+                  plot = (meta['description'] ?? '').toString().trim();
+                }
+                if (genre.trim().isEmpty && meta['genres'] is List) {
+                  genre = (meta['genres'] as List)
+                      .map((g) => g.toString().trim())
+                      .where((g) => g.isNotEmpty)
+                      .take(4)
+                      .join(', ');
+                }
+                if (cast.trim().isEmpty && meta['cast'] is List) {
+                  cast = (meta['cast'] as List)
+                      .map((c) => c.toString().trim())
+                      .where((c) => c.isNotEmpty)
+                      .take(5)
+                      .join(', ');
+                }
+                if (director.trim().isEmpty && meta['director'] is List) {
+                  director = (meta['director'] as List)
+                      .map((d) => d.toString().trim())
+                      .where((d) => d.isNotEmpty)
+                      .take(2)
+                      .join(', ');
+                }
+                if (releaseDate.trim().isEmpty) {
+                  releaseDate = (meta['releaseInfo'] ?? '').toString().trim();
+                }
+                if (rating.trim().isEmpty && meta['imdbRating'] != null) {
+                  rating = meta['imdbRating'].toString().trim();
+                }
+                if (meta['videos'] is List) {
+                  for (final v in meta['videos'] as List) {
+                    if (v is! Map) continue;
+                    final sNum = int.tryParse((v['season'] ?? '').toString()) ?? 0;
+                    final eNum = int.tryParse((v['episode'] ?? '').toString()) ?? 0;
+                    if (sNum > 0 && eNum > 0) {
+                      epOverviewByKey['$sNum:$eNum'] = (
+                        plot: (v['overview'] ?? '').toString().trim(),
+                        still: (v['thumbnail'] ?? '').toString().trim(),
+                        title: (v['title'] ?? v['name'] ?? '').toString().trim(),
+                        runtime: '',
+                      );
+                    }
+                  }
+                }
+              }
+            }
+          } catch (_) {}
+        }
+
+        if (epOverviewByKey.isNotEmpty) {
+          for (int si = 0; si < seasons.length; si++) {
+            final s = seasons[si];
+            final updatedEps = <FloxVodEpisode>[];
+            for (final ep in s.episodes) {
+              final hit = epOverviewByKey['${s.seasonNumber}:${ep.episodeNumber}'];
+              if (hit != null) {
+                updatedEps.add(
+                  FloxVodEpisode(
+                    id: ep.id,
+                    seasonNumber: ep.seasonNumber,
+                    episodeNumber: ep.episodeNumber,
+                    title: ep.title.trim().isNotEmpty ? ep.title : hit.title,
+                    plot: ep.plot.trim().isNotEmpty ? ep.plot : hit.plot,
+                    duration: ep.duration.trim().isNotEmpty ? ep.duration : hit.runtime,
+                    stillUrl: ep.stillUrl.trim().isNotEmpty ? ep.stillUrl : hit.still,
+                    streamUrl: ep.streamUrl,
+                    containerExt: ep.containerExt,
+                  ),
+                );
+              } else {
+                updatedEps.add(ep);
+              }
+            }
+            seasons[si] = FloxVodSeason(
+              seasonNumber: s.seasonNumber,
+              title: s.title,
+              episodes: updatedEps,
+            );
+          }
+        }
+      } catch (_) {}
+    }
+
     final result = FloxVodSeriesDetails(
       series: series,
-      plot: plot.isEmpty ? 'Series • ${series.group}' : plot,
+      plot: plot.trim(),
       genre: genre,
       releaseDate: releaseDate,
       rating: rating,
       backdropUrl: backdropUrl,
+      cast: cast,
+      director: director,
+      tmdbId: tmdbId,
       seasons: seasons,
     );
     if (seasons.isNotEmpty) {
       _seriesInfoCache[series.id] = result;
+    }
+    return result;
+  }
+
+  /// Fetches Xtream `get_vod_info` for a Movie item and falls back to TMDB / Cinemeta
+  /// when plot, cast, director, or genre are missing, caching results locally.
+  Future<FloxVodMovieDetails> fetchMovieDetails(FloxVodItem movie) async {
+    final cached = _movieInfoCache[movie.id];
+    if (cached != null) return cached;
+
+    String plot = movie.plot.trim();
+    String genre = movie.genre.trim();
+    String releaseDate = movie.releaseDate.trim();
+    String duration = movie.duration.trim();
+    String rating = movie.rating.trim();
+    String cast = '';
+    String director = '';
+    String backdropUrl =
+        movie.backdropUrl.isNotEmpty ? movie.backdropUrl : movie.posterUrl;
+    String tmdbId = movie.tmdbId.trim();
+    String maturityRating = '';
+
+    final prefKey = '$_movieInfoCachePrefPrefix${movie.id}';
+    final prefs = await SharedPreferences.getInstance();
+    final cachedPrefJson = prefs.getString(prefKey) ?? '';
+    if (cachedPrefJson.isNotEmpty) {
+      try {
+        final m = jsonDecode(cachedPrefJson);
+        if (m is Map) {
+          plot = (m['plot'] ?? plot).toString().trim();
+          genre = (m['genre'] ?? genre).toString().trim();
+          releaseDate = (m['releaseDate'] ?? releaseDate).toString().trim();
+          duration = (m['duration'] ?? duration).toString().trim();
+          rating = (m['rating'] ?? rating).toString().trim();
+          cast = (m['cast'] ?? '').toString().trim();
+          director = (m['director'] ?? '').toString().trim();
+          backdropUrl = (m['backdropUrl'] ?? backdropUrl).toString().trim();
+          tmdbId = (m['tmdbId'] ?? tmdbId).toString().trim();
+          maturityRating = (m['maturityRating'] ?? '').toString().trim();
+          if (plot.isNotEmpty) {
+            final res = FloxVodMovieDetails(
+              movie: movie,
+              plot: plot,
+              genre: genre,
+              releaseDate: releaseDate,
+              duration: duration,
+              rating: rating,
+              cast: cast,
+              director: director,
+              backdropUrl: backdropUrl,
+              tmdbId: tmdbId,
+              maturityRating: maturityRating,
+            );
+            _movieInfoCache[movie.id] = res;
+            return res;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (movie.xtreamBaseUrl.isNotEmpty && movie.xtreamStreamId.isNotEmpty) {
+      try {
+        final encUser = Uri.encodeComponent(movie.xtreamUsername);
+        final encPass = Uri.encodeComponent(movie.xtreamPassword);
+        final encVid = Uri.encodeComponent(movie.xtreamStreamId);
+        final url =
+            '${movie.xtreamBaseUrl}/player_api.php?username=$encUser&password=$encPass&action=get_vod_info&vod_id=$encVid';
+        final res = await FloxIptvIngestionService.resilientGet(
+          url,
+          customHeader: movie.customHeader,
+          useStreamHeaders: true,
+          timeout: const Duration(seconds: 15),
+        );
+        if (res.statusCode == 200) {
+          final decoded = jsonDecode(utf8.decode(res.bodyBytes, allowMalformed: true));
+          if (decoded is Map && decoded['info'] is Map) {
+            final info = decoded['info'] as Map;
+            final infoPlot = (info['plot'] ?? info['description'] ?? '').toString().trim();
+            if (infoPlot.isNotEmpty) plot = infoPlot;
+            final infoCast = (info['cast'] ?? info['actors'] ?? '').toString().trim();
+            if (infoCast.isNotEmpty) cast = infoCast;
+            final infoDir = (info['director'] ?? '').toString().trim();
+            if (infoDir.isNotEmpty) director = infoDir;
+            final infoGenre = (info['genre'] ?? '').toString().trim();
+            if (infoGenre.isNotEmpty) genre = infoGenre;
+            final infoDur = (info['duration'] ?? '').toString().trim();
+            if (infoDur.isNotEmpty) duration = infoDur;
+            final infoRel = (info['releasedate'] ?? info['releaseDate'] ?? '').toString().trim();
+            if (infoRel.isNotEmpty) releaseDate = infoRel;
+            final infoRating = (info['rating'] ?? '').toString().trim();
+            if (infoRating.isNotEmpty) rating = infoRating;
+            final infoTmdb = (info['tmdb_id'] ?? info['tmdb'] ?? '').toString().trim();
+            if (tmdbId.isEmpty && infoTmdb.isNotEmpty) tmdbId = infoTmdb;
+            final bp = info['backdrop_path'];
+            if (bp is List && bp.isNotEmpty && bp.first.toString().trim().isNotEmpty) {
+              backdropUrl = bp.first.toString().trim();
+            }
+          }
+        }
+      } catch (e) {
+        debugPrint('[FloxIptvDatabase] get_vod_info failed: $e');
+      }
+    }
+
+    if (plot.isEmpty || cast.isEmpty || director.isEmpty || genre.isEmpty) {
+      try {
+        final ids = await FloxHybridSourceEngine.resolveUniversalIds(
+          sourceType: 'iptv',
+          mediaType: 'movie',
+          title: movie.name,
+          providerTmdbId: tmdbId,
+          releaseYear: releaseDate,
+        );
+        if (tmdbId.isEmpty && ids.tmdbId.isNotEmpty) tmdbId = ids.tmdbId;
+        final tmdbKey = FloxSettingsStore.tmdbApiKey.trim();
+
+        if (tmdbKey.isNotEmpty && tmdbId.isNotEmpty) {
+          final req = FloxIptvIngestionService.buildTmdbRequest(
+            '/3/movie/$tmdbId',
+            apiKeyOrToken: tmdbKey,
+            queryParameters: const {'append_to_response': 'credits,release_dates'},
+          );
+          final res = await FloxIptvIngestionService.resilientGet(
+            req.uri.toString(),
+            extraHeaders: req.headers,
+            timeout: const Duration(seconds: 7),
+          );
+          if (res.statusCode == 200) {
+            final d = jsonDecode(utf8.decode(res.bodyBytes, allowMalformed: true));
+            if (d is Map) {
+              if (plot.isEmpty) plot = (d['overview'] ?? '').toString().trim();
+              if (genre.isEmpty && d['genres'] is List) {
+                genre = (d['genres'] as List)
+                    .whereType<Map>()
+                    .map((g) => (g['name'] ?? '').toString().trim())
+                    .where((n) => n.isNotEmpty)
+                    .take(4)
+                    .join(', ');
+              }
+              if (releaseDate.isEmpty) {
+                releaseDate = (d['release_date'] ?? '').toString().trim();
+              }
+              if (duration.isEmpty && d['runtime'] != null) {
+                final rt = int.tryParse(d['runtime'].toString()) ?? 0;
+                if (rt > 0) {
+                  duration = rt >= 60 ? '${rt ~/ 60}h ${rt % 60}m' : '${rt}m';
+                }
+              }
+              if (rating.isEmpty && d['vote_average'] != null) {
+                final v = double.tryParse(d['vote_average'].toString()) ?? 0;
+                if (v > 0) rating = v.toStringAsFixed(1);
+              }
+              if (d['credits'] is Map) {
+                final credits = d['credits'] as Map;
+                if (cast.isEmpty && credits['cast'] is List) {
+                  cast = (credits['cast'] as List)
+                      .whereType<Map>()
+                      .map((c) => (c['name'] ?? '').toString().trim())
+                      .where((n) => n.isNotEmpty)
+                      .take(5)
+                      .join(', ');
+                }
+                if (director.isEmpty && credits['crew'] is List) {
+                  director = (credits['crew'] as List)
+                      .whereType<Map>()
+                      .where((c) => (c['job'] ?? '').toString() == 'Director')
+                      .map((c) => (c['name'] ?? '').toString().trim())
+                      .where((n) => n.isNotEmpty)
+                      .take(2)
+                      .join(', ');
+                }
+              }
+            }
+          }
+        } else if (ids.imdbId.isNotEmpty) {
+          final cRes = await FloxIptvIngestionService.resilientGet(
+            'https://v3-cinemeta.strem.io/meta/movie/${ids.imdbId}.json',
+            timeout: const Duration(seconds: 6),
+          );
+          if (cRes.statusCode == 200) {
+            final dec = jsonDecode(utf8.decode(cRes.bodyBytes, allowMalformed: true));
+            final meta = dec is Map ? dec['meta'] : null;
+            if (meta is Map) {
+              if (plot.isEmpty) plot = (meta['description'] ?? '').toString().trim();
+              if (genre.isEmpty && meta['genres'] is List) {
+                genre = (meta['genres'] as List)
+                    .map((g) => g.toString().trim())
+                    .where((g) => g.isNotEmpty)
+                    .take(4)
+                    .join(', ');
+              }
+              if (cast.isEmpty && meta['cast'] is List) {
+                cast = (meta['cast'] as List)
+                    .map((c) => c.toString().trim())
+                    .where((c) => c.isNotEmpty)
+                    .take(5)
+                    .join(', ');
+              }
+              if (director.isEmpty && meta['director'] is List) {
+                director = (meta['director'] as List)
+                    .map((d) => d.toString().trim())
+                    .where((d) => d.isNotEmpty)
+                    .take(2)
+                    .join(', ');
+              }
+              if (releaseDate.isEmpty) {
+                releaseDate = (meta['releaseInfo'] ?? '').toString().trim();
+              }
+              if (duration.isEmpty) {
+                duration = (meta['runtime'] ?? '').toString().trim();
+              }
+              if (rating.isEmpty && meta['imdbRating'] != null) {
+                rating = meta['imdbRating'].toString().trim();
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    final result = FloxVodMovieDetails(
+      movie: movie,
+      plot: plot,
+      genre: genre,
+      releaseDate: releaseDate,
+      duration: duration,
+      rating: rating,
+      cast: cast,
+      director: director,
+      backdropUrl: backdropUrl,
+      tmdbId: tmdbId,
+      maturityRating: maturityRating,
+    );
+    _movieInfoCache[movie.id] = result;
+    if (plot.isNotEmpty) {
+      unawaited(
+        prefs.setString(
+          prefKey,
+          jsonEncode({
+            'plot': plot,
+            'genre': genre,
+            'releaseDate': releaseDate,
+            'duration': duration,
+            'rating': rating,
+            'cast': cast,
+            'director': director,
+            'backdropUrl': backdropUrl,
+            'tmdbId': tmdbId,
+            'maturityRating': maturityRating,
+          }),
+        ),
+      );
     }
     return result;
   }

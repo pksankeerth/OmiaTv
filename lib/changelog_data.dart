@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.56',
+      title: 'IPTV Details Aurora Split Layout, Rich Metadata & Uniform Player Bar',
+      changes: [
+        'Added Xtream get_vod_info and TMDB/Cinemeta fallback enrichment for IPTV movies & series (plot, cast, director, genres, runtime, rating, and per-episode descriptions/stills) with clean title & year extraction',
+        'Overhauled IPTV Movie & Series Details into a 2-column Aurora Split TV layout with top-left Back, poster rating/maturity badges, single uniform 46px horizontal action row (Play Direct, All Sources, + Watchlist, Mark Watched), and structured Season tabs + Episode descriptions',
+        'Unified all video player bottom controls (Play/Pause, -10s/+10s, Mute/Vol, Sources, Pin, Favourite, Watchlist, Audio, Subtitles, Aspect, Open in External) into a single uniform 40px rounded pill bar with #00D4FF / #06121E double-ring focus',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.55',
       title: 'Hybrid Source Engine (Instant Direct + Auto-Fallback + 4K Upgrade)',
       changes: [

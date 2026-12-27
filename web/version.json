@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.55",
-  "build_number": "188",
-  "buildNumber": 188,
+  "version": "1.7.56",
+  "build_number": "189",
+  "buildNumber": 189,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.55+188/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.56+189/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.55+188: Hybrid Source Engine with Universal IMDb/TMDB matching, Play Direct + All Sources Dual Choice UI with 4K Available badge, automatic player failover, and Hybrid Sources playback mode setting."
+  "notes": "v1.7.56+189: Overhauled IPTV Movie & Series Details into a 2-column Aurora Split layout with Xtream + TMDB/Cinemeta rich metadata, clean titles, uniform 46px action pills, and standardized #00D4FF/#06121E player bottom bar."
 }
