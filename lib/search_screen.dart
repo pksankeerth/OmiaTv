@@ -99,12 +99,18 @@ class FloxSearchScreen extends StatefulWidget {
   final String? initialProviderName;
   final List<int>? initialProviderIds;
   final String? initialProviderRegion;
+  final bool embeddedInExplore;
+  final FocusNode? externalEntryFocusNode;
+  final VoidCallback? onMoveUpToExploreTab;
 
   const FloxSearchScreen({
     super.key,
     this.initialProviderName,
     this.initialProviderIds,
     this.initialProviderRegion,
+    this.embeddedInExplore = false,
+    this.externalEntryFocusNode,
+    this.onMoveUpToExploreTab,
   });
 
   @override
@@ -192,7 +198,8 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
   bool _loadingMoreSeries = false;
 
   final TextEditingController _searchController = TextEditingController();
-  final FocusNode _searchBarFocus = FocusNode(debugLabel: 'search_bar_pill');
+  late final FocusNode _searchBarFocus = widget.externalEntryFocusNode ??
+      FocusNode(debugLabel: 'search_bar_pill');
   final FocusNode _keyboardAnchorFocus =
       FocusNode(debugLabel: 'search_kb_first_key');
   final FocusNode _resultsAnchorFocus =
@@ -220,13 +227,15 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     );
     _loadRecentSearches();
     unawaited(_discoverSearchableStremioCatalogs());
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _searchBarFocus.canRequestFocus) {
-        _searchBarFocus.requestFocus();
-      } else if (mounted && _keyboardAnchorFocus.canRequestFocus) {
-        _keyboardAnchorFocus.requestFocus();
-      }
-    });
+    if (!widget.embeddedInExplore) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _searchBarFocus.canRequestFocus) {
+          _searchBarFocus.requestFocus();
+        } else if (mounted && _keyboardAnchorFocus.canRequestFocus) {
+          _keyboardAnchorFocus.requestFocus();
+        }
+      });
+    }
   }
 
   @override
@@ -265,7 +274,9 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     FloxNavShell.instance.clearTopLevelFocusAnchor(_focusFirstFallback);
     _debounceTimer?.cancel();
     _searchController.dispose();
-    _searchBarFocus.dispose();
+    if (widget.externalEntryFocusNode == null) {
+      _searchBarFocus.dispose();
+    }
     _keyboardAnchorFocus.dispose();
     _resultsAnchorFocus.dispose();
     _trendingFirstFocus.dispose();
@@ -1393,6 +1404,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                             onChanged: _setQuery,
                             onSubmitted: _setQuery,
                             onClear: _clearQuery,
+                            onMoveUp: widget.onMoveUpToExploreTab,
                             onMoveDown: () {
                               if (_keyboardAnchorFocus.canRequestFocus) {
                                 _keyboardAnchorFocus.requestFocus();
@@ -1470,7 +1482,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                                 return _SearchKeyTile(
                                   focusNode:
                                       idx == 0 ? _keyboardAnchorFocus : null,
-                                  autofocus: idx == 0,
+                                  autofocus: !widget.embeddedInExplore && idx == 0,
                                   label: ch,
                                   onArrowRight: isRightEdge
                                       ? () {

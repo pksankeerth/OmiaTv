@@ -285,11 +285,17 @@ class _DiscoverTitleItem {
 class FloxDiscoverScreen extends StatefulWidget {
   final String? initialGenreId;
   final VoidCallback? onBackToHome;
+  final bool embeddedInExplore;
+  final FocusNode? externalEntryFocusNode;
+  final VoidCallback? onMoveUpToExploreTab;
 
   const FloxDiscoverScreen({
     super.key,
     this.initialGenreId,
     this.onBackToHome,
+    this.embeddedInExplore = false,
+    this.externalEntryFocusNode,
+    this.onMoveUpToExploreTab,
   });
 
   @override
@@ -450,7 +456,7 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
 
   final FocusNode _backButtonNode =
       FocusNode(debugLabel: 'discover_back_button');
-  final FocusNode _firstFilterNode =
+  late final FocusNode _firstFilterNode = widget.externalEntryFocusNode ??
       FocusNode(debugLabel: 'discover_first_filter');
   final FocusNode _firstPosterNode =
       FocusNode(debugLabel: 'discover_first_poster');
@@ -576,13 +582,15 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
       }
     }
     _bootstrap();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted &&
-          _firstFilterNode.context != null &&
-          _firstFilterNode.canRequestFocus) {
-        _firstFilterNode.requestFocus();
-      }
-    });
+    if (!widget.embeddedInExplore) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            _firstFilterNode.context != null &&
+            _firstFilterNode.canRequestFocus) {
+          _firstFilterNode.requestFocus();
+        }
+      });
+    }
   }
 
   @override
@@ -647,7 +655,9 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
     _activeClient?.close();
     _probeTick.dispose();
     _backButtonNode.dispose();
-    _firstFilterNode.dispose();
+    if (widget.externalEntryFocusNode == null) {
+      _firstFilterNode.dispose();
+    }
     _firstPosterNode.dispose();
     _allPillFocus.dispose();
     _playablePillFocus.dispose();
@@ -2997,16 +3007,29 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
                                 ),
                               ),
                               const SizedBox(height: 14),
-                              FocusTraversalGroup(
-                                policy: OrderedTraversalPolicy(),
-                                child: Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    _DiscoverDropdownPill<String>(
-                                      focusNode: _firstFilterNode,
-                                      autofocus: true,
+                              Focus(
+                                canRequestFocus: false,
+                                onKeyEvent: (_, event) {
+                                  if (widget.embeddedInExplore &&
+                                      event is KeyDownEvent &&
+                                      event.logicalKey ==
+                                          LogicalKeyboardKey.arrowUp) {
+                                    widget.onMoveUpToExploreTab?.call();
+                                    return KeyEventResult.handled;
+                                  }
+                                  return KeyEventResult.ignored;
+                                },
+                                child: FocusTraversalGroup(
+                                  policy: OrderedTraversalPolicy(),
+                                  child: Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      _DiscoverDropdownPill<String>(
+                                        focusNode: _firstFilterNode,
+                                        autofocus: !widget.embeddedInExplore,
                                       onFocusGained: _scrollToTopIfNeeded,
                                       icon: _isIptvMode
                                           ? Icons.live_tv_rounded
@@ -3605,6 +3628,7 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
                                   ],
                                 ),
                               ),
+                              ),
                             ],
                           ),
                         ),
@@ -3798,7 +3822,7 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
                             ),
                           ),
                         ),
-                      ],
+                    ],
                     ),
                   ),
                 ),

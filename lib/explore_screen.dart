@@ -25,11 +25,13 @@ class FloxExploreScreen extends StatefulWidget {
 
 class _FloxExploreScreenState extends State<FloxExploreScreen> {
   late int _activeTab;
-  final FocusNode _searchTabNode = FocusNode(debugLabel: 'explore_tab_search');
-  final FocusNode _discoverTabNode =
+  final FocusNode _searchTabFocus = FocusNode(debugLabel: 'explore_tab_search');
+  final FocusNode _discoverTabFocus =
       FocusNode(debugLabel: 'explore_tab_discover');
-  final FocusScopeNode _contentScopeNode =
-      FocusScopeNode(debugLabel: 'explore_content_scope');
+  final FocusNode _searchContentEntryNode =
+      FocusNode(debugLabel: 'explore_search_entry');
+  final FocusNode _discoverContentEntryNode =
+      FocusNode(debugLabel: 'explore_discover_entry');
 
   @override
   void initState() {
@@ -37,8 +39,10 @@ class _FloxExploreScreenState extends State<FloxExploreScreen> {
     _activeTab = widget.initialTab.clamp(0, 1);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final target = _activeTab == 1 ? _discoverTabNode : _searchTabNode;
-      safeRequestFocus(target, isMounted: () => mounted);
+      final target = _activeTab == 1 ? _discoverTabFocus : _searchTabFocus;
+      if (target.canRequestFocus && target.context != null) {
+        target.requestFocus();
+      }
     });
   }
 
@@ -53,9 +57,10 @@ class _FloxExploreScreenState extends State<FloxExploreScreen> {
 
   @override
   void dispose() {
-    _searchTabNode.dispose();
-    _discoverTabNode.dispose();
-    _contentScopeNode.dispose();
+    _searchTabFocus.dispose();
+    _discoverTabFocus.dispose();
+    _searchContentEntryNode.dispose();
+    _discoverContentEntryNode.dispose();
     super.dispose();
   }
 
@@ -64,17 +69,19 @@ class _FloxExploreScreenState extends State<FloxExploreScreen> {
     setState(() => _activeTab = idx);
   }
 
+  void _focusActiveTab() {
+    final target = _activeTab == 1 ? _discoverTabFocus : _searchTabFocus;
+    if (mounted && target.canRequestFocus && target.context != null) {
+      target.requestFocus();
+    }
+  }
+
   void _enterActiveTabContent() {
-    if (safeRequestFocus(_contentScopeNode, isMounted: () => mounted)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        try {
-          final ctx = _contentScopeNode.context;
-          if (ctx != null && ctx.mounted) {
-            _contentScopeNode.focusInDirection(TraversalDirection.down);
-          }
-        } catch (_) {}
-      });
+    final target = _activeTab == 1
+        ? _discoverContentEntryNode
+        : _searchContentEntryNode;
+    if (mounted && target.canRequestFocus && target.context != null) {
+      target.requestFocus();
     }
   }
 
@@ -89,7 +96,7 @@ class _FloxExploreScreenState extends State<FloxExploreScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Container(
-              padding: EdgeInsets.fromLTRB(136, topPad + 10, 28, 10),
+              padding: EdgeInsets.fromLTRB(136, topPad + 12, 28, 12),
               decoration: BoxDecoration(
                 color: const Color(0xFF0C1220),
                 border: Border(
@@ -100,61 +107,86 @@ class _FloxExploreScreenState extends State<FloxExploreScreen> {
               ),
               child: Row(
                 children: [
-                  FocusTraversalOrder(
-                    order: const NumericFocusOrder(0),
-                    child: _ExploreTabPill(
-                      focusNode: _searchTabNode,
-                      icon: Icons.search_rounded,
-                      label: 'Search',
-                      selected: _activeTab == 0,
-                      onTap: () => _selectTab(0),
-                      onKeyEvent: (_, event) {
-                        if (event is! KeyDownEvent) {
-                          return KeyEventResult.ignored;
-                        }
-                        if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-                          _selectTab(1);
-                          safeRequestFocus(
-                            _discoverTabNode,
-                            isMounted: () => mounted,
-                          );
-                          return KeyEventResult.handled;
-                        }
-                        if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-                          _enterActiveTabContent();
-                          return KeyEventResult.handled;
-                        }
-                        return KeyEventResult.ignored;
-                      },
+                  // Single Connected Segmented Pill Bar (Search | Discover)
+                  Container(
+                    width: 304,
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0B1628),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: const Color(0xFF1A2D4A),
+                        width: 1.2,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  FocusTraversalOrder(
-                    order: const NumericFocusOrder(1),
-                    child: _ExploreTabPill(
-                      focusNode: _discoverTabNode,
-                      icon: Icons.explore_outlined,
-                      label: 'Discover',
-                      selected: _activeTab == 1,
-                      onTap: () => _selectTab(1),
-                      onKeyEvent: (_, event) {
-                        if (event is! KeyDownEvent) {
-                          return KeyEventResult.ignored;
-                        }
-                        if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-                          _selectTab(0);
-                          safeRequestFocus(
-                            _searchTabNode,
-                            isMounted: () => mounted,
-                          );
-                          return KeyEventResult.handled;
-                        }
-                        if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-                          _enterActiveTabContent();
-                          return KeyEventResult.handled;
-                        }
-                        return KeyEventResult.ignored;
-                      },
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: FocusTraversalOrder(
+                            order: const NumericFocusOrder(0),
+                            child: _SegmentedExploreTab(
+                              focusNode: _searchTabFocus,
+                              icon: Icons.search_rounded,
+                              label: 'Search',
+                              selected: _activeTab == 0,
+                              onTap: () => _selectTab(0),
+                              onKeyEvent: (_, event) {
+                                if (event is! KeyDownEvent) {
+                                  return KeyEventResult.ignored;
+                                }
+                                if (event.logicalKey ==
+                                    LogicalKeyboardKey.arrowRight) {
+                                  _selectTab(1);
+                                  safeRequestFocus(
+                                    _discoverTabFocus,
+                                    isMounted: () => mounted,
+                                  );
+                                  return KeyEventResult.handled;
+                                }
+                                if (event.logicalKey ==
+                                    LogicalKeyboardKey.arrowDown) {
+                                  _enterActiveTabContent();
+                                  return KeyEventResult.handled;
+                                }
+                                return KeyEventResult.ignored;
+                              },
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: FocusTraversalOrder(
+                            order: const NumericFocusOrder(1),
+                            child: _SegmentedExploreTab(
+                              focusNode: _discoverTabFocus,
+                              icon: Icons.explore_outlined,
+                              label: 'Discover',
+                              selected: _activeTab == 1,
+                              onTap: () => _selectTab(1),
+                              onKeyEvent: (_, event) {
+                                if (event is! KeyDownEvent) {
+                                  return KeyEventResult.ignored;
+                                }
+                                if (event.logicalKey ==
+                                    LogicalKeyboardKey.arrowLeft) {
+                                  _selectTab(0);
+                                  safeRequestFocus(
+                                    _searchTabFocus,
+                                    isMounted: () => mounted,
+                                  );
+                                  return KeyEventResult.handled;
+                                }
+                                if (event.logicalKey ==
+                                    LogicalKeyboardKey.arrowDown) {
+                                  _enterActiveTabContent();
+                                  return KeyEventResult.handled;
+                                }
+                                return KeyEventResult.ignored;
+                              },
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -163,21 +195,25 @@ class _FloxExploreScreenState extends State<FloxExploreScreen> {
             Expanded(
               child: FocusTraversalOrder(
                 order: const NumericFocusOrder(2),
-                child: FocusScope(
-                  node: _contentScopeNode,
-                  child: IndexedStack(
-                    index: _activeTab,
-                    children: [
-                      const FloxSearchScreen(),
-                      FloxDiscoverScreen(
-                        key: ValueKey(
-                          'discover_${widget.initialDiscoverGenreId ?? 'default'}',
-                        ),
-                        initialGenreId: widget.initialDiscoverGenreId,
-                        onBackToHome: widget.onBackToHome,
+                child: IndexedStack(
+                  index: _activeTab,
+                  children: [
+                    FloxSearchScreen(
+                      embeddedInExplore: true,
+                      externalEntryFocusNode: _searchContentEntryNode,
+                      onMoveUpToExploreTab: _focusActiveTab,
+                    ),
+                    FloxDiscoverScreen(
+                      key: ValueKey(
+                        'discover_${widget.initialDiscoverGenreId ?? 'default'}',
                       ),
-                    ],
-                  ),
+                      initialGenreId: widget.initialDiscoverGenreId,
+                      onBackToHome: widget.onBackToHome,
+                      embeddedInExplore: true,
+                      externalEntryFocusNode: _discoverContentEntryNode,
+                      onMoveUpToExploreTab: _focusActiveTab,
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -188,7 +224,7 @@ class _FloxExploreScreenState extends State<FloxExploreScreen> {
   }
 }
 
-class _ExploreTabPill extends StatelessWidget {
+class _SegmentedExploreTab extends StatelessWidget {
   final FocusNode focusNode;
   final IconData icon;
   final String label;
@@ -196,7 +232,7 @@ class _ExploreTabPill extends StatelessWidget {
   final VoidCallback onTap;
   final KeyEventResult Function(FocusNode, KeyEvent)? onKeyEvent;
 
-  const _ExploreTabPill({
+  const _SegmentedExploreTab({
     required this.focusNode,
     required this.icon,
     required this.label,
@@ -209,58 +245,58 @@ class _ExploreTabPill extends StatelessWidget {
   Widget build(BuildContext context) {
     return FloxTvFocusable(
       focusNode: focusNode,
-      scaleOnFocus: 1.03,
-      borderRadius: BorderRadius.circular(10),
+      scaleOnFocus: 1.0,
+      borderRadius: BorderRadius.circular(999),
       onTap: onTap,
       onKeyEvent: onKeyEvent,
-      builder: (_, focused) => AnimatedContainer(
-        duration: const Duration(milliseconds: 120),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        decoration: BoxDecoration(
-          color: focused
-              ? kFloxTvFocusFill
-              : selected
-                  ? const Color(0xFF0E2A38)
-                  : Colors.white.withValues(alpha: 0.05),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: focused
+      builder: (_, focused) {
+        final fg = focused
+            ? kFloxTvInvertedText
+            : selected
                 ? kFloxTvAccent
+                : const Color(0xFF94A3B8);
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          height: 40,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: focused
+                ? kFloxTvFocusFill
                 : selected
-                    ? kFloxTvAccent.withValues(alpha: 0.45)
-                    : Colors.white.withValues(alpha: 0.12),
-            width: focused ? 2.5 : 1.0,
+                    ? const Color(0x2200D4FF)
+                    : Colors.transparent,
+            borderRadius: BorderRadius.circular(999),
+            border: focused
+                ? Border.all(color: kFloxTvAccent, width: 1.5)
+                : selected
+                    ? Border.all(
+                        color: kFloxTvAccent.withValues(alpha: 0.45),
+                        width: 1.0,
+                      )
+                    : null,
+            boxShadow: focused ? kFloxTvDoubleRingShadows : null,
           ),
-          boxShadow: focused ? kFloxTvDoubleRingShadows : null,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 16,
-              color: focused
-                  ? kFloxTvInvertedText
-                  : selected
-                      ? kFloxTvAccent
-                      : Colors.white70,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              label,
+          child: IconTheme.merge(
+            data: IconThemeData(color: fg, size: 17),
+            child: DefaultTextStyle.merge(
               style: TextStyle(
-                color: focused
-                    ? kFloxTvInvertedText
-                    : selected
-                        ? Colors.white
-                        : Colors.white70,
+                color: fg,
                 fontSize: FloxTypography.bodyTitleSize,
-                fontWeight: FontWeight.w800,
+                fontWeight: focused ? FontWeight.w700 : FontWeight.w800,
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon),
+                  const SizedBox(width: 8),
+                  Text(label),
+                ],
               ),
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }

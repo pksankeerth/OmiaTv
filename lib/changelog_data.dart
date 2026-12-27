@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.57',
+      title: 'Explore Segmented Pill Tab Bar & Top-First D-Pad Navigation',
+      changes: [
+        'Rebuilt the Explore header with a single connected segmented pill tab bar (Search | Discover) inside a #0B1628 / #1A2D4A container',
+        'Fixed top-first D-pad focus landing directly on the Search tab instead of inside the search input or keyboard box, with #00D4FF / #06121E double-ring focus styling and muted cyan active state',
+        'Added deterministic Left/Right switching between Search and Discover, Down traversal into content without auto-opening the soft keyboard, and Up traversal back to the active tab',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.56',
       title: 'IPTV Details Aurora Split Layout, Rich Metadata & Uniform Player Bar',
       changes: [
