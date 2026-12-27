@@ -9,6 +9,7 @@ import 'player_screen.dart';
 import 'profile_storage.dart';
 import 'services/content_rating_service.dart';
 import 'services/flox_nav_shell.dart';
+import 'services/hybrid_source_engine.dart';
 import 'services/media_taxonomy.dart';
 import 'services/parental_control_service.dart';
 import 'services/watchlist_repository.dart';
@@ -2710,6 +2711,10 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
   Map<String, FloxWatchHistoryItem> _episodeHistory = const {};
   bool _isFavorite = false;
   bool _inWatchlist = false;
+  final FocusNode _primaryPlayFocusNode =
+      FocusNode(debugLabel: 'vod_play_direct');
+  String _directQualityLabel = '';
+  FloxHybridProbeResult? _hybridProbe;
 
   String get _watchlistId {
     final tmdb = widget.item.tmdbId.trim();
@@ -2723,6 +2728,11 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
   @override
   void initState() {
     super.initState();
+    _directQualityLabel = FloxHybridSourceEngine.detectDirectQualityLabel(
+      title: widget.item.name,
+      url: widget.item.streamUrl,
+      container: widget.item.containerExt,
+    );
     _inWatchlist = _watchlistId.isNotEmpty &&
         FloxWatchlistRepository.instance
             .contains(_watchlistId, _watchlistMediaType);
@@ -2731,12 +2741,37 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
       unawaited(FloxWatchlistRepository.instance.load());
     }
     _loadDetails();
+    unawaited(_startHybridProbe());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _primaryPlayFocusNode.canRequestFocus) {
+        _primaryPlayFocusNode.requestFocus();
+      }
+    });
   }
 
   @override
   void dispose() {
+    _primaryPlayFocusNode.dispose();
     FloxWatchlistRepository.instance.removeListener(_syncWatchlistState);
     super.dispose();
+  }
+
+  Future<void> _startHybridProbe() async {
+    if (FloxHybridSourceEngine.isDirectOnly) return;
+    try {
+      final probe = await FloxHybridSourceEngine.probeHigherQualityStreams(
+        sourceType: 'iptv',
+        mediaType: widget.item.isSeries ? 'series' : 'movie',
+        title: widget.item.name,
+        directQualityLabel: _directQualityLabel,
+        providerTmdbId: widget.item.tmdbId,
+        releaseYear: widget.item.releaseDate,
+        season: widget.item.isSeries ? 1 : null,
+        episode: widget.item.isSeries ? 1 : null,
+      );
+      if (!mounted || probe == null) return;
+      setState(() => _hybridProbe = probe);
+    } catch (_) {}
   }
 
   void _syncWatchlistState() {
@@ -2783,20 +2818,107 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
         ? Duration(milliseconds: _itemHistory!.positionMs)
         : Duration.zero;
 
+    var playUrl = widget.item.streamUrl;
+    var playSubtitle = widget.item.group;
+    var playHeaders = FloxPlayerService.buildPlaybackHeaders(
+      customHeader: widget.item.customHeader,
+    );
+    List<String> playSubtitles = const [];
+
+    if (FloxHybridSourceEngine.isBestQualityAuto &&
+        _hybridProbe?.bestAddonCandidate != null) {
+      final best = _hybridProbe!.bestAddonCandidate!;
+      final bestRank = FloxHybridSourceEngine.resolutionRank(
+        '${best.qualityBadges.join(' ')} ${best.title}',
+      );
+      final directRank =
+          FloxHybridSourceEngine.resolutionRank(_directQualityLabel);
+      if (bestRank > directRank && !best.needsDebridResolution && best.url.isNotEmpty) {
+        playUrl = best.url;
+        playSubtitle = '${best.providerName} • Best Quality Auto';
+        playHeaders = {...playHeaders, ...best.httpHeaders};
+        playSubtitles = best.subtitles;
+      }
+    }
+
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => FloxPlayerScreen(
           title: widget.item.name,
-          subtitle: widget.item.group,
-          streamUrl: widget.item.streamUrl,
+          subtitle: playSubtitle,
+          streamUrl: playUrl,
           isLive: false,
           historyId: widget.item.id,
           historyKind: 'vod_movie',
+          mediaType: 'movie',
+          imdbId: _hybridProbe?.ids.imdbId ?? '',
+          hybridSourceType: 'iptv',
+          hybridTmdbId: _hybridProbe?.ids.tmdbId.isNotEmpty == true
+              ? _hybridProbe!.ids.tmdbId
+              : widget.item.tmdbId,
+          hybridReleaseYear: widget.item.releaseDate,
+          hybridCleanTitle: _hybridProbe?.ids.cleanTitle ?? '',
           posterUrl: widget.item.posterUrl,
           initialPosition: resumePos,
-          customHeaders: FloxPlayerService.buildPlaybackHeaders(
-            customHeader: widget.item.customHeader,
-          ),
+          customHeaders: playHeaders,
+          externalSubtitles: playSubtitles,
+        ),
+      ),
+    );
+    await _loadDetails();
+  }
+
+  Future<void> _openAllSources({int? season, int? episode, FloxVodEpisode? ep}) async {
+    final directUrl = ep?.streamUrl ?? widget.item.streamUrl;
+    final directHeaders = FloxPlayerService.buildPlaybackHeaders(
+      customHeader: widget.item.customHeader,
+    );
+    final picked = await FloxHybridSourceEngine.showUnifiedSourcePicker(
+      context,
+      title: ep != null
+          ? '${widget.item.name} - ${ep.formattedCode}'
+          : widget.item.name,
+      mediaType: widget.item.isSeries ? 'series' : 'movie',
+      directSource: FloxHybridDirectSource(
+        url: directUrl,
+        sourceType: 'iptv',
+        serverLabel: 'IPTV Direct',
+        qualityLabel: _directQualityLabel,
+        headers: directHeaders,
+        customHeader: widget.item.customHeader,
+      ),
+      resolvedIds: _hybridProbe?.ids,
+      preloadedAddons:
+          ep == null ? _hybridProbe?.addonStreams : null,
+      season: season,
+      episode: episode,
+    );
+    if (!mounted || picked == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => FloxPlayerScreen(
+          title: ep != null
+              ? '${widget.item.name} - ${ep.formattedCode} - ${ep.title}'
+              : widget.item.name,
+          subtitle: '${picked.providerLabel}${picked.qualityLabel.isNotEmpty ? ' • ${picked.qualityLabel}' : ''}',
+          streamUrl: picked.url,
+          isLive: false,
+          historyId: ep != null ? '${widget.item.id}::${ep.id}' : widget.item.id,
+          historyKind: widget.item.isSeries ? 'vod_series' : 'vod_movie',
+          historyParentId: widget.item.isSeries ? widget.item.id : '',
+          seasonNumber: season ?? 0,
+          episodeNumber: episode ?? 0,
+          mediaType: widget.item.isSeries ? 'series' : 'movie',
+          imdbId: _hybridProbe?.ids.imdbId ?? '',
+          hybridSourceType: picked.isDirect ? 'iptv' : '',
+          hybridTmdbId: _hybridProbe?.ids.tmdbId.isNotEmpty == true
+              ? _hybridProbe!.ids.tmdbId
+              : widget.item.tmdbId,
+          hybridReleaseYear: widget.item.releaseDate,
+          hybridCleanTitle: _hybridProbe?.ids.cleanTitle ?? '',
+          posterUrl: widget.item.posterUrl,
+          customHeaders: picked.headers,
+          externalSubtitles: picked.subtitles,
         ),
       ),
     );
@@ -2837,6 +2959,14 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
           historyParentId: widget.item.id,
           seasonNumber: ep.seasonNumber,
           episodeNumber: ep.episodeNumber,
+          mediaType: 'series',
+          imdbId: _hybridProbe?.ids.imdbId ?? '',
+          hybridSourceType: 'iptv',
+          hybridTmdbId: _hybridProbe?.ids.tmdbId.isNotEmpty == true
+              ? _hybridProbe!.ids.tmdbId
+              : widget.item.tmdbId,
+          hybridReleaseYear: widget.item.releaseDate,
+          hybridCleanTitle: _hybridProbe?.ids.cleanTitle ?? '',
           posterUrl: widget.item.posterUrl,
           initialPosition: resumePos,
           episodeQueue: queue,
@@ -3051,28 +3181,41 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
                     ),
                     const SizedBox(height: 16),
                     if (!item.isSeries) ...[
-                      Row(
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 10,
                         children: [
                           _DetailsActionButton(
+                            focusNode: _primaryPlayFocusNode,
+                            autofocus: true,
                             icon: Icons.play_arrow_rounded,
-                            label: (_itemHistory != null &&
-                                    !isWatched &&
-                                    _itemHistory!.positionMs > 10000)
-                                ? 'Resume Movie'
-                                : 'Play Movie',
+                            label: () {
+                              final base = (_itemHistory != null &&
+                                      !isWatched &&
+                                      _itemHistory!.positionMs > 10000)
+                                  ? 'Resume Direct'
+                                  : 'Play Direct';
+                              return _directQualityLabel.isNotEmpty
+                                  ? '$base • $_directQualityLabel'
+                                  : base;
+                            }(),
                             highlight: true,
                             onPressed: () => _playMovie(restart: false),
                           ),
+                          _DetailsActionButton(
+                            icon: Icons.layers_rounded,
+                            label: 'All Sources',
+                            badgeText: _hybridProbe?.upgradeBadge,
+                            onPressed: () => _openAllSources(),
+                          ),
                           if (_itemHistory != null &&
                               !isWatched &&
-                              _itemHistory!.positionMs > 10000) ...[
-                            const SizedBox(width: 12),
+                              _itemHistory!.positionMs > 10000)
                             _DetailsActionButton(
                               icon: Icons.replay,
                               label: 'Start from Beginning',
                               onPressed: () => _playMovie(restart: true),
                             ),
-                          ],
                         ],
                       ),
                       const Spacer(),
@@ -3356,14 +3499,20 @@ class _EpisodeFocusRowState extends State<_EpisodeFocusRow> {
 }
 
 class _DetailsActionButton extends StatefulWidget {
+  final FocusNode? focusNode;
+  final bool autofocus;
   final IconData icon;
   final String label;
+  final String? badgeText;
   final bool highlight;
   final VoidCallback onPressed;
 
   const _DetailsActionButton({
+    this.focusNode,
+    this.autofocus = false,
     required this.icon,
     required this.label,
+    this.badgeText,
     this.highlight = false,
     required this.onPressed,
   });
@@ -3377,7 +3526,14 @@ class _DetailsActionButtonState extends State<_DetailsActionButton> {
 
   @override
   Widget build(BuildContext context) {
+    final fg = _focused
+        ? kFloxTvInvertedText
+        : widget.highlight
+            ? kFloxTvAccent
+            : Colors.white;
     return FloxTvFocusable(
+      focusNode: widget.focusNode,
+      autofocus: widget.autofocus,
       onFocusChange: (f) => setState(() => _focused = f),
       onTap: widget.onPressed,
       child: AnimatedContainer(
@@ -3385,19 +3541,20 @@ class _DetailsActionButtonState extends State<_DetailsActionButton> {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         decoration: BoxDecoration(
           color: _focused
-              ? const Color(0xFF00E5FF).withValues(alpha: 0.25)
+              ? kFloxTvFocusFill
               : widget.highlight
-                  ? const Color(0xFF00E5FF).withValues(alpha: 0.16)
+                  ? kFloxTvAccent.withValues(alpha: 0.16)
                   : Colors.white.withValues(alpha: 0.07),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color: _focused
-                ? const Color(0xFF00E5FF)
+                ? kFloxTvAccent
                 : widget.highlight
-                    ? const Color(0xFF00E5FF).withValues(alpha: 0.6)
+                    ? kFloxTvAccent.withValues(alpha: 0.6)
                     : Colors.white12,
-            width: _focused ? 2.5 : 1.2,
+            width: _focused ? 2.0 : 1.2,
           ),
+          boxShadow: _focused ? kFloxTvDoubleRingShadows : const [],
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -3405,19 +3562,37 @@ class _DetailsActionButtonState extends State<_DetailsActionButton> {
             Icon(
               widget.icon,
               size: 18,
-              color: _focused || widget.highlight
-                  ? const Color(0xFF00E5FF)
-                  : Colors.white70,
+              color: fg,
             ),
             const SizedBox(width: 8),
             Text(
               widget.label,
-              style: const TextStyle(
-                color: Colors.white,
+              style: TextStyle(
+                color: fg,
                 fontSize: 13.5,
-                fontWeight: FontWeight.w800,
+                fontWeight: _focused ? FontWeight.w700 : FontWeight.w800,
               ),
             ),
+            if (widget.badgeText != null && widget.badgeText!.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: _focused
+                      ? kFloxTvInvertedText.withValues(alpha: 0.16)
+                      : kFloxTvAccent.withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  widget.badgeText!,
+                  style: TextStyle(
+                    color: _focused ? kFloxTvInvertedText : kFloxTvAccent,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),

@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.55',
+      title: 'Hybrid Source Engine (Instant Direct + Auto-Fallback + 4K Upgrade)',
+      changes: [
+        'Added Universal Metadata Resolver (IMDb / TMDB matching with local cache) across IPTV, Emby, Jellyfin, and Silo movies & episodes',
+        'Added Dual Choice Details UI with Top-First D-Pad focus on Play Direct (showing detected quality) and All Sources with background 4K Available / 1080p Available upgrade badges and a unified Direct + Debrid + External Add-ons picker',
+        'Added automatic non-blocking player failover when direct IPTV, Emby, Jellyfin, or Silo streams fail, plus Settings -> Playback -> Hybrid Sources (Direct First, Best Quality Auto, Direct Only)',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.54',
       title: 'Full IPTV Movies & Series Language Accordion & Focus Polish',
       changes: [

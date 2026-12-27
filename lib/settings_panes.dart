@@ -2628,6 +2628,40 @@ class _FloxPlaybackPaneState extends State<FloxPlaybackPane> {
             ),
             const SizedBox(height: 6),
             _PanePickerRow<String>(
+              icon: Icons.hub_outlined,
+              title: 'Hybrid Sources',
+              subtitle:
+                  'Balance instant direct play with Debrid & Add-on 4K upgrades and auto-failover',
+              currentValue: FloxExtendedSettingsStore.hybridSourceMode,
+              displayValue:
+                  switch (FloxExtendedSettingsStore.hybridSourceMode) {
+                'best_quality' => 'Best Quality Auto',
+                'direct_only' => 'Direct Only',
+                _ => 'Direct First (Default)',
+              },
+              options: const [
+                FloxTvOption(
+                  value: 'direct_first',
+                  label: 'Direct First (Default)',
+                ),
+                FloxTvOption(
+                  value: 'best_quality',
+                  label: 'Best Quality Auto',
+                ),
+                FloxTvOption(
+                  value: 'direct_only',
+                  label: 'Direct Only',
+                ),
+              ],
+              onSelected: (v) {
+                setState(
+                  () => FloxExtendedSettingsStore.hybridSourceMode = v,
+                );
+                _saveExtended();
+              },
+            ),
+            const SizedBox(height: 6),
+            _PanePickerRow<String>(
               icon: Icons.cloud_done_outlined,
               title: 'Default Debrid Provider',
               subtitle: 'Used for Choose provider remember option',

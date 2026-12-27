@@ -102,6 +102,10 @@ class FloxExtendedSettingsStore {
   // ================= DEBRID PLAYBACK CHOICE =================
   static String preferredDebridProvider = '';
 
+  // ================= HYBRID SOURCES ENGINE =================
+  /// 'direct_first' (Default) | 'best_quality' | 'direct_only'
+  static String hybridSourceMode = 'direct_first';
+
   static void restoreMetadataDefaults() {
     metaCoreProvider = 'TMDB';
     metaGenresProvider = 'TMDB';
@@ -813,6 +817,7 @@ class FloxExtendedSettingsStore {
         'metaOptWhereToWatch': metaOptWhereToWatch,
         'metaOptTmdbDiscovery': metaOptTmdbDiscovery,
         'preferredDebridProvider': preferredDebridProvider,
+        'hybridSourceMode': hybridSourceMode,
         'metaPreferLogoOverText': metaPreferLogoOverText,
         'metaIncludeAdult': metaIncludeAdult,
         'metaShowProviderBadges': metaShowProviderBadges,
@@ -1032,6 +1037,10 @@ class FloxExtendedSettingsStore {
     metaOptWhereToWatch = m['metaOptWhereToWatch'] != false;
     metaOptTmdbDiscovery = m['metaOptTmdbDiscovery'] != false;
     preferredDebridProvider = (m['preferredDebridProvider'] ?? '').toString();
+    final rawHybrid = (m['hybridSourceMode'] ?? 'direct_first').toString();
+    hybridSourceMode = (rawHybrid == 'best_quality' || rawHybrid == 'direct_only')
+        ? rawHybrid
+        : 'direct_first';
     metaPreferLogoOverText = m['metaPreferLogoOverText'] != false;
     metaIncludeAdult = m['metaIncludeAdult'] == true;
     metaShowProviderBadges = m['metaShowProviderBadges'] != false;

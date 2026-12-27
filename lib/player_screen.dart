@@ -12,6 +12,7 @@ import 'playback_provider_service.dart';
 import 'profile_storage.dart';
 import 'services/content_rating_service.dart';
 import 'services/flox_nav_shell.dart';
+import 'services/hybrid_source_engine.dart';
 import 'services/parental_control_service.dart';
 import 'services/playback_context_store.dart';
 import 'services/sports_channel_matcher.dart';
@@ -93,6 +94,10 @@ class FloxPlayerScreen extends StatefulWidget {
   final String initialSubtitleLang;
   final bool? initialSubtitleEnabled;
   final Map<String, dynamic> initialFilterSnapshot;
+  final String hybridSourceType;
+  final String hybridTmdbId;
+  final String hybridReleaseYear;
+  final String hybridCleanTitle;
 
   // Legacy migration placeholders kept signature-compatible (routed via FloxPlayerService)
   final Object? sharedPlayer;
@@ -147,6 +152,10 @@ class FloxPlayerScreen extends StatefulWidget {
     this.initialSubtitleLang = '',
     this.initialSubtitleEnabled,
     this.initialFilterSnapshot = const {},
+    this.hybridSourceType = '',
+    this.hybridTmdbId = '',
+    this.hybridReleaseYear = '',
+    this.hybridCleanTitle = '',
     this.sharedPlayer,
     this.sharedVideoController,
     this.initialBufferedUrl,
@@ -187,6 +196,10 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   bool _triedFallbackUrl = false;
   bool _triedHdSiblingFallback = false;
   bool _triedContainerCompatRetry = false;
+  bool _triedHybridAutoFailover = false;
+  bool _isHybridFailoverInProgress = false;
+  String? _hybridBannerMessage;
+  Timer? _hybridBannerTimer;
   bool _upNextTriggered = false;
   bool _exiting = false;
   bool _appInBackground = false;
@@ -516,6 +529,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     _cancelLiveRetryWait();
     _sportsVerifyTimer?.cancel();
     _actionBadgeTimer?.cancel();
+    _hybridBannerTimer?.cancel();
     _stopStallWatchdog();
     _player.isCompleted.removeListener(_onPlayerCompleted);
     _player.errorMessage.removeListener(_onPlayerError);
@@ -1661,6 +1675,10 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
           }());
           return;
         }
+        if (_canAttemptHybridAutoFailover) {
+          unawaited(_attemptHybridAutoFailover(err));
+          return;
+        }
         if (mounted) {
           setState(() => _showOsd = true);
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1751,6 +1769,11 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
         }
       }
 
+      if (_canAttemptHybridAutoFailover) {
+        unawaited(_attemptHybridAutoFailover(err));
+        return;
+      }
+
       if (mounted) {
         _sportsVerifyTimer?.cancel();
         _sportsVerifyTimer = null;
@@ -1765,6 +1788,88 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     } catch (e) {
       debugPrint('[PlayerScreen] _onPlayerError error: $e');
     }
+  }
+
+  bool get _canAttemptHybridAutoFailover =>
+      widget.hybridSourceType.trim().isNotEmpty &&
+      !_triedHybridAutoFailover &&
+      !_isHybridFailoverInProgress &&
+      !_isLiveMode &&
+      !FloxHybridSourceEngine.isDirectOnly;
+
+  Future<void> _attemptHybridAutoFailover(String originalError) async {
+    if (!_canAttemptHybridAutoFailover || !mounted || _exiting) return;
+    _triedHybridAutoFailover = true;
+    _isHybridFailoverInProgress = true;
+    _stopStallWatchdog();
+    _player.errorMessage.value = null;
+    if (mounted) {
+      setState(() {
+        _hybridBannerMessage =
+            'Direct source unavailable — checking backup sources…';
+      });
+    }
+
+    try {
+      final backup = await FloxHybridSourceEngine.resolveAutoBackupStream(
+        sourceType: widget.hybridSourceType,
+        title: widget.hybridCleanTitle.isNotEmpty
+            ? widget.hybridCleanTitle
+            : _activeTitle,
+        mediaType: widget.mediaType == 'series' || _activeSeason > 0
+            ? 'series'
+            : 'movie',
+        failedUrl: _activeUrl,
+        providerTmdbId: widget.hybridTmdbId,
+        providerImdbId: widget.imdbId,
+        releaseYear: widget.hybridReleaseYear,
+        season: _activeSeason > 0 ? _activeSeason : null,
+        episode: _activeEpisode > 0 ? _activeEpisode : null,
+      );
+
+      if (!mounted || _exiting) return;
+      if (backup != null && backup.url.trim().isNotEmpty) {
+        _activeUrl = backup.url.trim();
+        _stallRetryCount = 0;
+        setState(() {
+          _activeSubtitle = '${backup.providerLabel} • Backup Source';
+          _hybridBannerMessage =
+              'Switched to backup: ${backup.providerLabel}';
+        });
+        _hybridBannerTimer?.cancel();
+        _hybridBannerTimer = Timer(const Duration(seconds: 4), () {
+          if (mounted) setState(() => _hybridBannerMessage = null);
+        });
+        final resumePos = _player.position.value;
+        await _stopAndOpenStream(
+          rawUrl: _activeUrl,
+          ownerId: _ownerId,
+          isLive: false,
+          headers: {..._mergedHeaders, ...backup.headers},
+          startPosition: resumePos > const Duration(seconds: 3)
+              ? resumePos
+              : widget.initialPosition,
+        );
+        return;
+      }
+    } catch (e) {
+      debugPrint('[PlayerScreen] Hybrid failover error: $e');
+    } finally {
+      _isHybridFailoverInProgress = false;
+    }
+
+    if (!mounted || _exiting) return;
+    setState(() {
+      _hybridBannerMessage = null;
+      _showOsd = true;
+    });
+    _player.errorMessage.value = originalError;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _player.errorMessage.value == null) return;
+      if (_errorVlcFocusNode.canRequestFocus) {
+        _errorVlcFocusNode.requestFocus();
+      }
+    });
   }
 
   String get _seriesShowBaseTitle {
@@ -3602,6 +3707,70 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                       );
                     },
                   ),
+
+                  // Non-blocking Hybrid Auto-Failover Banner
+                  if (_hybridBannerMessage != null)
+                    IgnorePointer(
+                      child: Positioned(
+                        top: 24,
+                        left: 0,
+                        right: 0,
+                        child: Center(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 18,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0E131F)
+                                  .withValues(alpha: 0.92),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: _accentCyan.withValues(alpha: 0.8),
+                                width: 1.4,
+                              ),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color(0xAA000000),
+                                  blurRadius: 18,
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_isHybridFailoverInProgress) ...[
+                                  const SizedBox(
+                                    width: 15,
+                                    height: 15,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: _accentCyan,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                ] else ...[
+                                  const Icon(
+                                    Icons.hub_rounded,
+                                    color: _accentCyan,
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                Text(
+                                  _hybridBannerMessage!,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
 
                   // Transient Seek / Mute Action OSD Badge
                   if (_actionBadgeText != null)

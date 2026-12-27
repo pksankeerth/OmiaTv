@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -11,6 +12,7 @@ import 'media_server_service.dart';
 import 'playback_provider_service.dart';
 import 'player_screen.dart';
 import 'profile_storage.dart';
+import 'services/hybrid_source_engine.dart';
 import 'settings_screen.dart';
 import 'tv_focus.dart';
 
@@ -1079,13 +1081,16 @@ class _FloxMyMediaScreenState extends State<FloxMyMediaScreen> {
     String? fallbackStreamUrl,
     Map<String, String>? fallbackHttpHeaders,
     String imdbId = '',
+    String hybridSourceType = '',
+    String hybridCleanTitle = '',
     List<String> externalSubtitles = const [],
   }) {
     if (streamUrl.trim().isEmpty) return;
     if (widget.onPlayStream != null &&
         (httpHeaders == null || httpHeaders.isEmpty) &&
         providerLabel == null &&
-        fallbackStreamUrl == null) {
+        fallbackStreamUrl == null &&
+        hybridSourceType.isEmpty) {
       widget.onPlayStream!(title, streamUrl, posterUrl);
       return;
     }
@@ -1101,6 +1106,8 @@ class _FloxMyMediaScreenState extends State<FloxMyMediaScreen> {
           mediaId: imdbId.isNotEmpty ? imdbId : 'mymedia_${title.hashCode}',
           imdbId: imdbId,
           mediaType: mediaType,
+          hybridSourceType: hybridSourceType,
+          hybridCleanTitle: hybridCleanTitle,
           httpHeaders: httpHeaders ?? const {},
           fallbackStreamUrl: fallbackStreamUrl,
           fallbackHttpHeaders: fallbackHttpHeaders ?? const {},
@@ -1108,6 +1115,20 @@ class _FloxMyMediaScreenState extends State<FloxMyMediaScreen> {
         ),
       ),
     );
+  }
+
+  String _hybridSourceTypeForItem(MyMediaItem? item) {
+    final tag = (item?.sourceTag ?? '').trim().toLowerCase();
+    if (_selectedSource == _MyMediaSource.emby || tag == 'emby') {
+      return 'emby';
+    }
+    if (_selectedSource == _MyMediaSource.jellyfin || tag == 'jellyfin') {
+      return 'jellyfin';
+    }
+    if (_selectedSource == _MyMediaSource.sillo || tag == 'silo') {
+      return 'silo';
+    }
+    return 'iptv';
   }
 
   Map<String, String>? _authHeadersForSelectedSource() {
@@ -1150,33 +1171,74 @@ class _FloxMyMediaScreenState extends State<FloxMyMediaScreen> {
     required String mediaKind,
     String posterUrl = '',
     String imdbId = '',
+    String directUrl = '',
+    String sourceType = 'iptv',
+    String qualityLabel = '',
+    Map<String, String>? directHeaders,
+    FloxHybridProbeResult? preloadedProbe,
     int? season,
     int? episode,
   }) async {
-    final chosen =
-        await FloxPlaybackProviderService.showUnifiedMultiSourcePicker(
+    final picked = await FloxHybridSourceEngine.showUnifiedSourcePicker(
       context,
       title: title,
       mediaType: mediaKind,
-      imdbId: imdbId.isNotEmpty ? imdbId : null,
+      directSource: FloxHybridDirectSource(
+        url: directUrl,
+        sourceType: sourceType,
+        serverLabel: FloxHybridSourceEngine.serverLabelForSourceType(sourceType),
+        qualityLabel: qualityLabel,
+        headers: directHeaders ?? const {},
+      ),
+      resolvedIds: preloadedProbe?.ids,
+      preloadedAddons: preloadedProbe?.addonStreams,
       season: season,
       episode: episode,
     );
-    if (chosen != null && mounted) {
+    if (picked != null && mounted) {
       _playDirectStream(
         title,
-        chosen.url,
+        picked.url,
         posterUrl,
         mediaType: mediaKind == 'series' ? 'series' : 'movie',
-        providerLabel: chosen.providerLabel,
-        httpHeaders: chosen.headers,
-        imdbId: imdbId,
-        externalSubtitles: chosen.subtitles,
+        providerLabel: picked.providerLabel,
+        httpHeaders: picked.headers,
+        imdbId: preloadedProbe?.ids.imdbId.isNotEmpty == true
+            ? preloadedProbe!.ids.imdbId
+            : imdbId,
+        hybridSourceType: picked.isDirect ? sourceType : '',
+        hybridCleanTitle: preloadedProbe?.ids.cleanTitle ?? '',
+        externalSubtitles: picked.subtitles,
       );
     }
   }
 
   Future<void> _showPersonalMediaItemActions(MyMediaItem item) async {
+    final sourceType = _hybridSourceTypeForItem(item);
+    final directQuality = FloxHybridSourceEngine.detectDirectQualityLabel(
+      title: item.title,
+      url: item.streamUrl,
+      container: item.container,
+    );
+    final probeNotifier = ValueNotifier<FloxHybridProbeResult?>(null);
+    bool modalDisposed = false;
+
+    if (!FloxHybridSourceEngine.isDirectOnly) {
+      unawaited(
+        FloxHybridSourceEngine.probeHigherQualityStreams(
+          sourceType: sourceType,
+          mediaType: item.mediaKind == 'series' ? 'series' : 'movie',
+          title: item.title,
+          directQualityLabel: directQuality,
+          providerImdbId: item.imdbId,
+        ).then((probe) {
+          if (!modalDisposed && probe != null) {
+            probeNotifier.value = probe;
+          }
+        }).catchError((_) {}),
+      );
+    }
+
     final action = await showFloxDialogWithFocusRestore<String>(
       context: context,
       barrierDismissible: true,
@@ -1197,7 +1259,7 @@ class _FloxMyMediaScreenState extends State<FloxMyMediaScreen> {
               child: FocusTraversalGroup(
                 policy: OrderedTraversalPolicy(),
                 child: Container(
-                  width: 470,
+                  width: 490,
                   padding: const EdgeInsets.fromLTRB(24, 22, 24, 20),
                   decoration: BoxDecoration(
                     color: const Color(0xFF131824),
@@ -1237,7 +1299,9 @@ class _FloxMyMediaScreenState extends State<FloxMyMediaScreen> {
                               autofocus: true,
                               primary: true,
                               icon: Icons.play_arrow_rounded,
-                              label: 'Play Direct',
+                              label: directQuality.isNotEmpty
+                                  ? 'Play Direct • $directQuality'
+                                  : 'Play Direct',
                               onTap: () => Navigator.pop(ctx, 'play'),
                             ),
                           ),
@@ -1247,10 +1311,14 @@ class _FloxMyMediaScreenState extends State<FloxMyMediaScreen> {
                       Row(
                         children: [
                           Expanded(
-                            child: _TvFocusButton(
-                              icon: Icons.layers_rounded,
-                              label: 'More Sources (Addons / Debrid)',
-                              onTap: () => Navigator.pop(ctx, 'more'),
+                            child: ValueListenableBuilder<FloxHybridProbeResult?>(
+                              valueListenable: probeNotifier,
+                              builder: (_, probe, __) => _TvFocusButton(
+                                icon: Icons.layers_rounded,
+                                label: 'All Sources',
+                                badgeText: probe?.upgradeBadge,
+                                onTap: () => Navigator.pop(ctx, 'more'),
+                              ),
                             ),
                           ),
                         ],
@@ -1264,6 +1332,9 @@ class _FloxMyMediaScreenState extends State<FloxMyMediaScreen> {
         ),
       ),
     );
+    modalDisposed = true;
+    final cachedProbe = probeNotifier.value;
+    probeNotifier.dispose();
     if (!mounted || action == null) return;
     if (action == 'more') {
       await _openMoreSourcesPickerForItem(
@@ -1271,6 +1342,11 @@ class _FloxMyMediaScreenState extends State<FloxMyMediaScreen> {
         mediaKind: item.mediaKind,
         posterUrl: item.posterUrl,
         imdbId: item.imdbId,
+        directUrl: item.streamUrl,
+        sourceType: sourceType,
+        qualityLabel: directQuality,
+        directHeaders: _authHeadersForSelectedSource(),
+        preloadedProbe: cachedProbe,
       );
       return;
     }
@@ -1280,6 +1356,7 @@ class _FloxMyMediaScreenState extends State<FloxMyMediaScreen> {
       directUrl: item.streamUrl,
       posterUrl: item.posterUrl,
       item: item,
+      preloadedProbe: cachedProbe,
     );
   }
 
@@ -1291,14 +1368,49 @@ class _FloxMyMediaScreenState extends State<FloxMyMediaScreen> {
     int? season,
     int? episode,
     MyMediaItem? item,
+    FloxHybridProbeResult? preloadedProbe,
   }) async {
     var candidateUrl = directUrl.trim();
     String? fallbackHlsUrl;
     var sourceHeaders = _authHeadersForSelectedSource();
     final playerMediaType = mediaKind == 'series' ? 'series' : 'movie';
+    final sourceType = _hybridSourceTypeForItem(item);
+    final directQuality = FloxHybridSourceEngine.detectDirectQualityLabel(
+      title: title,
+      url: directUrl,
+      container: item?.container,
+    );
+
+    if (FloxHybridSourceEngine.isBestQualityAuto &&
+        preloadedProbe?.bestAddonCandidate != null) {
+      final best = preloadedProbe!.bestAddonCandidate!;
+      final bestRank = FloxHybridSourceEngine.resolutionRank(
+        '${best.qualityBadges.join(' ')} ${best.title}',
+      );
+      final directRank = FloxHybridSourceEngine.resolutionRank(directQuality);
+      if (bestRank > directRank &&
+          !best.needsDebridResolution &&
+          best.url.trim().isNotEmpty) {
+        _playDirectStream(
+          title,
+          best.url,
+          posterUrl,
+          mediaType: playerMediaType,
+          providerLabel: '${best.providerName} • Best Quality Auto',
+          httpHeaders: best.httpHeaders,
+          imdbId: preloadedProbe.ids.imdbId.isNotEmpty
+              ? preloadedProbe.ids.imdbId
+              : (item?.imdbId ?? ''),
+          externalSubtitles: best.subtitles,
+        );
+        return;
+      }
+    }
 
     if ((_selectedSource == _MyMediaSource.emby ||
-            _selectedSource == _MyMediaSource.jellyfin) &&
+            _selectedSource == _MyMediaSource.jellyfin ||
+            sourceType == 'emby' ||
+            sourceType == 'jellyfin') &&
         item != null &&
         item.id.isNotEmpty) {
       final server = _resolveServerForSource(_selectedSource);
@@ -1338,7 +1450,11 @@ class _FloxMyMediaScreenState extends State<FloxMyMediaScreen> {
           httpHeaders: sourceHeaders,
           fallbackStreamUrl: fallbackHlsUrl,
           fallbackHttpHeaders: sourceHeaders,
-          imdbId: item?.imdbId ?? '',
+          imdbId: (preloadedProbe?.ids.imdbId.isNotEmpty ?? false)
+              ? preloadedProbe!.ids.imdbId
+              : (item?.imdbId ?? ''),
+          hybridSourceType: sourceType,
+          hybridCleanTitle: preloadedProbe?.ids.cleanTitle ?? '',
         );
         return;
       }
@@ -1357,7 +1473,11 @@ class _FloxMyMediaScreenState extends State<FloxMyMediaScreen> {
             mediaType: playerMediaType,
             providerLabel: '${_sourceLabel(_selectedSource)} HLS',
             httpHeaders: sourceHeaders,
-            imdbId: item?.imdbId ?? '',
+            imdbId: (preloadedProbe?.ids.imdbId.isNotEmpty ?? false)
+              ? preloadedProbe!.ids.imdbId
+              : (item?.imdbId ?? ''),
+            hybridSourceType: sourceType,
+            hybridCleanTitle: preloadedProbe?.ids.cleanTitle ?? '',
           );
           return;
         }
@@ -1365,6 +1485,21 @@ class _FloxMyMediaScreenState extends State<FloxMyMediaScreen> {
     }
 
     if (!mounted) return;
+    if (FloxHybridSourceEngine.isDirectOnly) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            backgroundColor: _tvFocusFill,
+            duration: const Duration(seconds: 2),
+            content: Text(
+              'Direct stream unavailable on ${_sourceLabel(_selectedSource)} (Direct Only mode).',
+            ),
+          ),
+        );
+      return;
+    }
+
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -1372,7 +1507,7 @@ class _FloxMyMediaScreenState extends State<FloxMyMediaScreen> {
           backgroundColor: _tvFocusFill,
           duration: const Duration(seconds: 2),
           content: Text(
-            'Primary stream failed on ${_sourceLabel(_selectedSource)} — opening Addons / Debrid sources.',
+            'Direct source unavailable on ${_sourceLabel(_selectedSource)} — checking backup sources…',
           ),
         ),
       );
@@ -1382,6 +1517,11 @@ class _FloxMyMediaScreenState extends State<FloxMyMediaScreen> {
       mediaKind: mediaKind,
       posterUrl: posterUrl,
       imdbId: item?.imdbId ?? '',
+      directUrl: candidateUrl,
+      sourceType: sourceType,
+      qualityLabel: directQuality,
+      directHeaders: sourceHeaders,
+      preloadedProbe: preloadedProbe,
       season: season,
       episode: episode,
     );
@@ -2379,6 +2519,7 @@ class _CompactMediaPill extends StatelessWidget {
 class _TvFocusButton extends StatelessWidget {
   final IconData icon;
   final String label;
+  final String? badgeText;
   final VoidCallback onTap;
   final bool primary;
   final bool autofocus;
@@ -2386,6 +2527,7 @@ class _TvFocusButton extends StatelessWidget {
   const _TvFocusButton({
     required this.icon,
     required this.label,
+    this.badgeText,
     required this.onTap,
     this.primary = false,
     this.autofocus = false,
@@ -2393,57 +2535,81 @@ class _TvFocusButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const accent = Color(0xFF00E5FF);
-    const focusFill = Color(0xFF1A2639);
-    const bg = Color(0xFF090B10);
-
     return FloxTvFocusable(
       autofocus: autofocus,
       scaleOnFocus: 1.05,
       borderRadius: BorderRadius.circular(10),
       onTap: onTap,
       builder: (context, focused) {
+        final fg = focused
+            ? kFloxTvInvertedText
+            : primary
+                ? kFloxTvAccent
+                : Colors.white;
         return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
-            color: primary
-                ? accent
-                : (focused ? focusFill : const Color(0xEB141923)),
+            color: focused
+                ? kFloxTvFocusFill
+                : primary
+                    ? kFloxTvAccent.withValues(alpha: 0.16)
+                    : const Color(0xEB141923),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
               color: focused
-                  ? accent
+                  ? kFloxTvAccent
                   : primary
-                      ? accent.withValues(alpha: 0.75)
+                      ? kFloxTvAccent.withValues(alpha: 0.65)
                       : Colors.white24,
-              width: focused ? 2.5 : 1.5,
+              width: focused ? 2.0 : 1.5,
             ),
-            boxShadow: focused
-                ? [
-                    BoxShadow(
-                      color: accent.withValues(alpha: 0.45),
-                      blurRadius: 12,
-                    ),
-                  ]
-                : null,
+            boxShadow: focused ? kFloxTvDoubleRingShadows : null,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(
                 icon,
                 size: 16,
-                color: primary ? bg : (focused ? accent : Colors.white),
+                color: fg,
               ),
               const SizedBox(width: 9),
-              Text(
-                label,
-                style: TextStyle(
-                  color: primary ? bg : Colors.white,
-                  fontSize: FloxTypography.bodyTitleSize,
-                  fontWeight: FontWeight.w800,
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: FloxTypography.bodyTitleSize,
+                    fontWeight: focused ? FontWeight.w700 : FontWeight.w800,
+                  ),
                 ),
               ),
+              if (badgeText != null && badgeText!.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: focused
+                        ? kFloxTvInvertedText.withValues(alpha: 0.16)
+                        : kFloxTvAccent.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    badgeText!,
+                    style: TextStyle(
+                      color: focused ? kFloxTvInvertedText : kFloxTvAccent,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         );
