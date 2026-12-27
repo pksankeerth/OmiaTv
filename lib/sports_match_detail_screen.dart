@@ -9,6 +9,7 @@ import 'player_screen.dart';
 import 'services/flox_nav_shell.dart';
 import 'services/sports_channel_matcher.dart';
 import 'services/sports_service.dart';
+import 'services/sports_stream_verifier.dart';
 import 'tv_focus.dart';
 import 'widgets/flox_channel_action_row.dart';
 import 'widgets/live_clock_widget.dart';
@@ -52,6 +53,7 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
   bool _isExiting = false;
   bool _appInBackground = false;
   bool _initialChannelFocused = false;
+  bool _showOfflineChannels = false;
   int _rightFrameTab = 0; // 0 = Standings, 1 = Scores
 
   Timer? _countdownTimer;
@@ -72,6 +74,8 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
       FocusNode(debugLabel: 'match_detail_standings_tab');
   final FocusNode _scoresTabFocus =
       FocusNode(debugLabel: 'match_detail_scores_tab');
+  final FocusNode _offlineToggleFocus =
+      FocusNode(debugLabel: 'match_detail_offline_toggle');
 
   final List<FocusNode> _channelNodes = [];
   final List<FocusNode> _channelFavNodes = [];
@@ -85,8 +89,24 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
       setState(() => _now = DateTime.now());
     });
     FloxIptvDatabase.instance.revision.addListener(_onDbRevision);
+    _player.videoSize.addListener(_onPreviewVideoSizeChanged);
     unawaited(_loadFavoriteIds());
     _loadDetailsAndVerifyChannels();
+  }
+
+  void _onPreviewVideoSizeChanged() {
+    if (!mounted || _isExiting) return;
+    final active = _activePreviewChannel;
+    if (active == null) return;
+    final sz = _player.videoSize.value;
+    final w = sz.width.round();
+    final h = sz.height.round();
+    if (w <= 16 || h <= 9) return;
+    SportsStreamVerifier.instance.recordPlaybackMetadata(
+      url: active.channel.streamUrl,
+      width: w,
+      height: h,
+    );
   }
 
   @override
@@ -105,6 +125,7 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     FloxIptvDatabase.instance.revision.removeListener(_onDbRevision);
+    _player.videoSize.removeListener(_onPreviewVideoSizeChanged);
     _countdownTimer?.cancel();
     _previewClosing = true;
     if (!_launchingFullscreen && _player.isSessionActive) {
@@ -120,6 +141,7 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
     _fullscreenFocus.dispose();
     _standingsTabFocus.dispose();
     _scoresTabFocus.dispose();
+    _offlineToggleFocus.dispose();
     for (final n in _channelNodes) {
       if (n != _firstChannelFocus) n.dispose();
     }
@@ -237,6 +259,7 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
 
   Future<void> _runChannelVerification({
     List<String> extraNetworks = const [],
+    bool forceProbe = false,
   }) async {
     if (mounted) {
       setState(() => _verifyingChannels = true);
@@ -247,6 +270,7 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
       extraBroadcastNetworks: extraNetworks.isNotEmpty
           ? extraNetworks
           : (_detail?.broadcastNetworks ?? const []),
+      forceProbe: forceProbe,
     );
     if (!mounted) return;
     _syncChannelFocusNodes(verified.length);
@@ -260,13 +284,15 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
         _focusFirstChannelOrRecheck();
       });
     }
+    final topLive = verified.cast<VerifiedIptvChannel?>().firstWhere(
+          (v) => v != null && v.isVerifiedLiveTier,
+          orElse: () => null,
+        );
     if (_activePreviewChannel == null &&
-        verified.isNotEmpty &&
-        verified.first.streamReachable &&
-        verified.first.tier <= 3 &&
+        topLive != null &&
         !_isExiting &&
         !_launchingFullscreen) {
-      unawaited(_startPreview(verified.first));
+      unawaited(_startPreview(topLive));
     }
   }
 
@@ -1015,7 +1041,7 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
               const SizedBox(width: 8),
               FloxTvFocusable(
                 focusNode: _recheckFocus,
-                onTap: () => unawaited(_runChannelVerification()),
+                onTap: () => unawaited(_runChannelVerification(forceProbe: true)),
                 onKeyEvent: (_, event) {
                   if (event is KeyDownEvent) {
                     if (event.logicalKey == LogicalKeyboardKey.arrowUp &&
@@ -1162,255 +1188,358 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
                           ],
                         ),
                       )
-                    : ListView.separated(
-                        itemCount: _verifiedChannels.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 7),
-                        itemBuilder: (context, idx) {
-                          final item = _verifiedChannels[idx];
-                          final ch = item.channel;
-                          final isPreviewing = _activePreviewChannel != null &&
-                              (_activePreviewChannel!.channel.id == ch.id ||
-                                  (_activePreviewChannel!
-                                          .channel.streamUrl.isNotEmpty &&
-                                      _activePreviewChannel!
-                                              .channel.streamUrl ==
-                                          ch.streamUrl));
-                          final isFavorite = _favoriteIds.contains(ch.id);
-                          final node = idx < _channelNodes.length
-                              ? _channelNodes[idx]
-                              : null;
-                          final favNode = idx < _channelFavNodes.length
-                              ? _channelFavNodes[idx]
-                              : null;
-                          return Row(
-                            children: [
-                              Expanded(
-                                child: FloxTvFocusable(
-                                  focusNode: node,
-                                  onTap: () => unawaited(_startPreview(item)),
-                                  onKeyEvent: (_, event) {
-                                    if (event is KeyDownEvent) {
-                                      if (event.logicalKey ==
-                                              LogicalKeyboardKey.arrowUp &&
-                                          idx == 0 &&
-                                          _recheckFocus.context != null &&
-                                          _recheckFocus.canRequestFocus) {
-                                        _recheckFocus.requestFocus();
-                                        return KeyEventResult.handled;
-                                      }
-                                      if (event.logicalKey ==
-                                          LogicalKeyboardKey.arrowRight) {
-                                        if (favNode != null &&
-                                            favNode.context != null &&
-                                            favNode.canRequestFocus) {
-                                          favNode.requestFocus();
-                                          return KeyEventResult.handled;
-                                        }
-                                      }
-                                    }
-                                    return KeyEventResult.ignored;
-                                  },
-                                  borderRadius: BorderRadius.circular(10),
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 10, vertical: 9),
-                                  idleFillColor: isPreviewing
-                                      ? _accentCyan.withValues(alpha: 0.14)
-                                      : Colors.white.withValues(alpha: 0.04),
-                                  idleBorderColor: isPreviewing
-                                      ? _accentCyan.withValues(alpha: 0.85)
-                                      : Colors.white.withValues(alpha: 0.08),
-                                  focusFillColor: const Color(0xFF152238),
-                                  focusBorderColor: _accentCyan,
-                                  child: Row(
-                                    children: [
-                                      _buildChannelAvatar(ch),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              ch.name,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w800,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 2),
-                                            Row(
-                                              children: [
-                                                Container(
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                      horizontal: 5,
-                                                      vertical: 1),
-                                                  decoration: BoxDecoration(
-                                                    color: Colors.white
-                                                        .withValues(
-                                                            alpha: 0.10),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                            4),
-                                                  ),
-                                                  child: Text(
-                                                    item.displayProvider,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      color: Colors.white
-                                                          .withValues(
-                                                              alpha: 0.85),
-                                                      fontSize: 9,
-                                                      fontWeight:
-                                                          FontWeight.w700,
-                                                    ),
-                                                  ),
-                                                ),
-                                                const SizedBox(width: 5),
-                                                Container(
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                      horizontal: 5,
-                                                      vertical: 1),
-                                                  decoration: BoxDecoration(
-                                                    color: (isPreviewing ||
-                                                            item.isVerifiedMatch
-                                                            ? _accentCyan
-                                                            : item.tier == 1
-                                                                ? _accentGreen
-                                                                : _accentCyan)
-                                                        .withValues(
-                                                            alpha: item
-                                                                    .isVerifiedMatch
-                                                                ? 0.24
-                                                                : 0.18),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                            4),
-                                                    border: item.isVerifiedMatch
-                                                        ? Border.all(
-                                                            color: _accentCyan
-                                                                .withValues(
-                                                                    alpha:
-                                                                        0.75),
-                                                            width: 0.8,
-                                                          )
-                                                        : null,
-                                                  ),
-                                                  child: Row(
-                                                    mainAxisSize:
-                                                        MainAxisSize.min,
-                                                    children: [
-                                                      if (item
-                                                          .isVerifiedMatch) ...[
-                                                        const Icon(
-                                                          Icons.verified_rounded,
-                                                          color: _accentCyan,
-                                                          size: 9.5,
-                                                        ),
-                                                        const SizedBox(
-                                                            width: 3),
-                                                      ],
-                                                      Text(
-                                                        isPreviewing
-                                                            ? (item.qualityTag
-                                                                    .isNotEmpty
-                                                                ? 'PREVIEWING • ${item.qualityTag}'
-                                                                : 'PREVIEWING')
-                                                            : item.pillLabel
-                                                                .toUpperCase(),
-                                                        style: TextStyle(
-                                                          color: isPreviewing ||
-                                                                  item.isVerifiedMatch
-                                                              ? _accentCyan
-                                                              : item.tier == 1
-                                                                  ? _accentGreen
-                                                                  : _accentCyan,
-                                                          fontSize: 9,
-                                                          fontWeight:
-                                                              FontWeight.w900,
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ),
-                                                if (item.epgProgramTitle
-                                                    .isNotEmpty) ...[
-                                                  const SizedBox(width: 6),
-                                                  Expanded(
-                                                    child: Text(
-                                                      item.epgProgramTitle,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        color: Colors.white
-                                                            .withValues(
-                                                                alpha: 0.6),
-                                                        fontSize: 10.5,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ],
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              FloxChannelActionRow(
-                                isFavorite: isFavorite,
-                                isPlaying: isPreviewing,
-                                favoriteFocusNode: favNode,
-                                onToggleFavorite: () =>
-                                    unawaited(_toggleChannelFavorite(ch)),
-                                onPlayTap: () =>
-                                    unawaited(_startPreview(item)),
-                                onFullscreenTap: () =>
-                                    unawaited(_launchChannel(item)),
-                                onArrowLeftFromFirst: () {
-                                  if (mounted &&
-                                      node != null &&
-                                      node.context != null &&
-                                      node.canRequestFocus) {
-                                    node.requestFocus();
-                                  }
-                                },
-                                onArrowRightFromLast: () {
-                                  if (!mounted) return;
-                                  if (_activePreviewChannel != null &&
-                                      _fullscreenFocus.context != null &&
-                                      _fullscreenFocus.canRequestFocus) {
-                                    _fullscreenFocus.requestFocus();
-                                  } else if (_standingsTabFocus.context !=
-                                          null &&
-                                      _standingsTabFocus.canRequestFocus) {
-                                    _standingsTabFocus.requestFocus();
-                                  }
-                                },
-                                onArrowUp: idx == 0
-                                    ? () {
-                                        if (mounted &&
-                                            _recheckFocus.context != null &&
-                                            _recheckFocus.canRequestFocus) {
-                                          _recheckFocus.requestFocus();
-                                        }
-                                      }
-                                    : null,
-                              ),
-                            ],
-                          );
-                        },
+                    : _buildCategorizedChannelList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCategorizedChannelList() {
+    final liveItems = <({int index, VerifiedIptvChannel item})>[];
+    final offlineItems = <({int index, VerifiedIptvChannel item})>[];
+    for (int i = 0; i < _verifiedChannels.length; i++) {
+      final item = _verifiedChannels[i];
+      if (item.isVerifiedLiveTier) {
+        liveItems.add((index: i, item: item));
+      } else {
+        offlineItems.add((index: i, item: item));
+      }
+    }
+
+    final children = <Widget>[];
+    if (liveItems.isEmpty) {
+      children.add(
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          margin: const EdgeInsets.only(bottom: 8),
+          decoration: BoxDecoration(
+            color: Colors.amber.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: Colors.amber.withValues(alpha: 0.35)),
+          ),
+          child: const Text(
+            'No live-verified feeds responded right now. Expand Offline / Unavailable below or tap Re-check.',
+            style: TextStyle(color: Colors.amberAccent, fontSize: 11.5),
+          ),
+        ),
+      );
+    } else {
+      for (int i = 0; i < liveItems.length; i++) {
+        final entry = liveItems[i];
+        children.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 7),
+            child: _buildChannelRowItem(entry.index, entry.item, isFirstRow: i == 0),
+          ),
+        );
+      }
+    }
+
+    if (offlineItems.isNotEmpty) {
+      children.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 6),
+          child: FloxTvFocusable(
+            focusNode: _offlineToggleFocus,
+            onTap: () => setState(() => _showOfflineChannels = !_showOfflineChannels),
+            borderRadius: BorderRadius.circular(8),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            idleFillColor: Colors.white.withValues(alpha: 0.04),
+            idleBorderColor: Colors.white.withValues(alpha: 0.12),
+            builder: (context, focused) {
+              final fg = focused ? kFloxTvInvertedText : Colors.white70;
+              return Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  gradient: focused ? kTvFocusGradient : null,
+                  color: focused ? null : Colors.white.withValues(alpha: 0.04),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: focused
+                        ? _accentCyan
+                        : Colors.white.withValues(alpha: 0.12),
+                    width: focused ? 2.0 : 1.0,
+                  ),
+                  boxShadow: focused ? kFloxTvDoubleRingShadows : null,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      _showOfflineChannels
+                          ? Icons.expand_less_rounded
+                          : Icons.expand_more_rounded,
+                      color: fg,
+                      size: 16,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Offline / Unavailable (${offlineItems.length})',
+                        style: TextStyle(
+                          color: fg,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
+                    ),
+                    Text(
+                      _showOfflineChannels ? 'Hide' : 'Show',
+                      style: TextStyle(
+                        color: fg,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      if (_showOfflineChannels) {
+        for (final entry in offlineItems) {
+          children.add(
+            Padding(
+              padding: const EdgeInsets.only(bottom: 7),
+              child: Opacity(
+                opacity: 0.62,
+                child: _buildChannelRowItem(entry.index, entry.item, isFirstRow: false),
+              ),
+            ),
+          );
+        }
+      }
+    }
+
+    return ListView(children: children);
+  }
+
+  Widget _buildChannelRowItem(
+    int idx,
+    VerifiedIptvChannel item, {
+    required bool isFirstRow,
+  }) {
+    final ch = item.channel;
+    final isPreviewing = _activePreviewChannel != null &&
+        (_activePreviewChannel!.channel.id == ch.id ||
+            (_activePreviewChannel!.channel.streamUrl.isNotEmpty &&
+                _activePreviewChannel!.channel.streamUrl == ch.streamUrl));
+    final isFavorite = _favoriteIds.contains(ch.id);
+    final node = idx < _channelNodes.length ? _channelNodes[idx] : null;
+    final favNode = idx < _channelFavNodes.length ? _channelFavNodes[idx] : null;
+    final qualLabel = item.effectiveQualityLabel;
+    final bitLabel = item.bitrateLabel;
+
+    return Row(
+      children: [
+        Expanded(
+          child: FloxTvFocusable(
+            focusNode: node,
+            onTap: () => unawaited(_startPreview(item)),
+            onKeyEvent: (_, event) {
+              if (event is KeyDownEvent) {
+                if (event.logicalKey == LogicalKeyboardKey.arrowUp &&
+                    isFirstRow &&
+                    _recheckFocus.context != null &&
+                    _recheckFocus.canRequestFocus) {
+                  _recheckFocus.requestFocus();
+                  return KeyEventResult.handled;
+                }
+                if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+                  if (favNode != null &&
+                      favNode.context != null &&
+                      favNode.canRequestFocus) {
+                    favNode.requestFocus();
+                    return KeyEventResult.handled;
+                  }
+                }
+              }
+              return KeyEventResult.ignored;
+            },
+            borderRadius: BorderRadius.circular(10),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            idleFillColor: isPreviewing
+                ? _accentCyan.withValues(alpha: 0.14)
+                : Colors.white.withValues(alpha: 0.04),
+            idleBorderColor: isPreviewing
+                ? _accentCyan.withValues(alpha: 0.85)
+                : Colors.white.withValues(alpha: 0.08),
+            focusFillColor: const Color(0xFF152238),
+            focusBorderColor: _accentCyan,
+            child: Row(
+              children: [
+                _buildChannelAvatar(ch),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        ch.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Wrap(
+                        spacing: 5,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (item.isVerifiedLiveTier)
+                            _statusPill(
+                              dotColor: _accentGreen,
+                              label: isPreviewing ? 'Previewing' : 'Live',
+                              bgColor: (isPreviewing ? _accentCyan : _accentGreen)
+                                  .withValues(alpha: 0.18),
+                              fgColor: isPreviewing ? _accentCyan : _accentGreen,
+                            )
+                          else
+                            _statusPill(
+                              label: 'Offline',
+                              bgColor: Colors.redAccent.withValues(alpha: 0.18),
+                              fgColor: Colors.redAccent,
+                            ),
+                          if (item.isVerifiedMatch)
+                            _statusPill(
+                              icon: Icons.verified_rounded,
+                              label: 'Pinned',
+                              bgColor: _accentCyan.withValues(alpha: 0.20),
+                              fgColor: _accentCyan,
+                            ),
+                          if (qualLabel.isNotEmpty)
+                            _statusPill(
+                              label: qualLabel,
+                              bgColor: (qualLabel == '4K'
+                                      ? const Color(0xFFF59E0B)
+                                      : _accentCyan)
+                                  .withValues(alpha: 0.20),
+                              fgColor: qualLabel == '4K'
+                                  ? const Color(0xFFFBBF24)
+                                  : _accentCyan,
+                            ),
+                          if (bitLabel.isNotEmpty)
+                            _statusPill(
+                              label: bitLabel,
+                              bgColor: Colors.white.withValues(alpha: 0.10),
+                              fgColor: Colors.white.withValues(alpha: 0.90),
+                            ),
+                          _statusPill(
+                            label: item.displayProvider,
+                            bgColor: Colors.white.withValues(alpha: 0.10),
+                            fgColor: Colors.white.withValues(alpha: 0.85),
+                          ),
+                          if (item.latencyMs > 0)
+                            _statusPill(
+                              label: '${item.latencyMs}ms',
+                              bgColor: Colors.white.withValues(alpha: 0.08),
+                              fgColor: Colors.white70,
+                            ),
+                        ],
+                      ),
+                      if (item.epgProgramTitle.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          item.epgProgramTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.6),
+                            fontSize: 10.5,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        FloxChannelActionRow(
+          isFavorite: isFavorite,
+          isPlaying: isPreviewing,
+          favoriteFocusNode: favNode,
+          onToggleFavorite: () => unawaited(_toggleChannelFavorite(ch)),
+          onPlayTap: () => unawaited(_startPreview(item)),
+          onFullscreenTap: () => unawaited(_launchChannel(item)),
+          onArrowLeftFromFirst: () {
+            if (mounted &&
+                node != null &&
+                node.context != null &&
+                node.canRequestFocus) {
+              node.requestFocus();
+            }
+          },
+          onArrowRightFromLast: () {
+            if (!mounted) return;
+            if (_activePreviewChannel != null &&
+                _fullscreenFocus.context != null &&
+                _fullscreenFocus.canRequestFocus) {
+              _fullscreenFocus.requestFocus();
+            } else if (_standingsTabFocus.context != null &&
+                _standingsTabFocus.canRequestFocus) {
+              _standingsTabFocus.requestFocus();
+            }
+          },
+          onArrowUp: isFirstRow
+              ? () {
+                  if (mounted &&
+                      _recheckFocus.context != null &&
+                      _recheckFocus.canRequestFocus) {
+                    _recheckFocus.requestFocus();
+                  }
+                }
+              : null,
+        ),
+      ],
+    );
+  }
+
+  Widget _statusPill({
+    IconData? icon,
+    Color? dotColor,
+    required String label,
+    required Color bgColor,
+    required Color fgColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (dotColor != null) ...[
+            Container(
+              width: 5.5,
+              height: 5.5,
+              decoration: BoxDecoration(
+                color: dotColor,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 4),
+          ] else if (icon != null) ...[
+            Icon(icon, color: fgColor, size: 9.5),
+            const SizedBox(width: 3),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              color: fgColor,
+              fontSize: 9.5,
+              fontWeight: FontWeight.w800,
+            ),
           ),
         ],
       ),
@@ -1661,12 +1790,13 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
                                               BorderRadius.circular(8),
                                         ),
                                         child: Text(
-                                          err,
+                                          'Stream currently offline — select another verified channel',
                                           textAlign: TextAlign.center,
                                           maxLines: 2,
                                           style: const TextStyle(
-                                            color: Colors.redAccent,
-                                            fontSize: 11.5,
+                                            color: Colors.white70,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
                                           ),
                                         ),
                                       ),
@@ -1729,25 +1859,41 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
         return KeyEventResult.ignored;
       },
       borderRadius: BorderRadius.circular(7),
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       idleFillColor: accent.withValues(alpha: 0.12),
       idleBorderColor: accent.withValues(alpha: 0.35),
       focusBorderColor: _accentCyan,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, color: accent, size: 14),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              color: accent,
-              fontSize: 10.5,
-              fontWeight: FontWeight.w800,
+      builder: (context, focused) {
+        final fg = focused ? kFloxTvInvertedText : accent;
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          decoration: BoxDecoration(
+            gradient: focused ? kTvFocusGradient : null,
+            color: focused ? null : accent.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(
+              color: focused ? _accentCyan : accent.withValues(alpha: 0.35),
+              width: focused ? 2.0 : 1.0,
             ),
+            boxShadow: focused ? kFloxTvDoubleRingShadows : null,
           ),
-        ],
-      ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: fg, size: 14),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -1880,14 +2026,40 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
           ? _accentCyan
           : Colors.white.withValues(alpha: 0.12),
       focusBorderColor: _accentCyan,
-      child: Text(
-        label,
-        style: TextStyle(
-          color: selected ? _accentCyan : Colors.white70,
-          fontSize: 11,
-          fontWeight: FontWeight.w800,
-        ),
-      ),
+      builder: (context, focused) {
+        final fg = focused
+            ? kFloxTvInvertedText
+            : (selected ? _accentCyan : Colors.white70);
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            gradient: focused ? kTvFocusGradient : null,
+            color: focused
+                ? null
+                : (selected
+                    ? _accentCyan.withValues(alpha: 0.2)
+                    : Colors.white.withValues(alpha: 0.06)),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: focused
+                  ? _accentCyan
+                  : (selected
+                      ? _accentCyan
+                      : Colors.white.withValues(alpha: 0.12)),
+              width: focused ? 2.0 : 1.0,
+            ),
+            boxShadow: focused ? kFloxTvDoubleRingShadows : null,
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: fg,
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        );
+      },
     );
   }
 

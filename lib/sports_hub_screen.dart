@@ -5,6 +5,8 @@ import 'flox_media_engine.dart';
 import 'flox_multiview_screen.dart';
 import 'iptv_ingestion.dart';
 import 'services/sports_service.dart';
+import 'services/sports_stream_verifier.dart';
+import 'services/verified_sports_match_store.dart';
 import 'sports_match_detail_screen.dart';
 import 'tv_focus.dart';
 import 'widgets/flox_filter_box_dialog.dart';
@@ -41,6 +43,7 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
   String _selectedCountry = 'US';
   String _selectedLeagueKey = 'all'; // 'all' or SportsLeagueConfig.key
   String _selectedTimeWindow = 'today'; // 'today', 'tomorrow', 'week', 'live'
+  bool _verifiedOnly = false;
   bool _mobileRailExpanded = false;
   bool _isRefreshing = false;
   bool _refreshInFlight = false;
@@ -66,6 +69,8 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
   );
   final FocusNode _regionPickerFocus =
       FocusNode(debugLabel: 'sports_region_picker');
+  final FocusNode _verifiedOnlyFocus =
+      FocusNode(debugLabel: 'sports_verified_only');
   final FocusNode _leaguePickerFocus =
       FocusNode(debugLabel: 'sports_league_picker');
   final FocusNode _multiviewFocus =
@@ -95,6 +100,11 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
       }
     });
 
+    SportsStreamVerifier.instance.revision.addListener(_onVerificationRevision);
+    VerifiedSportsMatchStore.instance.revision
+        .addListener(_onVerificationRevision);
+    unawaited(VerifiedSportsMatchStore.instance.ensureLoaded());
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _assignInitialFocus();
     });
@@ -108,6 +118,10 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
 
   @override
   void dispose() {
+    SportsStreamVerifier.instance.revision
+        .removeListener(_onVerificationRevision);
+    VerifiedSportsMatchStore.instance.revision
+        .removeListener(_onVerificationRevision);
     _refreshTimer?.cancel();
     _secondTickTimer?.cancel();
     _clockTick.dispose();
@@ -117,6 +131,7 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
       n.dispose();
     }
     _regionPickerFocus.dispose();
+    _verifiedOnlyFocus.dispose();
     _leaguePickerFocus.dispose();
     _multiviewFocus.dispose();
     _refreshFocus.dispose();
@@ -221,6 +236,36 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
     }
   }
 
+  void _onVerificationRevision() {
+    if (!mounted || !_verifiedOnly) return;
+    setState(() {
+      _recomputeFilterCache();
+    });
+  }
+
+  bool _matchesVerifiedOnly(SportsFixture f) {
+    if (!_verifiedOnly) return true;
+    if (SportsStreamVerifier.instance.isFixtureVerified(f.id)) return true;
+    final store = VerifiedSportsMatchStore.instance;
+    if (store.count == 0) return false;
+    final directId = f.channelId.trim();
+    if (directId.isNotEmpty &&
+        store.entries.any((e) => e.channelId == directId)) {
+      return true;
+    }
+    final cfg = SportsCatalog.byKey(f.leagueKey);
+    final nets = <String>{
+      ...f.broadcastNetworks,
+      if (f.broadcastHint.isNotEmpty)
+        ...f.broadcastHint.split(RegExp(r'[,|/]+')),
+      ...?cfg?.defaultNetworks,
+    };
+    for (final net in nets) {
+      if (store.getForBroadcaster(net) != null) return true;
+    }
+    return false;
+  }
+
   void _recomputeFilterCache() {
     final now = FloxNetworkTime.nowLocal;
     final counts = <String, int>{};
@@ -230,6 +275,7 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
     for (final f in _allFixtures) {
       if (!_matchesTimeWindow(f, now: now)) continue;
       if (!_matchesCountry(f, _selectedCountry)) continue;
+      if (!_matchesVerifiedOnly(f)) continue;
       allCount++;
       if (f.leagueKey.isNotEmpty) {
         counts[f.leagueKey] = (counts[f.leagueKey] ?? 0) + 1;
@@ -856,7 +902,7 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
                                 if (i + 1 < _timeTabFocusNodes.length) {
                                   _focusSafe(_timeTabFocusNodes[i + 1]);
                                 } else {
-                                  _focusSafe(_regionPickerFocus);
+                                  _focusSafe(_verifiedOnlyFocus);
                                 }
                                 return KeyEventResult.handled;
                               }
@@ -911,6 +957,89 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
                     ),
                   ],
                   const SizedBox(width: 4),
+                  FloxTvFocusable(
+                    focusNode: _verifiedOnlyFocus,
+                    onKeyEvent: (_, event) {
+                      if (event is! KeyDownEvent) {
+                        return KeyEventResult.ignored;
+                      }
+                      if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+                        _focusSafe(_timeTabFocusNodes.last);
+                        return KeyEventResult.handled;
+                      }
+                      if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+                        _focusSafe(_regionPickerFocus);
+                        return KeyEventResult.handled;
+                      }
+                      return KeyEventResult.ignored;
+                    },
+                    onTap: () async {
+                      await VerifiedSportsMatchStore.instance.ensureLoaded();
+                      if (!mounted) return;
+                      setState(() {
+                        _verifiedOnly = !_verifiedOnly;
+                        _recomputeFilterCache();
+                      });
+                      _safeJumpToTop(_gridScrollController);
+                    },
+                    borderRadius: BorderRadius.circular(10),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 11, vertical: 8),
+                    idleFillColor: _verifiedOnly
+                        ? _accentCyan.withValues(alpha: 0.22)
+                        : Colors.white.withValues(alpha: 0.06),
+                    idleBorderColor: _verifiedOnly
+                        ? _accentCyan
+                        : Colors.white.withValues(alpha: 0.12),
+                    focusBorderColor: _accentCyan,
+                    builder: (context, focused) {
+                      final fg = focused
+                          ? kFloxTvInvertedText
+                          : (_verifiedOnly ? _accentCyan : Colors.white70);
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 11, vertical: 8),
+                        decoration: BoxDecoration(
+                          gradient: focused ? kTvFocusGradient : null,
+                          color: focused
+                              ? null
+                              : (_verifiedOnly
+                                  ? _accentCyan.withValues(alpha: 0.22)
+                                  : Colors.white.withValues(alpha: 0.06)),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: focused
+                                ? _accentCyan
+                                : (_verifiedOnly
+                                    ? _accentCyan
+                                    : Colors.white.withValues(alpha: 0.12)),
+                            width: focused ? 2.0 : 1.0,
+                          ),
+                          boxShadow: focused ? kFloxTvDoubleRingShadows : null,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.verified_rounded,
+                              color: fg,
+                              size: 14,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              'Verified Only',
+                              style: TextStyle(
+                                color: fg,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(width: 8),
                   Container(
                     width: 1,
                     height: 22,
@@ -924,7 +1053,7 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
                         return KeyEventResult.ignored;
                       }
                       if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-                        _focusSafe(_timeTabFocusNodes.last);
+                        _focusSafe(_verifiedOnlyFocus);
                         return KeyEventResult.handled;
                       }
                       if (event.logicalKey == LogicalKeyboardKey.arrowRight) {

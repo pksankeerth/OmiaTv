@@ -169,6 +169,7 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
     private var lastVideoWidth: Int = 0
     private var lastVideoHeight: Int = 0
     private var containerCompatRetried: Boolean = false
+    private var xtreamFallbackRetried: Boolean = false
     private var audioTrackAuditSessionId: Long = -1L
     private var reconnectAttempts: Int = 0
     private var hasActiveMedia: Boolean = false
@@ -604,6 +605,7 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
                     currentSubtitleLabel = subtitleLabel
                     currentAudioCompatMode = audioCompatMode
                     containerCompatRetried = false
+                    xtreamFallbackRetried = false
                     audioTrackAuditSessionId = -1L
                     reconnectAttempts = 0
                     hasActiveMedia = true
@@ -844,7 +846,12 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
         val mediaItemBuilder = MediaItem.Builder().setUri(currentUrl)
         val lower = currentUrl.lowercase()
         when {
-            lower.contains(".m3u8") -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            lower.contains(".m3u8") ||
+                lower.contains("/hls/") ||
+                lower.contains("output=m3u8") ||
+                lower.contains("type=m3u8") ||
+                lower.contains("format=m3u8") ->
+                mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
             lower.contains(".mpd") -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
             lower.contains(".ism") -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_SS)
             forceMatroskaHint || lower.contains(".mkv") ->
@@ -1033,6 +1040,31 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
             }
         }
 
+        if (currentIsLive &&
+            !xtreamFallbackRetried &&
+            (error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED)
+        ) {
+            val altUrl = buildXtreamFallbackUrl(currentUrl)
+            if (altUrl != null && altUrl != currentUrl) {
+                xtreamFallbackRetried = true
+                currentUrl = altUrl
+                Log.w(TAG, "Trying Xtream live format fallback: $altUrl")
+                try {
+                    val player = exoPlayer
+                    if (player != null) {
+                        flushPlayerForReconnect(player)
+                        needsLiveEdgeSeek = true
+                        loadCurrentSource(C.TIME_UNSET, autoPlay = true)
+                        return
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Xtream fallback failed: ${e.message}", e)
+                }
+            }
+        }
+
         val transientNetwork = currentIsLive || isTransientPlaybackError(error)
         if (transientNetwork && triggerAutoReconnect(error.message ?: error.errorCodeName)) {
             return
@@ -1041,6 +1073,24 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
         updateKeepScreenOn(false)
         val detail = error.localizedMessage ?: error.message ?: "Unsupported codec or unreachable stream"
         emitError(error.errorCodeName, "Playback error (${error.errorCodeName}): $detail")
+    }
+
+    private fun buildXtreamFallbackUrl(url: String): String? {
+        val trimmed = url.trim()
+        val lower = trimmed.lowercase()
+        if (lower.contains(".m3u8")) {
+            return trimmed.replace(Regex("\\.m3u8(?=([?#].*)?$)"), ".ts")
+        }
+        if (lower.contains("output=m3u8")) {
+            return trimmed.replace(Regex("output=m3u8", RegexOption.IGNORE_CASE), "output=ts")
+        }
+        if (lower.contains(".ts") && (lower.contains("/live/") || lower.contains(":8080/") || lower.contains(":8000/"))) {
+            return trimmed.replace(Regex("\\.ts(?=([?#].*)?$)"), ".m3u8")
+        }
+        if (lower.contains("output=ts")) {
+            return trimmed.replace(Regex("output=ts", RegexOption.IGNORE_CASE), "output=m3u8")
+        }
+        return null
     }
 
     private fun isTransientPlaybackError(error: PlaybackException): Boolean {

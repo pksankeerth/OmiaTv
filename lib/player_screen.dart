@@ -16,6 +16,7 @@ import 'services/hybrid_source_engine.dart';
 import 'services/parental_control_service.dart';
 import 'services/playback_context_store.dart';
 import 'services/sports_channel_matcher.dart';
+import 'services/sports_stream_verifier.dart';
 import 'services/subtitle_autoselect_service.dart';
 import 'services/verified_sports_match_store.dart';
 import 'services/watchlist_repository.dart';
@@ -245,7 +246,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   IconData? _actionBadgeIcon;
 
   static const int _maxVodStallRetries = 3;
-  static const int _maxLiveStallRetries = 3;
+  static const int _maxLiveStallRetries = 1;
   static const int _vodStallThresholdTicks = 4; // 12s (4 * 3s) for seekable VOD
   static const int _liveStallThresholdTicks = 6; // 18s (6 * 3s) live jitter tolerance
   static const Map<String, String> _liveDemuxerReconnectFlags = {
@@ -420,6 +421,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     _player.isCompleted.addListener(_onPlayerCompleted);
     _player.errorMessage.addListener(_onPlayerError);
     _player.isPlaying.addListener(_onPlayingChangedForSportsVerify);
+    _player.videoSize.addListener(_onVideoSizeForVerifier);
     _player.position.addListener(_onPositionForSkipSegments);
     if (_isLiveMode) {
       FloxIptvDatabase.instance.revision.addListener(_onIptvDbRevisionChanged);
@@ -534,6 +536,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     _player.isCompleted.removeListener(_onPlayerCompleted);
     _player.errorMessage.removeListener(_onPlayerError);
     _player.isPlaying.removeListener(_onPlayingChangedForSportsVerify);
+    _player.videoSize.removeListener(_onVideoSizeForVerifier);
     _player.position.removeListener(_onPositionForSkipSegments);
     FloxIptvDatabase.instance.revision.removeListener(_onIptvDbRevisionChanged);
     _player.cancelPendingOpens();
@@ -907,6 +910,21 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
       added ? Icons.star_rounded : Icons.star_outline_rounded,
     );
     _scheduleOsdHide();
+  }
+
+  void _onVideoSizeForVerifier() {
+    if (!mounted || _exiting || !_isLiveMode || _activeUrl.trim().isEmpty) {
+      return;
+    }
+    final sz = _player.videoSize.value;
+    final w = sz.width.round();
+    final h = sz.height.round();
+    if (w <= 16 || h <= 9) return;
+    SportsStreamVerifier.instance.recordPlaybackMetadata(
+      url: _activeUrl,
+      width: w,
+      height: h,
+    );
   }
 
   void _onPlayingChangedForSportsVerify() {
@@ -1499,12 +1517,10 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
           : (_activeChannelEntry?.id ?? '');
 
       if (isLiveTarget) {
-        final backoffSec = switch (_stallRetryCount) {
-          1 => 1,
-          2 => 2,
-          _ => 4,
-        };
-        await _waitForLiveRetryBackoff(Duration(seconds: backoffSec));
+        final backoffDelay = _stallRetryCount <= 1
+            ? const Duration(milliseconds: 1500)
+            : const Duration(seconds: 2);
+        await _waitForLiveRetryBackoff(backoffDelay);
         if (!mounted || _exiting || _userPaused) return;
         // Refresh the stream URL from the local catalog if the token changed.
         if (channelId.trim().isNotEmpty) {
@@ -3666,7 +3682,16 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                       if (err == null) return const SizedBox.shrink();
                       return FloxStreamInterruptedModal(
                         errorMessage: err,
+                        isLive: _isLiveMode,
                         vlcFocusNode: _errorVlcFocusNode,
+                        onTryNextChannel: (_isLiveMode &&
+                                (widget.channelQueue.length > 1 ||
+                                    widget.onChannelZap != null))
+                            ? () {
+                                _player.errorMessage.value = null;
+                                unawaited(_zapChannel(1));
+                              }
+                            : null,
                         onOpenInVlc: _openInVlc,
                         onSwitchSource: _openSourcesPicker,
                         onRetry: () {
@@ -4702,7 +4727,9 @@ class _OsdChipButtonState extends State<_OsdChipButton> {
 class FloxStreamInterruptedModal extends StatelessWidget {
   final String errorMessage;
   final bool isWeb;
+  final bool isLive;
   final FocusNode? vlcFocusNode;
+  final VoidCallback? onTryNextChannel;
   final VoidCallback onOpenInVlc;
   final VoidCallback onRetry;
   final VoidCallback onSwitchSource;
@@ -4712,16 +4739,28 @@ class FloxStreamInterruptedModal extends StatelessWidget {
     super.key,
     required this.errorMessage,
     this.isWeb = kIsWeb,
+    this.isLive = false,
     this.vlcFocusNode,
+    this.onTryNextChannel,
     required this.onOpenInVlc,
     required this.onRetry,
     required this.onSwitchSource,
     required this.onClose,
   });
 
-  static String formatErrorDetails(String raw, {bool isWeb = kIsWeb}) {
+  static String formatErrorDetails(
+    String raw, {
+    bool isWeb = kIsWeb,
+    bool isLive = false,
+  }) {
     final cleaned = sanitizeFloxDisplayText(raw).trim();
     final low = cleaned.toLowerCase();
+    if (low.contains('error_code_io_unspecified') ||
+        low.contains('source error') ||
+        low.contains('error_code_io_') ||
+        (isLive && low.contains('playback error'))) {
+      return 'This live stream is currently offline or unreachable.';
+    }
     if (low.contains('error_code_parsing_container_unsupported') ||
         low.contains('parsing_container_unsupported') ||
         low.contains('container_unsupported') ||
@@ -4740,7 +4779,8 @@ class FloxStreamInterruptedModal extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final displayError = formatErrorDetails(errorMessage, isWeb: isWeb);
+    final displayError =
+        formatErrorDetails(errorMessage, isWeb: isWeb, isLive: isLive);
     return Center(
       child: Container(
         constraints: const BoxConstraints(maxWidth: 580),
@@ -4756,9 +4796,9 @@ class FloxStreamInterruptedModal extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
-                'Stream Playback Interrupted',
-                style: TextStyle(
+              Text(
+                isLive ? 'Channel Offline' : 'Stream Playback Interrupted',
+                style: const TextStyle(
                   color: Colors.white,
                   fontSize: 17,
                   fontWeight: FontWeight.w800,
@@ -4780,31 +4820,47 @@ class FloxStreamInterruptedModal extends StatelessWidget {
                 alignment: WrapAlignment.center,
                 spacing: 10,
                 runSpacing: 10,
-                children: [
-                  _OsdChipButton(
-                    focusNode: vlcFocusNode,
-                    autofocus: true,
-                    icon: Icons.open_in_new_rounded,
-                    label: 'Open in External Player',
-                    highlight: true,
-                    onPressed: onOpenInVlc,
-                  ),
-                  _OsdChipButton(
-                    icon: Icons.refresh_rounded,
-                    label: 'Retry Stream',
-                    onPressed: onRetry,
-                  ),
-                  _OsdChipButton(
-                    icon: Icons.swap_horiz_rounded,
-                    label: 'Switch Source',
-                    onPressed: onSwitchSource,
-                  ),
-                  _OsdChipButton(
-                    icon: Icons.close_rounded,
-                    label: 'Close',
-                    onPressed: onClose,
-                  ),
-                ],
+                children: isLive && onTryNextChannel != null
+                    ? [
+                        _OsdChipButton(
+                          focusNode: vlcFocusNode,
+                          autofocus: true,
+                          icon: Icons.skip_next_rounded,
+                          label: 'Try Next Verified Channel',
+                          highlight: true,
+                          onPressed: onTryNextChannel!,
+                        ),
+                        _OsdChipButton(
+                          icon: Icons.refresh_rounded,
+                          label: 'Retry',
+                          onPressed: onRetry,
+                        ),
+                      ]
+                    : [
+                        _OsdChipButton(
+                          focusNode: vlcFocusNode,
+                          autofocus: true,
+                          icon: Icons.open_in_new_rounded,
+                          label: 'Open in External Player',
+                          highlight: true,
+                          onPressed: onOpenInVlc,
+                        ),
+                        _OsdChipButton(
+                          icon: Icons.refresh_rounded,
+                          label: 'Retry Stream',
+                          onPressed: onRetry,
+                        ),
+                        _OsdChipButton(
+                          icon: Icons.swap_horiz_rounded,
+                          label: 'Switch Source',
+                          onPressed: onSwitchSource,
+                        ),
+                        _OsdChipButton(
+                          icon: Icons.close_rounded,
+                          label: 'Close',
+                          onPressed: onClose,
+                        ),
+                      ],
               ),
             ],
           ),

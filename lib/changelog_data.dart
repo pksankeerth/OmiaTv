@@ -13,6 +13,16 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.59',
+      title: 'SportsHub Multi-Provider Verified-First Ranking, Verified Only Filter & Live Stream Hotfix',
+      changes: [
+        'Added on-demand multi-provider SportsHub stream probing (SportsStreamVerifier) with HLS #EXT-X-STREAM-INF resolution/bitrate/frame-rate extraction, latency measurement, and 4-minute local caching',
+        'Ranked Verified Live channels first (user-pinned -> 4K/1080p/720p/SD -> highest bitrate -> lowest latency) with crisp Live/Quality/Bitrate/Playlist/Latency badges and collapsed Offline/Unavailable channels below',
+        'Added fast Verified Only filter pill to the top bar of SportsHub and IPTV Live TV without scanning full playlists',
+        'Fixed ERROR_CODE_IO_UNSPECIFIED source errors with HLS mime detection, Xtream .m3u8/.ts fallback, 1.5s auto-retry, clean Channel Offline overlay (Try Next Verified Channel + Retry), and standardized #00D4FF/#06121E SportsHub mini-player bar focus',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.58',
       title: 'Button-Based IPTV Language Accordion & Catalog Parity Counts',
       changes: [

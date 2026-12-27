@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.58",
-  "build_number": "191",
-  "buildNumber": 191,
+  "version": "1.7.59",
+  "build_number": "192",
+  "buildNumber": 192,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.58+191/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.59+192/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.58+191: Button-based expandable language accordion for IPTV Movies & Series with exact category/item parity counts, Refresh Catalog sync banner, and #00D4FF/#06121E double-ring focus."
+  "notes": "v1.7.59+192: SportsHub multi-provider verified-first ranking (4K/bitrate/latency), Verified Only top filter in SportsHub & Live TV, and ERROR_CODE_IO_UNSPECIFIED live stream hotfix."
 }

@@ -3,10 +3,12 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart'
     show ValueNotifier, compute, debugPrint, kIsWeb;
 import 'package:http/http.dart' as http;
+import '../flox_media_engine.dart';
 import '../iptv_ingestion.dart';
 import '../iptv_service.dart';
 import '../profile_storage.dart';
 import 'sports_channel_matcher.dart';
+import 'sports_stream_verifier.dart';
 import 'verified_sports_match_store.dart';
 
 /// Country & League catalog entry for the 2-frame Sports HUB left rail.
@@ -583,6 +585,13 @@ class VerifiedIptvChannel {
   final bool isPriorityGroup;
   final bool isVerifiedMatch;
   final String broadcasterKey;
+  final bool? probedLive;
+  final int latencyMs;
+  final int resolutionRank;
+  final String resolutionLabel;
+  final int bitrateBps;
+  final double frameRate;
+  final bool isStaleEvent;
 
   const VerifiedIptvChannel({
     required this.channel,
@@ -598,14 +607,53 @@ class VerifiedIptvChannel {
     this.isPriorityGroup = false,
     this.isVerifiedMatch = false,
     this.broadcasterKey = '',
+    this.probedLive,
+    this.latencyMs = 0,
+    this.resolutionRank = 0,
+    this.resolutionLabel = '',
+    this.bitrateBps = 0,
+    this.frameRate = 0,
+    this.isStaleEvent = false,
   });
+
+  bool get isVerifiedLiveTier =>
+      !isStaleEvent &&
+      streamReachable &&
+      (probedLive == null || probedLive == true);
+
+  String get effectiveQualityLabel {
+    if (resolutionLabel.isNotEmpty) return resolutionLabel;
+    switch (qualityTag.toUpperCase()) {
+      case '4K':
+      case 'UHD':
+        return '4K';
+      case 'FHD':
+      case '1080P':
+        return '1080p';
+      case 'HD':
+      case '720P':
+        return '720p';
+      case 'SD':
+        return 'SD';
+      default:
+        return qualityTag;
+    }
+  }
+
+  String get bitrateLabel {
+    if (bitrateBps <= 0) return '';
+    if (bitrateBps >= 1000000) {
+      return '${(bitrateBps / 1000000.0).toStringAsFixed(1)} Mbps+';
+    }
+    return '${(bitrateBps / 1000).round()} kbps';
+  }
 
   String get displayProvider =>
       SportsChannelMatcher.sanitizeProviderLabel(
         providerName.isNotEmpty ? providerName : channel.sourceName,
       );
 
-  /// Clean combined match/quality pill (e.g., `Verified • 4K`, `EPG Match • 4K`, `FHD`).
+  /// Clean combined match/quality pill (e.g., `Verified • 4K`, `EPG Match • 1080p`, `720p`).
   String get pillLabel {
     final label = (isVerifiedMatch || badgeTag == 'Verified')
         ? 'Verified'
@@ -616,8 +664,9 @@ class VerifiedIptvChannel {
                 : badgeTag == 'Unverified'
                     ? 'Unverified'
                     : 'Broadcaster';
-    if (qualityTag.isNotEmpty) {
-      return label == 'Broadcaster' ? qualityTag : '$label • $qualityTag';
+    final q = effectiveQualityLabel;
+    if (q.isNotEmpty) {
+      return label == 'Broadcaster' ? q : '$label • $q';
     }
     return label;
   }
@@ -1584,6 +1633,8 @@ class FloxSportsService {
   Future<List<VerifiedIptvChannel>> verifyLiveChannelsForFixture(
     SportsFixture fixture, {
     List<String> extraBroadcastNetworks = const [],
+    bool forceProbe = false,
+    bool skipNetworkProbe = false,
   }) async {
     final db = FloxIptvDatabase.instance;
     final matchStore = VerifiedSportsMatchStore.instance;
@@ -1739,6 +1790,41 @@ class FloxSportsService {
         ? await compute(matchAndRankSportsChannels, payload)
         : matchAndRankSportsChannels(payload);
 
+    // 4. On-demand multi-provider health & quality probing (max 5 concurrent,
+    //    2.5s timeout per stream, 4-minute local cache). On Web, CORS blocks
+    //    direct stream probing so we skip network probing and rely on label hints.
+    final probeInputs = <SportsProbeCandidate>[];
+    if (!skipNetworkProbe && !kIsWeb) {
+      for (final m in ranked) {
+        final id = (m['id'] ?? '').toString();
+        final ch = byId[id];
+        if (ch == null) continue;
+        final reachable = (m['reachable'] as bool?) ?? false;
+        if (!reachable) continue;
+        final auth = FloxIptvIngestionService.extractUrlAuthAndHeaders(
+          ch.streamUrl,
+          customHeader: ch.customHeader,
+          useStreamHeaders: true,
+        );
+        final headers = FloxPlayerService.buildPlaybackHeaders(
+          headers: auth.headers,
+          customHeader: ch.customHeader,
+        );
+        probeInputs.add(SportsProbeCandidate(
+          url: ch.streamUrl,
+          headers: headers,
+          labelHint: ch.name,
+        ));
+      }
+    }
+
+    final probeResults = probeInputs.isEmpty
+        ? const <String, SportsStreamProbeResult>{}
+        : await SportsStreamVerifier.instance.probeCandidates(
+            probeInputs,
+            forceRefresh: forceProbe,
+          );
+
     final verified = <VerifiedIptvChannel>[];
     for (final m in ranked) {
       final id = (m['id'] ?? '').toString();
@@ -1746,11 +1832,26 @@ class FloxSportsService {
       if (ch == null) continue;
       final isVerified = (m['isVerifiedMatch'] as bool?) ?? false;
       final matchedKey = (m['matchedBroadcasterKey'] ?? '').toString();
+      final reachable = (m['reachable'] as bool?) ?? false;
+      final epgTitle = (m['epgTitle'] ?? '').toString();
+      final probe = probeResults[ch.streamUrl.trim()] ??
+          SportsStreamVerifier.instance.getCached(ch.streamUrl);
+
+      final labelRes = SportsStreamVerifier.resolutionFromLabelHint(ch.name);
+      final probedLive = probe?.isLive;
+      final effectiveRank = (probe != null && probe.resolutionRank > 0)
+          ? probe.resolutionRank
+          : labelRes.rank;
+      final effectiveLabel = (probe != null && probe.resolutionLabel.isNotEmpty)
+          ? probe.resolutionLabel
+          : labelRes.label;
+      final staleEvent = _hasStaleEventDate(ch.name, epgTitle, fixture);
+
       verified.add(VerifiedIptvChannel(
         channel: ch,
-        epgProgramTitle: (m['epgTitle'] ?? '').toString(),
+        epgProgramTitle: epgTitle,
         matchReason: (m['reason'] ?? '').toString(),
-        streamReachable: (m['reachable'] as bool?) ?? false,
+        streamReachable: reachable,
         epgMatched: (m['epgMatched'] as bool?) ?? false,
         score: (m['score'] as int?) ?? 0,
         tier: (m['tier'] as int?) ?? 3,
@@ -1762,9 +1863,76 @@ class FloxSportsService {
         broadcasterKey: matchedKey.isNotEmpty
             ? matchedKey
             : (broadcasterKeys.isNotEmpty ? broadcasterKeys.first : ''),
+        probedLive: probedLive,
+        latencyMs: probe?.latencyMs ?? 0,
+        resolutionRank: effectiveRank,
+        resolutionLabel: effectiveLabel,
+        bitrateBps: probe?.bitrateBps ?? 0,
+        frameRate: probe?.frameRate ?? 0,
+        isStaleEvent: staleEvent,
       ));
     }
+
+    // 5. Two-tier sorting:
+    //    Tier 1 (Verified Live): user-pinned first -> ResolutionRank (4K > 1080p > 720p > SD)
+    //      -> Bitrate (highest first) -> Latency (lowest ms first) -> score
+    //    Tier 2 (Offline / Unavailable): failed probes, unreachable, stale event dates
+    verified.sort((a, b) {
+      final liveCmp =
+          (b.isVerifiedLiveTier ? 1 : 0).compareTo(a.isVerifiedLiveTier ? 1 : 0);
+      if (liveCmp != 0) return liveCmp;
+
+      final pinCmp =
+          (b.isVerifiedMatch ? 1 : 0).compareTo(a.isVerifiedMatch ? 1 : 0);
+      if (pinCmp != 0) return pinCmp;
+
+      final resCmp = b.resolutionRank.compareTo(a.resolutionRank);
+      if (resCmp != 0) return resCmp;
+
+      final bitCmp = b.bitrateBps.compareTo(a.bitrateBps);
+      if (bitCmp != 0) return bitCmp;
+
+      if (a.latencyMs > 0 && b.latencyMs > 0) {
+        final latCmp = a.latencyMs.compareTo(b.latencyMs);
+        if (latCmp != 0) return latCmp;
+      } else if (a.latencyMs > 0 || b.latencyMs > 0) {
+        return a.latencyMs > 0 ? -1 : 1;
+      }
+
+      final tierCmp = a.tier.compareTo(b.tier);
+      if (tierCmp != 0) return tierCmp;
+      return b.score.compareTo(a.score);
+    });
+
+    SportsStreamVerifier.instance.markFixtureVerified(
+      fixture.id,
+      verified.any((v) => v.isVerifiedLiveTier),
+    );
+
     return verified;
+  }
+
+  static final RegExp _staleDateRe =
+      RegExp(r'\b(20\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])\b');
+
+  static bool _hasStaleEventDate(
+    String channelName,
+    String epgTitle,
+    SportsFixture fixture,
+  ) {
+    final text = '$channelName $epgTitle';
+    final match = _staleDateRe.firstMatch(text);
+    if (match == null) return false;
+    final y = int.tryParse(match.group(1) ?? '');
+    final m = int.tryParse(match.group(2) ?? '');
+    final d = int.tryParse(match.group(3) ?? '');
+    if (y == null || m == null || d == null) return false;
+    final parsed = DateTime(y, m, d);
+    final ref = fixture.kickoffMs > 0
+        ? DateTime.fromMillisecondsSinceEpoch(fixture.kickoffMs).toLocal()
+        : FloxNetworkTime.nowLocal;
+    final refDay = DateTime(ref.year, ref.month, ref.day);
+    return parsed.isBefore(refDay.subtract(const Duration(days: 1)));
   }
 
   static void _extractBroadcastNamesFromComp(
