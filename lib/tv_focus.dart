@@ -486,7 +486,7 @@ Future<T?> showFloxTvPickerModal<T>({
   );
 }
 
-class FloxTvDialogTextField extends StatelessWidget {
+class FloxTvDialogTextField extends StatefulWidget {
   final TextEditingController controller;
   final FocusNode focusNode;
   final FocusNode? nextFocusNode;
@@ -522,8 +522,48 @@ class FloxTvDialogTextField extends StatelessWidget {
     this.onSubmittedExtra,
   });
 
+  @override
+  State<FloxTvDialogTextField> createState() => _FloxTvDialogTextFieldState();
+}
+
+class _FloxTvDialogTextFieldState extends State<FloxTvDialogTextField> {
+  late final FocusNode _inputFocusNode;
+  bool _navFocused = false;
+  bool _inputFocused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _inputFocusNode = FocusNode(
+      debugLabel: '${widget.focusNode.debugLabel ?? 'tv_field'}_input',
+    );
+  }
+
+  @override
+  void dispose() {
+    _inputFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _activateInput() {
+    safeRequestFocus(_inputFocusNode, isMounted: () => mounted);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      safeRequestFocus(_inputFocusNode, isMounted: () => mounted);
+      SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+    });
+  }
+
+  void _exitInputToNav() {
+    _inputFocusNode.unfocus();
+    SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      safeRequestFocus(widget.focusNode, isMounted: () => mounted);
+    });
+  }
+
   void _dismissAndMove(BuildContext context, FocusNode? target) {
-    focusNode.unfocus();
+    _inputFocusNode.unfocus();
     SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
     if (target != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -534,9 +574,15 @@ class FloxTvDialogTextField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isHighlighted = _navFocused || _inputFocused;
+
     return Focus(
-      canRequestFocus: false,
+      focusNode: widget.focusNode,
+      autofocus: widget.autofocus,
       onFocusChange: (focused) {
+        if (mounted && _navFocused != focused) {
+          setState(() => _navFocused = focused);
+        }
         if (focused) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             safeEnsureVisible(
@@ -551,83 +597,131 @@ class FloxTvDialogTextField extends StatelessWidget {
       onKeyEvent: (node, event) {
         if (event is! KeyDownEvent) return KeyEventResult.ignored;
         final key = event.logicalKey;
+
+        if (_inputFocusNode.hasPrimaryFocus) {
+          if (isTvBackKey(key)) {
+            _exitInputToNav();
+            return KeyEventResult.handled;
+          }
+          if (widget.maxLines == 1 &&
+              key == LogicalKeyboardKey.arrowDown &&
+              widget.nextFocusNode != null) {
+            _dismissAndMove(context, widget.nextFocusNode);
+            return KeyEventResult.handled;
+          }
+          if (widget.maxLines == 1 &&
+              key == LogicalKeyboardKey.arrowUp &&
+              widget.prevFocusNode != null) {
+            _dismissAndMove(context, widget.prevFocusNode);
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        }
+
+        if (isTvSelectKey(key)) {
+          _activateInput();
+          return KeyEventResult.handled;
+        }
         if (isTvBackKey(key)) {
           final kbOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
           if (kbOpen) {
-            focusNode.unfocus();
-            SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
-            return KeyEventResult.handled;
-          }
-          // Let screen-level Back / PopScope handle navigation cleanly instead
-          // of bouncing focus back into another text field.
-          return KeyEventResult.ignored;
-        }
-        if (maxLines == 1 && key == LogicalKeyboardKey.arrowDown) {
-          if (nextFocusNode != null) {
-            _dismissAndMove(context, nextFocusNode);
+            _exitInputToNav();
             return KeyEventResult.handled;
           }
           return KeyEventResult.ignored;
         }
-        if (maxLines == 1 && key == LogicalKeyboardKey.arrowUp) {
-          if (prevFocusNode != null) {
-            _dismissAndMove(context, prevFocusNode);
-            return KeyEventResult.handled;
-          }
-          return KeyEventResult.ignored;
+        if (widget.maxLines == 1 &&
+            key == LogicalKeyboardKey.arrowDown &&
+            widget.nextFocusNode != null) {
+          _dismissAndMove(context, widget.nextFocusNode);
+          return KeyEventResult.handled;
+        }
+        if (widget.maxLines == 1 &&
+            key == LogicalKeyboardKey.arrowUp &&
+            widget.prevFocusNode != null) {
+          _dismissAndMove(context, widget.prevFocusNode);
+          return KeyEventResult.handled;
         }
         return KeyEventResult.ignored;
       },
-      child: TextField(
-        controller: controller,
-        focusNode: focusNode,
-        autofocus: autofocus,
-        obscureText: obscureText,
-        maxLines: maxLines,
-        keyboardType: keyboardType,
-        cursorColor: kFloxTvAccent,
-        textInputAction: textInputAction ??
-            (nextFocusNode != null ? TextInputAction.next : TextInputAction.done),
-        onSubmitted: (val) {
-          _dismissAndMove(context, nextFocusNode);
-          onSubmittedExtra?.call(val);
+      child: Focus(
+        canRequestFocus: false,
+        onFocusChange: (focused) {
+          if (mounted && _inputFocused != focused) {
+            setState(() => _inputFocused = focused);
+          }
         },
-        style: style ??
-            const TextStyle(
-              color: Colors.white,
-              fontSize: FloxTypography.bodyTitleSize,
-            ),
-        decoration: decoration ??
-            InputDecoration(
-              labelText: labelText,
-              hintText: hintText,
-              prefixIcon: prefixIcon != null
-                  ? Icon(prefixIcon, size: 16, color: Colors.white54)
-                  : null,
-              labelStyle: TextStyle(
-                color: Colors.white.withValues(alpha: 0.65),
-                fontSize: FloxTypography.bodyTitleSize,
-              ),
-              floatingLabelStyle: const TextStyle(
-                color: kFloxTvAccent,
-                fontSize: FloxTypography.bodyTitleSize,
-                fontWeight: FontWeight.w700,
-              ),
-              hintStyle: TextStyle(
-                color: Colors.white.withValues(alpha: 0.35),
-                fontSize: FloxTypography.bodyTitleSize,
-              ),
-              filled: true,
-              fillColor: kFloxTvBg,
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: const BorderSide(color: Colors.white12),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: const BorderSide(color: kFloxTvAccent, width: 2.5),
-              ),
-            ),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: isHighlighted ? [kFloxTvFocusGlow] : null,
+          ),
+          child: TextField(
+            controller: widget.controller,
+            focusNode: _inputFocusNode,
+            readOnly: false,
+            enableInteractiveSelection: true,
+            obscureText: widget.obscureText,
+            maxLines: widget.maxLines,
+            keyboardType: widget.keyboardType,
+            cursorColor: kFloxTvAccent,
+            textInputAction: widget.textInputAction ??
+                (widget.nextFocusNode != null
+                    ? TextInputAction.next
+                    : TextInputAction.done),
+            onTap: _activateInput,
+            onEditingComplete: () {},
+            onSubmitted: (val) {
+              _dismissAndMove(context, widget.nextFocusNode ?? widget.focusNode);
+              widget.onSubmittedExtra?.call(val);
+            },
+            style: widget.style ??
+                const TextStyle(
+                  color: Colors.white,
+                  fontSize: FloxTypography.bodyTitleSize,
+                ),
+            decoration: widget.decoration ??
+                InputDecoration(
+                  labelText: widget.labelText,
+                  hintText: widget.hintText,
+                  prefixIcon: widget.prefixIcon != null
+                      ? Icon(widget.prefixIcon, size: 16, color: Colors.white54)
+                      : null,
+                  labelStyle: TextStyle(
+                    color: isHighlighted
+                        ? kFloxTvAccent
+                        : Colors.white.withValues(alpha: 0.65),
+                    fontSize: FloxTypography.bodyTitleSize,
+                    fontWeight:
+                        isHighlighted ? FontWeight.w700 : FontWeight.normal,
+                  ),
+                  floatingLabelStyle: const TextStyle(
+                    color: kFloxTvAccent,
+                    fontSize: FloxTypography.bodyTitleSize,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  hintStyle: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.35),
+                    fontSize: FloxTypography.bodyTitleSize,
+                  ),
+                  filled: true,
+                  fillColor: kFloxTvBg,
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide(
+                      color: isHighlighted ? kFloxTvAccent : Colors.white12,
+                      width: isHighlighted ? 2.5 : 1.0,
+                    ),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide:
+                        const BorderSide(color: kFloxTvAccent, width: 2.5),
+                  ),
+                ),
+          ),
+        ),
       ),
     );
   }

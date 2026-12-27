@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.52',
+      title: 'Fire TV Soft Keyboard & Cloud Vault Sync Input Fix',
+      changes: [
+        'Separated outer D-pad navigation focus from inner TextField input focus in Cloud Vault Sync and FloxTvDialogTextField so pressing OK/Select on Fire TV immediately triggers TextInput.show and opens the on-screen keyboard',
+        'Added clean Done/Next keyboard submission traversal (Email -> Password -> Sign In & Pull) with TextInput.hide and Back-key keyboard dismissal without closing the modal',
+        'Added a D-pad-focusable show/hide password toggle button beside the Password field and preserved top-first landing on Existing User Sign In with double-ring #00D4FF / #06121E focus pills',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.51',
       title: 'Uniform Dark-on-Cyan Double-Ring Focus Pills',
       changes: [

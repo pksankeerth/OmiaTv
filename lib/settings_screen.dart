@@ -7279,9 +7279,9 @@ class FloxFirebaseVaultDialog extends StatefulWidget {
 }
 
 class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
-  static const Color _tvAccent = Color(0xFF00D4FF);
-  static const Color _focusedCyanFill = Color(0xFF00D4FF);
-  static const Color _focusedDarkText = Color(0xFF0B1120);
+  static const Color _tvAccent = kFloxTvAccent;
+  static const Color _focusedCyanFill = kFloxTvFocusFill;
+  static const Color _focusedDarkText = kFloxTvInvertedText;
 
   late final TextEditingController _emailCtrl;
   late final TextEditingController _passCtrl;
@@ -7290,8 +7290,12 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
   late final FocusNode existingTabNode;
   late final FocusNode signUpTabNode;
   late final FocusNode emailNode;
+  late final FocusNode _emailInputFocus;
   late final FocusNode passwordNode;
+  late final FocusNode _passwordInputFocus;
+  late final FocusNode _passwordEyeNode;
   late final FocusNode otpNode;
+  late final FocusNode _otpInputFocus;
   late final FocusNode signInNode;
   late final FocusNode createAccountNode;
   late final FocusNode signOutNode;
@@ -7300,6 +7304,7 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
   bool _isBusy = false;
   bool _isSignUpMode = false;
   bool _otpSent = false;
+  bool _obscurePassword = true;
   bool _statusIsError = false;
   late String _statusText;
 
@@ -7320,8 +7325,12 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
     existingTabNode = FocusNode(debugLabel: 'fb_vault_tab_signin');
     signUpTabNode = FocusNode(debugLabel: 'fb_vault_tab_signup');
     emailNode = FocusNode(debugLabel: 'fb_vault_email');
+    _emailInputFocus = FocusNode(debugLabel: 'fb_vault_email_input');
     passwordNode = FocusNode(debugLabel: 'fb_vault_pass');
+    _passwordInputFocus = FocusNode(debugLabel: 'fb_vault_pass_input');
+    _passwordEyeNode = FocusNode(debugLabel: 'fb_vault_pass_eye');
     otpNode = FocusNode(debugLabel: 'fb_vault_otp');
+    _otpInputFocus = FocusNode(debugLabel: 'fb_vault_otp_input');
     signInNode = FocusNode(debugLabel: 'fb_vault_signin');
     createAccountNode = FocusNode(debugLabel: 'fb_vault_signup');
     signOutNode = FocusNode(debugLabel: 'fb_vault_signout');
@@ -7343,8 +7352,12 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
     existingTabNode.dispose();
     signUpTabNode.dispose();
     emailNode.dispose();
+    _emailInputFocus.dispose();
     passwordNode.dispose();
+    _passwordInputFocus.dispose();
+    _passwordEyeNode.dispose();
     otpNode.dispose();
+    _otpInputFocus.dispose();
     signInNode.dispose();
     createAccountNode.dispose();
     signOutNode.dispose();
@@ -7353,35 +7366,40 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
   }
 
   void _moveFocus(FocusNode target) {
-    try {
-      final ctx = target.context;
-      if (ctx != null && ctx.mounted && target.canRequestFocus) {
-        target.requestFocus();
-      }
-    } catch (_) {}
+    safeRequestFocus(target, isMounted: () => mounted);
   }
 
-  KeyEventResult _handleTextFieldDpad(
-    KeyEvent event, {
-    VoidCallback? onUp,
-    VoidCallback? onDown,
-  }) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-      return KeyEventResult.ignored;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-      onDown?.call();
-      return KeyEventResult.handled;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-      onUp?.call();
-      return KeyEventResult.handled;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.arrowLeft ||
-        event.logicalKey == LogicalKeyboardKey.arrowRight) {
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
+  void _activateTextInput(FocusNode inputNode) {
+    safeRequestFocus(inputNode, isMounted: () => mounted);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      safeRequestFocus(inputNode, isMounted: () => mounted);
+      SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+    });
+  }
+
+  bool get _hasActiveTextInput =>
+      _emailInputFocus.hasFocus ||
+      _passwordInputFocus.hasFocus ||
+      _otpInputFocus.hasFocus;
+
+  void _dismissTextInputAndMove(FocusNode target) {
+    _emailInputFocus.unfocus();
+    _passwordInputFocus.unfocus();
+    _otpInputFocus.unfocus();
+    SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _moveFocus(target);
+    });
+  }
+
+  FocusNode _navNodeForActiveInput() {
+    if (_emailInputFocus.hasFocus) return emailNode;
+    if (_passwordInputFocus.hasFocus) return passwordNode;
+    if (_otpInputFocus.hasFocus) return otpNode;
+    return FloxFirebaseVaultService.instance.isSignedIn
+        ? signInNode
+        : (_isSignUpMode ? createAccountNode : signInNode);
   }
 
   KeyEventResult _handleButtonDpad(
@@ -7434,51 +7452,129 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
 
   Widget _buildVaultField({
     required TextEditingController controller,
-    required FocusNode focusNode,
+    required FocusNode navFocusNode,
+    required FocusNode inputFocusNode,
     required String label,
     required String hint,
     bool obscure = false,
+    required TextInputType keyboardType,
+    required TextInputAction textInputAction,
     required FocusNode nextFocus,
     VoidCallback? onMoveUp,
     VoidCallback? onMoveDown,
+    VoidCallback? onMoveRight,
   }) {
     return Focus(
-      canRequestFocus: false,
-      onKeyEvent: (_, event) => _handleTextFieldDpad(
-        event,
-        onUp: onMoveUp,
-        onDown: onMoveDown,
-      ),
-      child: TextField(
-        controller: controller,
-        focusNode: focusNode,
-        obscureText: obscure,
-        maxLines: 1,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: FloxTypography.bodyTitleSize,
-        ),
-        textInputAction:
-            obscure ? TextInputAction.done : TextInputAction.next,
-        onSubmitted: (_) => _moveFocus(nextFocus),
-        decoration: InputDecoration(
-          labelText: label,
-          hintText: hint,
-          labelStyle: const TextStyle(color: _tvAccent),
-          hintStyle: const TextStyle(color: Colors.white38),
-          filled: true,
-          fillColor: const Color(0xFF141824),
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: Colors.white24),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: Color(0xFF00D4FF), width: 2.5),
-          ),
-        ),
+      focusNode: navFocusNode,
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+          return KeyEventResult.ignored;
+        }
+        if (inputFocusNode.hasPrimaryFocus) {
+          if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
+            _dismissTextInputAndMove(navFocusNode);
+            return KeyEventResult.handled;
+          }
+          if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+            if (onMoveDown != null) {
+              _dismissTextInputAndMove(nextFocus);
+              return KeyEventResult.handled;
+            }
+          }
+          if (event.logicalKey == LogicalKeyboardKey.arrowUp &&
+              onMoveUp != null) {
+            _emailInputFocus.unfocus();
+            _passwordInputFocus.unfocus();
+            _otpInputFocus.unfocus();
+            SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) onMoveUp();
+            });
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        }
+        if (event is KeyDownEvent && isTvSelectKey(event.logicalKey)) {
+          _activateTextInput(inputFocusNode);
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+          onMoveDown?.call();
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+          onMoveUp?.call();
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+          onMoveRight?.call();
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: ListenableBuilder(
+        listenable: Listenable.merge([navFocusNode, inputFocusNode]),
+        builder: (_, _) {
+          final isHighlighted =
+              navFocusNode.hasFocus || inputFocusNode.hasFocus;
+          return AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              boxShadow: isHighlighted ? [kFloxTvFocusGlow] : null,
+            ),
+            child: TextField(
+              controller: controller,
+              focusNode: inputFocusNode,
+              readOnly: false,
+              enableInteractiveSelection: true,
+              obscureText: obscure,
+              maxLines: 1,
+              keyboardType: keyboardType,
+              textInputAction: textInputAction,
+              cursorColor: _tvAccent,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: FloxTypography.bodyTitleSize,
+              ),
+              onTap: () => _activateTextInput(inputFocusNode),
+              onEditingComplete: () {},
+              onSubmitted: (_) => _dismissTextInputAndMove(nextFocus),
+              decoration: InputDecoration(
+                labelText: label,
+                hintText: hint,
+                labelStyle: TextStyle(
+                  color: isHighlighted ? _tvAccent : Colors.white70,
+                  fontWeight:
+                      isHighlighted ? FontWeight.w700 : FontWeight.normal,
+                ),
+                floatingLabelStyle: const TextStyle(
+                  color: _tvAccent,
+                  fontWeight: FontWeight.w700,
+                ),
+                hintStyle: const TextStyle(color: Colors.white38),
+                filled: true,
+                fillColor: const Color(0xFF141824),
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(
+                    color: isHighlighted ? _tvAccent : Colors.white24,
+                    width: isHighlighted ? 2.5 : 1.0,
+                  ),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(color: _tvAccent, width: 2.5),
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -7489,7 +7585,14 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
     final signedIn = vault.isSignedIn;
 
     return PopScope(
-      canPop: true,
+      canPop: !_hasActiveTextInput,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_hasActiveTextInput ||
+            MediaQuery.viewInsetsOf(context).bottom > 0) {
+          _dismissTextInputAndMove(_navNodeForActiveInput());
+        }
+      },
       child: FocusScope(
         node: _modalScopeNode,
         autofocus: true,
@@ -7498,7 +7601,11 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
             return KeyEventResult.ignored;
           }
           if (isTvBackKey(event.logicalKey)) {
-            if (FloxTvBackCoordinator.tryDismissActiveTextInput(context)) {
+            if (_hasActiveTextInput ||
+                MediaQuery.viewInsetsOf(context).bottom > 0) {
+              _dismissTextInputAndMove(_navNodeForActiveInput());
+            } else if (FloxTvBackCoordinator.tryDismissActiveTextInput(
+                context)) {
               _moveFocus(
                 vault.isSignedIn
                     ? signInNode
@@ -7601,25 +7708,31 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
                               padding: const EdgeInsets.symmetric(vertical: 9),
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
-                                color: !_isSignUpMode
-                                    ? _tvAccent.withValues(alpha: 0.22)
-                                    : const Color(0xFF141824),
+                                color: focused
+                                    ? _focusedCyanFill
+                                    : (!_isSignUpMode
+                                        ? _tvAccent.withValues(alpha: 0.22)
+                                        : const Color(0xFF141824)),
                                 borderRadius: BorderRadius.circular(10),
                                 border: Border.all(
                                   color: focused
-                                      ? Colors.white
+                                      ? _tvAccent
                                       : (!_isSignUpMode
                                           ? _tvAccent
                                           : Colors.white24),
-                                  width: focused ? 2 : 1,
+                                  width: focused ? 2.0 : 1.0,
                                 ),
+                                boxShadow:
+                                    focused ? kFloxTvDoubleRingShadows : null,
                               ),
                               child: Text(
                                 'Existing User Sign In',
                                 style: TextStyle(
-                                  color: !_isSignUpMode || focused
-                                      ? Colors.white
-                                      : Colors.white60,
+                                  color: focused
+                                      ? _focusedDarkText
+                                      : (!_isSignUpMode
+                                          ? Colors.white
+                                          : Colors.white60),
                                   fontSize: FloxTypography.subtitleSize,
                                   fontWeight: FontWeight.w800,
                                 ),
@@ -7644,26 +7757,32 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
                               padding: const EdgeInsets.symmetric(vertical: 9),
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
-                                color: _isSignUpMode
-                                    ? const Color(0xFF34D399)
-                                        .withValues(alpha: 0.22)
-                                    : const Color(0xFF141824),
+                                color: focused
+                                    ? _focusedCyanFill
+                                    : (_isSignUpMode
+                                        ? const Color(0xFF34D399)
+                                            .withValues(alpha: 0.22)
+                                        : const Color(0xFF141824)),
                                 borderRadius: BorderRadius.circular(10),
                                 border: Border.all(
                                   color: focused
-                                      ? Colors.white
+                                      ? _tvAccent
                                       : (_isSignUpMode
                                           ? const Color(0xFF34D399)
                                           : Colors.white24),
-                                  width: focused ? 2 : 1,
+                                  width: focused ? 2.0 : 1.0,
                                 ),
+                                boxShadow:
+                                    focused ? kFloxTvDoubleRingShadows : null,
                               ),
                               child: Text(
                                 'Create Account (Sign Up)',
                                 style: TextStyle(
-                                  color: _isSignUpMode || focused
-                                      ? Colors.white
-                                      : Colors.white60,
+                                  color: focused
+                                      ? _focusedDarkText
+                                      : (_isSignUpMode
+                                          ? Colors.white
+                                          : Colors.white60),
                                   fontSize: FloxTypography.subtitleSize,
                                   fontWeight: FontWeight.w800,
                                 ),
@@ -7676,9 +7795,12 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
                     const SizedBox(height: 12),
                     _buildVaultField(
                       controller: _emailCtrl,
-                      focusNode: emailNode,
+                      navFocusNode: emailNode,
+                      inputFocusNode: _emailInputFocus,
                       label: 'Email',
                       hint: 'you@example.com',
+                      keyboardType: TextInputType.emailAddress,
+                      textInputAction: TextInputAction.next,
                       nextFocus: passwordNode,
                       onMoveUp: () => _moveFocus(
                         _isSignUpMode ? signUpTabNode : existingTabNode,
@@ -7686,29 +7808,91 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
                       onMoveDown: () => _moveFocus(passwordNode),
                     ),
                     const SizedBox(height: 10),
-                    _buildVaultField(
-                      controller: _passCtrl,
-                      focusNode: passwordNode,
-                      label: 'Password',
-                      hint: 'At least 6 characters',
-                      obscure: true,
-                      nextFocus: (_isSignUpMode && _otpSent)
-                          ? otpNode
-                          : (_isSignUpMode ? createAccountNode : signInNode),
-                      onMoveUp: () => _moveFocus(emailNode),
-                      onMoveDown: () => _moveFocus(
-                        (_isSignUpMode && _otpSent)
-                            ? otpNode
-                            : (_isSignUpMode ? createAccountNode : signInNode),
-                      ),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: _buildVaultField(
+                            controller: _passCtrl,
+                            navFocusNode: passwordNode,
+                            inputFocusNode: _passwordInputFocus,
+                            label: 'Password',
+                            hint: 'At least 6 characters',
+                            obscure: _obscurePassword,
+                            keyboardType: TextInputType.visiblePassword,
+                            textInputAction: (_isSignUpMode && _otpSent)
+                                ? TextInputAction.next
+                                : TextInputAction.done,
+                            nextFocus: (_isSignUpMode && _otpSent)
+                                ? otpNode
+                                : (_isSignUpMode
+                                    ? createAccountNode
+                                    : signInNode),
+                            onMoveUp: () => _moveFocus(emailNode),
+                            onMoveDown: () => _moveFocus(
+                              (_isSignUpMode && _otpSent)
+                                  ? otpNode
+                                  : (_isSignUpMode
+                                      ? createAccountNode
+                                      : signInNode),
+                            ),
+                            onMoveRight: () => _moveFocus(_passwordEyeNode),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FloxTvFocusable(
+                          focusNode: _passwordEyeNode,
+                          borderRadius: BorderRadius.circular(10),
+                          onKeyEvent: (_, event) => _handleButtonDpad(
+                            event,
+                            left: passwordNode,
+                            up: emailNode,
+                            down: (_isSignUpMode && _otpSent)
+                                ? otpNode
+                                : (_isSignUpMode
+                                    ? createAccountNode
+                                    : signInNode),
+                          ),
+                          onTap: () => setState(
+                            () => _obscurePassword = !_obscurePassword,
+                          ),
+                          builder: (_, focused) => Container(
+                            width: 46,
+                            height: 46,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: focused
+                                  ? _focusedCyanFill
+                                  : const Color(0xFF141824),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: focused ? _tvAccent : Colors.white24,
+                                width: focused ? 2.0 : 1.0,
+                              ),
+                              boxShadow:
+                                  focused ? kFloxTvDoubleRingShadows : null,
+                            ),
+                            child: Icon(
+                              _obscurePassword
+                                  ? Icons.visibility_rounded
+                                  : Icons.visibility_off_rounded,
+                              size: 20,
+                              color: focused ? _focusedDarkText : Colors.white70,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     if (_isSignUpMode && _otpSent) ...[
                       const SizedBox(height: 10),
                       _buildVaultField(
                         controller: _otpCtrl,
-                        focusNode: otpNode,
+                        navFocusNode: otpNode,
+                        inputFocusNode: _otpInputFocus,
                         label: '6-Digit Email OTP',
                         hint: 'Enter verification code sent via SMTP',
+                        keyboardType: TextInputType.number,
+                        textInputAction: TextInputAction.done,
                         nextFocus: createAccountNode,
                         onMoveUp: () => _moveFocus(passwordNode),
                         onMoveDown: () => _moveFocus(createAccountNode),
@@ -7807,10 +7991,12 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
                               borderRadius: BorderRadius.circular(10),
                               border: Border.all(
                                 color: focused
-                                    ? Colors.white
+                                    ? _tvAccent
                                     : const Color(0xFF34D399),
-                                width: focused ? 2.2 : 1.0,
+                                width: focused ? 2.0 : 1.0,
                               ),
+                              boxShadow:
+                                  focused ? kFloxTvDoubleRingShadows : null,
                             ),
                             child: const Text(
                               'Sign In & Pull',
@@ -7870,10 +8056,12 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
                               borderRadius: BorderRadius.circular(10),
                               border: Border.all(
                                 color: focused
-                                    ? Colors.white
+                                    ? _tvAccent
                                     : const Color(0xFF34D399),
-                                width: focused ? 2.2 : 1.0,
+                                width: focused ? 2.0 : 1.0,
                               ),
+                              boxShadow:
+                                  focused ? kFloxTvDoubleRingShadows : null,
                             ),
                             child: Text(
                               _otpSent
@@ -7911,10 +8099,12 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
                               borderRadius: BorderRadius.circular(10),
                               border: Border.all(
                                 color: focused
-                                    ? Colors.white
+                                    ? _tvAccent
                                     : const Color(0xFF34D399),
-                                width: focused ? 2.2 : 1.0,
+                                width: focused ? 2.0 : 1.0,
                               ),
+                              boxShadow:
+                                  focused ? kFloxTvDoubleRingShadows : null,
                             ),
                             child: const Text(
                               'Pull Now',
@@ -7948,9 +8138,11 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
                                   : const Color(0xEB141923),
                               borderRadius: BorderRadius.circular(10),
                               border: Border.all(
-                                color: focused ? Colors.white : _tvAccent,
-                                width: focused ? 2.2 : 1.2,
+                                color: focused ? _tvAccent : _tvAccent,
+                                width: focused ? 2.0 : 1.2,
                               ),
+                              boxShadow:
+                                  focused ? kFloxTvDoubleRingShadows : null,
                             ),
                             child: Text(
                               'Push Now',
@@ -8040,9 +8232,11 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
                                 : const Color(0xEB141923),
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(
-                              color: focused ? Colors.white : Colors.white24,
-                              width: focused ? 2.2 : 1.0,
+                              color: focused ? _tvAccent : Colors.white24,
+                              width: focused ? 2.0 : 1.0,
                             ),
+                            boxShadow:
+                                focused ? kFloxTvDoubleRingShadows : null,
                           ),
                           child: Text(
                             'Close',
