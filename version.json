@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.62",
-  "build_number": "195",
-  "buildNumber": 195,
+  "version": "1.7.63",
+  "build_number": "196",
+  "buildNumber": 196,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.62+195/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.63+196/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.62+195: Cleanup — extracted FloxVodDetailsScreen into lib/vod_details_screen.dart with shared VodMetaBadge and zero behavior, UI, or focus changes."
+  "notes": "v1.7.63+196: Cleanup — extracted FloxChooseSourceScreen and ResolvedStreamOption into lib/choose_source_screen.dart and FloxActorProfileModal into lib/widgets/actor_profile_modal.dart with zero behavior, UI, or focus changes."
 }

@@ -13,6 +13,13 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.63',
+      title: 'Cleanup: Split details_screen.dart into 3 Focused Files',
+      changes: [
+        'Extracted FloxChooseSourceScreen, ResolvedStreamOption, Best Stream Available card, and Sources picker helpers into lib/choose_source_screen.dart (re-exported by details_screen.dart) and FloxActorProfileModal into lib/widgets/actor_profile_modal.dart with zero behavior, UI, or focus changes',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.62',
       title: 'Cleanup: Split vod_screen.dart into Separate Browse & Details Files',
       changes: [
