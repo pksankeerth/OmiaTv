@@ -520,6 +520,165 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
     saveFocus.dispose();
   }
 
+  Future<void> _showAddUsernameOnServerDialog(IptvPlaylistSource src) async {
+    final sameServerCount = FloxSettingsStore.iptvSources
+        .where((s) =>
+            s.serverOrUrl.trim().toLowerCase() ==
+            src.serverOrUrl.trim().toLowerCase())
+        .length;
+    final userCtrl = TextEditingController();
+    final nameCtrl =
+        TextEditingController(text: '${src.name} (${sameServerCount + 1})');
+    final passCtrl = TextEditingController(text: src.password);
+
+    final userFocus = FocusNode(debugLabel: 'add_user_username');
+    final nameFocus = FocusNode(debugLabel: 'add_user_name');
+    final passFocus = FocusNode(debugLabel: 'add_user_pass');
+    final saveFocus = FocusNode(debugLabel: 'add_user_save');
+
+    await showFloxDialogWithFocusRestore<void>(
+      context: context,
+      builder: (ctx) => PopScope(
+        canPop: true,
+        child: Focus(
+          canRequestFocus: false,
+          onKeyEvent: (_, event) {
+            if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
+              if (MediaQuery.viewInsetsOf(ctx).bottom > 0) {
+                FocusScope.of(ctx).unfocus();
+                SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+                safeRequestFocus(saveFocus);
+              } else {
+                Navigator.pop(ctx);
+              }
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: AlertDialog(
+            backgroundColor: const Color(0xFF131824),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: const BorderSide(color: _accent),
+            ),
+            title: Text(
+              'Add Username • ${src.name}',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: FloxTypography.sectionHeaderSize,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            content: SizedBox(
+              width: 460,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Server pre-filled: ${src.serverOrUrl}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.65),
+                        fontSize: FloxTypography.subtitleSize,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    FloxTvDialogTextField(
+                      controller: userCtrl,
+                      focusNode: userFocus,
+                      nextFocusNode: nameFocus,
+                      autofocus: true,
+                      labelText: 'New Username',
+                    ),
+                    const SizedBox(height: 10),
+                    FloxTvDialogTextField(
+                      controller: nameCtrl,
+                      focusNode: nameFocus,
+                      prevFocusNode: userFocus,
+                      nextFocusNode: passFocus,
+                      labelText: 'Profile Name',
+                    ),
+                    const SizedBox(height: 10),
+                    FloxTvDialogTextField(
+                      controller: passCtrl,
+                      focusNode: passFocus,
+                      prevFocusNode: nameFocus,
+                      nextFocusNode: saveFocus,
+                      obscureText: true,
+                      textInputAction: TextInputAction.done,
+                      labelText: 'Password (pre-filled)',
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text(
+                  'Cancel',
+                  style: TextStyle(color: Colors.white70),
+                ),
+              ),
+              ElevatedButton(
+                focusNode: saveFocus,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _accent,
+                  foregroundColor: kFloxTvInvertedText,
+                ),
+                onPressed: () async {
+                  final newUser = userCtrl.text.trim();
+                  if (newUser.isEmpty) {
+                    _showSnack('Enter a username for this profile.', isError: true);
+                    return;
+                  }
+                  final safeUser =
+                      newUser.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+                  final newName = nameCtrl.text.trim().isNotEmpty
+                      ? nameCtrl.text.trim()
+                      : '${src.name} ($newUser)';
+                  final newProfile = IptvPlaylistSource(
+                    id: '${DateTime.now().microsecondsSinceEpoch}_$safeUser',
+                    loginType: IptvSourceLoginType.xtreamLogin,
+                    name: newName,
+                    serverOrUrl: src.serverOrUrl,
+                    username: newUser,
+                    password: passCtrl.text.trim().isNotEmpty
+                        ? passCtrl.text.trim()
+                        : src.password,
+                    customHeader: src.customHeader,
+                    epgUrl: src.epgUrl,
+                    isEnabled: true,
+                  );
+                  FloxSettingsStore.iptvSources.add(newProfile);
+                  FloxSettingsStore.syncIptvConnectionSummary();
+                  await _saveSettings();
+                  FloxSettingsStore.notifySyncChanged();
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  _showSnack('Added "$newName" on the same server!');
+                },
+                child: const Text(
+                  'Save Profile',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    userCtrl.dispose();
+    nameCtrl.dispose();
+    passCtrl.dispose();
+    userFocus.dispose();
+    nameFocus.dispose();
+    passFocus.dispose();
+    saveFocus.dispose();
+  }
+
   Future<void> _movePlaylist(int index, int delta) async {
     final list = FloxSettingsStore.iptvSources;
     final target = index + delta;
@@ -1656,113 +1815,170 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
             }
           },
         ),
-        for (int i = 0; i < sources.length; i++)
-          Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: _surface,
-              borderRadius: BorderRadius.circular(11),
-              border: Border.all(
-                color: sources[i].isEnabled
-                    ? _emerald.withValues(alpha: 0.4)
-                    : Colors.white12,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+        for (int i = 0; i < sources.length; i++) ...[
+          Builder(
+            builder: (_) {
+              final src = sources[i];
+              final activeId =
+                  FloxExtendedSettingsStore.iptvActivePlaylistId.trim();
+              final firstEnabledId = sources
+                  .where((s) => s.isEnabled && s.serverOrUrl.trim().isNotEmpty)
+                  .map((s) => s.id)
+                  .firstOrNull;
+              final isActiveProfile = activeId == src.id ||
+                  ((activeId.isEmpty || activeId == 'all') &&
+                      firstEnabledId == src.id);
+              final isXtream = FloxIptvDatabase.isXtreamSource(src);
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: _surface,
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(
+                    color: isActiveProfile
+                        ? _accent
+                        : (src.isEnabled
+                            ? _emerald.withValues(alpha: 0.4)
+                            : Colors.white12),
+                    width: isActiveProfile ? 1.6 : 1.0,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Text(
-                        '${sources[i].name} • ${sources[i].loginTypeLabel}',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: FloxTypography.bodyTitleSize,
-                          fontWeight: FontWeight.w800,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${src.name} • ${src.loginTypeLabel}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: FloxTypography.bodyTitleSize,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
                         ),
+                        if (isActiveProfile) ...[
+                          Container(
+                            margin: const EdgeInsets.only(right: 6),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: _accent.withValues(alpha: 0.2),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: _accent),
+                            ),
+                            child: const Text(
+                              'ACTIVE',
+                              style: TextStyle(
+                                color: _accent,
+                                fontSize: FloxTypography.badgeSize,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                        ],
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: _accent.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            src.scopeLabel,
+                            style: const TextStyle(
+                              color: _accent,
+                              fontSize: FloxTypography.badgeSize,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'URL: ${src.serverOrUrl}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.65),
+                        fontSize: FloxTypography.subtitleSize,
                       ),
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: _accent.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(6),
+                    Text(
+                      'User: ${src.username.isNotEmpty ? src.username : 'N/A'}  •  Expiration date: ${src.expirationDate}  •  TV ${src.tvCount} / Movies ${src.movieCount} / Series ${src.seriesCount}',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.58),
+                        fontSize: FloxTypography.subtitleSize,
                       ),
-                      child: Text(
-                        sources[i].scopeLabel,
-                        style: const TextStyle(
-                          color: _accent,
-                          fontSize: FloxTypography.badgeSize,
-                          fontWeight: FontWeight.w700,
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        if (!isActiveProfile && src.isEnabled)
+                          _miniPlaylistBtn(
+                            'Set Active',
+                            Icons.play_circle_outline_rounded,
+                            () async {
+                              FloxExtendedSettingsStore.iptvActivePlaylistId =
+                                  src.id;
+                              FloxSettingsStore.syncIptvConnectionSummary();
+                              await _saveSettings();
+                              _showSnack('Active profile: ${src.name}');
+                            },
+                          ),
+                        if (isXtream)
+                          _miniPlaylistBtn(
+                            'Add Username',
+                            Icons.person_add_alt_1_rounded,
+                            () => _showAddUsernameOnServerDialog(src),
+                          ),
+                        _miniPlaylistBtn(
+                          'Edit',
+                          Icons.edit_outlined,
+                          () => _showEditPlaylistDialog(src),
                         ),
-                      ),
+                        if (i > 0)
+                          _miniPlaylistBtn(
+                            'Move Up',
+                            Icons.arrow_upward_rounded,
+                            () => _movePlaylist(i, -1),
+                          ),
+                        if (i < sources.length - 1)
+                          _miniPlaylistBtn(
+                            'Move Down',
+                            Icons.arrow_downward_rounded,
+                            () => _movePlaylist(i, 1),
+                          ),
+                        _miniPlaylistBtn(
+                          src.isEnabled ? 'Enabled' : 'Disabled',
+                          src.isEnabled
+                              ? Icons.toggle_on_rounded
+                              : Icons.toggle_off_outlined,
+                          () async {
+                            src.isEnabled = !src.isEnabled;
+                            await _saveSettings();
+                            unawaited(FloxIptvIngestionService.ensureDohProxyUrl());
+                          },
+                        ),
+                        _miniPlaylistBtn(
+                          'Delete',
+                          Icons.delete_outline_rounded,
+                          () => _deletePlaylist(src),
+                          isDestructive: true,
+                        ),
+                      ],
                     ),
                   ],
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  'URL: ${sources[i].serverOrUrl}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.65),
-                    fontSize: FloxTypography.subtitleSize,
-                  ),
-                ),
-                Text(
-                  'User: ${sources[i].username.isNotEmpty ? sources[i].username : 'N/A'}  •  Expiration date: ${sources[i].expirationDate}  •  TV ${sources[i].tvCount} / Movies ${sources[i].movieCount} / Series ${sources[i].seriesCount}',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.58),
-                    fontSize: FloxTypography.subtitleSize,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    _miniPlaylistBtn(
-                      'Edit',
-                      Icons.edit_outlined,
-                      () => _showEditPlaylistDialog(sources[i]),
-                    ),
-                    if (i > 0)
-                      _miniPlaylistBtn(
-                        'Move Up',
-                        Icons.arrow_upward_rounded,
-                        () => _movePlaylist(i, -1),
-                      ),
-                    if (i < sources.length - 1)
-                      _miniPlaylistBtn(
-                        'Move Down',
-                        Icons.arrow_downward_rounded,
-                        () => _movePlaylist(i, 1),
-                      ),
-                    _miniPlaylistBtn(
-                      sources[i].isEnabled ? 'Enabled' : 'Disabled',
-                      sources[i].isEnabled
-                          ? Icons.toggle_on_rounded
-                          : Icons.toggle_off_outlined,
-                      () async {
-                        sources[i].isEnabled = !sources[i].isEnabled;
-                        await _saveSettings();
-                        unawaited(FloxIptvIngestionService.ensureDohProxyUrl());
-                      },
-                    ),
-                    _miniPlaylistBtn(
-                      'Delete',
-                      Icons.delete_outline_rounded,
-                      () => _deletePlaylist(sources[i]),
-                      isDestructive: true,
-                    ),
-                  ],
-                ),
-              ],
-            ),
+              );
+            },
           ),
+        ],
 
         // CLOUD SYNC (/api/sync)
         _sectionLabel('Cloud Sync (OmiaTV Companion /api/sync)'),
@@ -2671,19 +2887,33 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
       builder: (_, focused) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: focused ? (isDestructive ? _crimson : _focusFill) : _bg,
+          color: focused
+              ? (isDestructive ? _crimson : kFloxTvFocusFill)
+              : _bg,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: focused ? c : Colors.white24),
+          border: Border.all(
+            color: focused ? (isDestructive ? Colors.white : kFloxTvAccent) : Colors.white24,
+            width: focused ? 2.0 : 1.0,
+          ),
+          boxShadow: focused && !isDestructive ? kFloxTvDoubleRingShadows : null,
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 13, color: focused ? Colors.white : c),
+            Icon(
+              icon,
+              size: 13,
+              color: focused
+                  ? (isDestructive ? Colors.white : kFloxTvInvertedText)
+                  : c,
+            ),
             const SizedBox(width: 5),
             Text(
               label,
               style: TextStyle(
-                color: focused ? Colors.white : Colors.white70,
+                color: focused
+                    ? (isDestructive ? Colors.white : kFloxTvInvertedText)
+                    : Colors.white70,
                 fontSize: FloxTypography.subtitleSize,
                 fontWeight: FontWeight.w700,
               ),

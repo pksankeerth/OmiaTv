@@ -886,8 +886,19 @@ class FloxProfileStorage {
       }
     }
     if (!omitEmpty || FloxSettingsStore.iptvSources.isNotEmpty) {
-      out['_iptv_sources'] =
+      final serializedSources =
           FloxSettingsStore.iptvSources.map((s) => s.toJson()).toList();
+      // Single source of truth: iptvPlaylists (kept synced with _iptv_sources).
+      out['iptvPlaylists'] = serializedSources;
+      out['_iptv_sources'] = serializedSources;
+    }
+    if (omitEmpty && FloxSettingsStore.iptvSources.isNotEmpty) {
+      final rawIptv = out['iptv'];
+      if (rawIptv is Map &&
+          (rawIptv['serverUrl'] ?? '').toString().trim().isEmpty &&
+          (rawIptv['username'] ?? '').toString().trim().isEmpty) {
+        out.remove('iptv');
+      }
     }
     final cleanTmdb = normalizeTmdbCredential(FloxSettingsStore.tmdbApiKey);
     final cleanGemini =
@@ -973,103 +984,131 @@ class FloxProfileStorage {
       }
     }
 
-    if (decoded['_iptv_sources'] is List &&
-        (decoded['_iptv_sources'] as List).isNotEmpty) {
-      final incomingSources = <IptvPlaylistSource>[];
-      for (final rawSrc in (decoded['_iptv_sources'] as List)) {
+    // Treat `iptvPlaylists` as the single source of truth, merging any extra
+    // entries from `_iptv_sources` so older empty `iptv` maps never overwrite
+    // saved multi-username Xtream profiles.
+    final incomingSources = <IptvPlaylistSource>[];
+    final rawCanonical = decoded['iptvPlaylists'];
+    final rawLegacy = decoded['_iptv_sources'];
+    if (rawCanonical is List && rawCanonical.isNotEmpty) {
+      for (final rawSrc in rawCanonical) {
         if (rawSrc is Map) {
           incomingSources.add(
             IptvPlaylistSource.fromJson(Map<String, dynamic>.from(rawSrc)),
           );
         }
       }
-      if (incomingSources.isNotEmpty) {
-        final merged = List<IptvPlaylistSource>.from(FloxSettingsStore.iptvSources);
-        for (final inc in incomingSources) {
-          final incUrl = inc.serverOrUrl.trim().toLowerCase();
-          final incUser = inc.username.trim().toLowerCase();
-          final existingIdx = merged.indexWhere((s) =>
-              s.id == inc.id ||
-              (incUrl.isNotEmpty &&
-                  s.serverOrUrl.trim().toLowerCase() == incUrl &&
-                  s.username.trim().toLowerCase() == incUser));
-          if (existingIdx >= 0) {
-            final existing = merged[existingIdx];
-            // Preserve local loaded counts/timestamps if incoming cloud source
-            // omits them or carries zeros so Cloud Sync never resets counts to 0.
-            merged[existingIdx] = IptvPlaylistSource(
-              id: inc.id.isNotEmpty ? inc.id : existing.id,
-              loginType: inc.loginType,
-              name: inc.name.isNotEmpty ? inc.name : existing.name,
-              serverOrUrl: inc.serverOrUrl.isNotEmpty
-                  ? inc.serverOrUrl
-                  : existing.serverOrUrl,
-              username: inc.username.isNotEmpty
-                  ? inc.username
-                  : existing.username,
-              password: inc.password.isNotEmpty
-                  ? inc.password
-                  : existing.password,
-              macAddress: inc.macAddress.isNotEmpty
-                  ? inc.macAddress
-                  : existing.macAddress,
-              customHeader: inc.customHeader.isNotEmpty
-                  ? inc.customHeader
-                  : existing.customHeader,
-              epgUrl: inc.epgUrl.isNotEmpty ? inc.epgUrl : existing.epgUrl,
-              isEnabled: inc.isEnabled,
-              expirationDate: inc.expirationDate != 'N/A' &&
-                      inc.expirationDate.isNotEmpty
-                  ? inc.expirationDate
-                  : existing.expirationDate,
-              scopeLabel: inc.scopeLabel.isNotEmpty
-                  ? inc.scopeLabel
-                  : existing.scopeLabel,
-              lastUpdatedAt: inc.lastUpdatedAt.isNotEmpty
-                  ? inc.lastUpdatedAt
-                  : existing.lastUpdatedAt,
-              movieCount: inc.movieCount > 0
-                  ? inc.movieCount
-                  : existing.movieCount,
-              seriesCount: inc.seriesCount > 0
-                  ? inc.seriesCount
-                  : existing.seriesCount,
-              tvCount: inc.tvCount > 0 ? inc.tvCount : existing.tvCount,
-              programCount: inc.programCount > 0
-                  ? inc.programCount
-                  : existing.programCount,
-              lastLatencyMs: inc.lastLatencyMs > 0
-                  ? inc.lastLatencyMs
-                  : existing.lastLatencyMs,
-              serverStatus: inc.serverStatus != 'Standby' &&
-                      inc.serverStatus.isNotEmpty
-                  ? inc.serverStatus
-                  : existing.serverStatus,
-              lastError: inc.lastError,
-              initialSyncCompleted:
-                  inc.initialSyncCompleted || existing.initialSyncCompleted,
-              lastFullSyncAt: inc.lastFullSyncAt.isNotEmpty
-                  ? inc.lastFullSyncAt
-                  : existing.lastFullSyncAt,
-            );
-          } else {
-            merged.add(inc);
+    }
+    if (rawLegacy is List && rawLegacy.isNotEmpty) {
+      for (final rawSrc in rawLegacy) {
+        if (rawSrc is Map) {
+          final parsed =
+              IptvPlaylistSource.fromJson(Map<String, dynamic>.from(rawSrc));
+          final pUrl = parsed.serverOrUrl.trim().toLowerCase();
+          final pUser = parsed.username.trim().toLowerCase();
+          final alreadyListed = incomingSources.any((s) =>
+              (s.id.isNotEmpty &&
+                  s.id == parsed.id &&
+                  (pUser.isEmpty ||
+                      s.username.trim().toLowerCase() == pUser)) ||
+              (pUrl.isNotEmpty &&
+                  s.serverOrUrl.trim().toLowerCase() == pUrl &&
+                  s.username.trim().toLowerCase() == pUser));
+          if (!alreadyListed) {
+            incomingSources.add(parsed);
           }
         }
-        FloxSettingsStore.iptvSources
-          ..clear()
-          ..addAll(merged);
-        FloxSettingsStore.syncIptvConnectionSummary();
-        FloxIptvIngestionStore.hydrateFromSources(
-          FloxSettingsStore.iptvSources,
-        );
-        if (hydrateIptvCache) {
-          unawaited(
-            FloxIptvIngestionStore.loadCachedIntoStoreIfNeeded(
-              profileIdForCache ?? activeProfileId,
-            ),
+      }
+    }
+    if (incomingSources.isNotEmpty) {
+      final merged = List<IptvPlaylistSource>.from(FloxSettingsStore.iptvSources);
+      for (final inc in incomingSources) {
+        final incUrl = inc.serverOrUrl.trim().toLowerCase();
+        final incUser = inc.username.trim().toLowerCase();
+        final existingIdx = merged.indexWhere((s) =>
+            (inc.id.isNotEmpty &&
+                s.id == inc.id &&
+                (incUser.isEmpty ||
+                    s.username.trim().toLowerCase() == incUser)) ||
+            (incUrl.isNotEmpty &&
+                s.serverOrUrl.trim().toLowerCase() == incUrl &&
+                s.username.trim().toLowerCase() == incUser));
+        if (existingIdx >= 0) {
+          final existing = merged[existingIdx];
+          // Preserve local loaded counts/timestamps if incoming cloud source
+          // omits them or carries zeros so Cloud Sync never resets counts to 0.
+          merged[existingIdx] = IptvPlaylistSource(
+            id: inc.id.isNotEmpty ? inc.id : existing.id,
+            loginType: inc.loginType,
+            name: inc.name.isNotEmpty ? inc.name : existing.name,
+            serverOrUrl: inc.serverOrUrl.isNotEmpty
+                ? inc.serverOrUrl
+                : existing.serverOrUrl,
+            username: inc.username.isNotEmpty
+                ? inc.username
+                : existing.username,
+            password: inc.password.isNotEmpty
+                ? inc.password
+                : existing.password,
+            macAddress: inc.macAddress.isNotEmpty
+                ? inc.macAddress
+                : existing.macAddress,
+            customHeader: inc.customHeader.isNotEmpty
+                ? inc.customHeader
+                : existing.customHeader,
+            epgUrl: inc.epgUrl.isNotEmpty ? inc.epgUrl : existing.epgUrl,
+            isEnabled: inc.isEnabled,
+            expirationDate: inc.expirationDate != 'N/A' &&
+                    inc.expirationDate.isNotEmpty
+                ? inc.expirationDate
+                : existing.expirationDate,
+            scopeLabel: inc.scopeLabel.isNotEmpty
+                ? inc.scopeLabel
+                : existing.scopeLabel,
+            lastUpdatedAt: inc.lastUpdatedAt.isNotEmpty
+                ? inc.lastUpdatedAt
+                : existing.lastUpdatedAt,
+            movieCount: inc.movieCount > 0
+                ? inc.movieCount
+                : existing.movieCount,
+            seriesCount: inc.seriesCount > 0
+                ? inc.seriesCount
+                : existing.seriesCount,
+            tvCount: inc.tvCount > 0 ? inc.tvCount : existing.tvCount,
+            programCount: inc.programCount > 0
+                ? inc.programCount
+                : existing.programCount,
+            lastLatencyMs: inc.lastLatencyMs > 0
+                ? inc.lastLatencyMs
+                : existing.lastLatencyMs,
+            serverStatus: inc.serverStatus != 'Standby' &&
+                    inc.serverStatus.isNotEmpty
+                ? inc.serverStatus
+                : existing.serverStatus,
+            lastError: inc.lastError,
+            initialSyncCompleted:
+                inc.initialSyncCompleted || existing.initialSyncCompleted,
+            lastFullSyncAt: inc.lastFullSyncAt.isNotEmpty
+                ? inc.lastFullSyncAt
+                : existing.lastFullSyncAt,
           );
+        } else {
+          merged.add(inc);
         }
+      }
+      FloxSettingsStore.iptvSources
+        ..clear()
+        ..addAll(merged);
+      FloxSettingsStore.syncIptvConnectionSummary();
+      FloxIptvIngestionStore.hydrateFromSources(
+        FloxSettingsStore.iptvSources,
+      );
+      if (hydrateIptvCache) {
+        unawaited(
+          FloxIptvIngestionStore.loadCachedIntoStoreIfNeeded(
+            profileIdForCache ?? activeProfileId,
+          ),
+        );
       }
     }
 

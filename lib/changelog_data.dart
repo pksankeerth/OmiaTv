@@ -13,6 +13,16 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.78',
+      title: 'Multi-Username Xtream Profiles & Stale-While-Revalidate Cache',
+      changes: [
+        'Made iptvPlaylists the canonical source of truth synced with _iptv_sources in Cloud Vault so older empty iptv maps never overwrite saved multi-username Xtream profiles',
+        'Added Add Username shortcuts on Xtream playlist cards in IPTV Settings and Add Playlist (pre-filling server URL, password, header, and EPG URL with top-first focus on Username), ACTIVE badges, Set Active controls, and a 1-2 click Profile Switcher inside Live TV',
+        'Switched Live TV to active-only lazy Xtream loading (fetching get_live_categories first and get_live_streams&category_id on demand without eagerly syncing idle profiles on startup)',
+        'Persisted Xtream categories and per-category live stream caches keyed by stable playlistId + categoryId in permanent app storage and SQLite v6 with stale-while-revalidate protection so failed or empty refreshes keep showing cached channels with a non-blocking toast instead of wiping the screen',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.77',
       title: 'Fix: Standardized Search Filters, D-Pad Cursor & Clear Focus',
       changes: [

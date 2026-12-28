@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:xml/xml.dart';
 import 'package:xml/xml_events.dart';
+import 'flox_platform_io.dart' as flox_io;
 import 'iptv_ingestion.dart';
 import 'profile_storage.dart';
 import 'services/hybrid_source_engine.dart';
@@ -916,7 +917,7 @@ class FloxIptvDatabase {
   static final FloxIptvDatabase instance = FloxIptvDatabase._();
 
   static const String _dbName = 'flox_iptv.db';
-  static const int _dbVersion = 5;
+  static const int _dbVersion = 6;
   static const int _batchChunkSize = 2000;
   static const int _vodHarvestChunkSize = 750;
   static const String _vodHarvestCacheKey = 'flox_vod_harvest_cache_v1';
@@ -942,6 +943,8 @@ class FloxIptvDatabase {
   final Map<String, Map<String, Object?>> _memHistory = {};
   final List<Map<String, Object?>> _memMyMedia = [];
   final List<Map<String, Object?>> _memSportsFixtures = [];
+  final Map<String, List<({String id, String name, int count})>>
+      _memXtreamCategories = {};
   final Map<String, FloxVodSeriesDetails> _seriesInfoCache = {};
   final Map<String, FloxVodMovieDetails> _movieInfoCache = {};
   Future<({int liveCount, int vodCount, int seriesCount, int epgCount, String? error})>?
@@ -1060,6 +1063,61 @@ class FloxIptvDatabase {
     return resolved;
   }
 
+  /// Stable, version-independent cache key derived from `playlistId` (or a
+  /// deterministic slug of server URL + username if `id` is empty).
+  static String stablePlaylistCacheKey(IptvPlaylistSource src) {
+    final rawId = src.id.trim();
+    if (rawId.isNotEmpty) {
+      return rawId.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    }
+    final composite =
+        '${src.serverOrUrl.trim().toLowerCase()}_${src.username.trim().toLowerCase()}';
+    return composite.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+  }
+
+  static bool isXtreamSource(IptvPlaylistSource src) {
+    final extracted =
+        FloxIptvIngestionService.extractXtreamCredentials(src.serverOrUrl);
+    final hasExplicitCreds =
+        src.username.trim().isNotEmpty && src.password.trim().isNotEmpty;
+    return src.loginType == IptvSourceLoginType.xtreamLogin ||
+        hasExplicitCreds ||
+        extracted != null;
+  }
+
+  /// Resolves ONLY the single active/primary enabled profile for Live TV so
+  /// idle backup usernames are never eagerly synced on startup or Live TV open.
+  IptvPlaylistSource? resolveActiveLiveProfile() {
+    final enabled = FloxSettingsStore.iptvSources
+        .where((p) => p.isEnabled && p.serverOrUrl.trim().isNotEmpty)
+        .toList();
+    if (enabled.isNotEmpty) {
+      final activeId = FloxExtendedSettingsStore.iptvActivePlaylistId.trim();
+      if (activeId.isNotEmpty && activeId != 'all') {
+        final match = enabled.where((s) => s.id == activeId).firstOrNull;
+        if (match != null) return match;
+      }
+      return enabled.first;
+    }
+    final iptvConn = FloxSettingsStore.connectionById('iptv');
+    if (iptvConn.serverUrl.trim().isNotEmpty) {
+      final hasCreds = iptvConn.username.trim().isNotEmpty &&
+          iptvConn.password.trim().isNotEmpty;
+      return IptvPlaylistSource(
+        id: 'iptv_default',
+        loginType: hasCreds
+            ? IptvSourceLoginType.xtreamLogin
+            : IptvSourceLoginType.fromUrl,
+        name: 'IPTV Portal',
+        serverOrUrl: iptvConn.serverUrl.trim(),
+        username: iptvConn.username.trim(),
+        password: iptvConn.password.trim(),
+        isEnabled: true,
+      );
+    }
+    return null;
+  }
+
   /// Resolves active IPTV playlists from [FloxSettingsStore.iptvSources] OR the
   /// legacy single `'iptv'` service connection so Live TV always stays synced
   /// with Settings.
@@ -1069,9 +1127,11 @@ class FloxIptvDatabase {
         .toList();
     final activeId = FloxExtendedSettingsStore.iptvActivePlaylistId;
     if (FloxExtendedSettingsStore.iptvAutoUpdateMode == 'active_only' &&
-        activeId != 'all' &&
-        sources.any((s) => s.id == activeId)) {
-      sources = sources.where((s) => s.id == activeId).toList();
+        sources.isNotEmpty) {
+      final match = activeId != 'all'
+          ? sources.where((s) => s.id == activeId).firstOrNull
+          : null;
+      sources = [match ?? sources.first];
     }
     if (sources.isEmpty) {
       final iptvConn = FloxSettingsStore.connectionById('iptv');
@@ -1360,6 +1420,7 @@ class FloxIptvDatabase {
         await db.execute(
             'CREATE INDEX idx_history_parent ON watch_history (parent_id, season_num, episode_num)');
         await _createV2Tables(db);
+        await _createV6Tables(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -1374,8 +1435,461 @@ class FloxIptvDatabase {
         if (oldVersion < 5) {
           await _upgradeToV5(db);
         }
+        if (oldVersion < 6) {
+          await _createV6Tables(db);
+        }
       },
     );
+  }
+
+  Future<void> _createV6Tables(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS xtream_live_categories (
+        playlist_id TEXT NOT NULL,
+        category_id TEXT NOT NULL,
+        category_name TEXT NOT NULL,
+        source_name TEXT NOT NULL,
+        sort_index INTEGER NOT NULL DEFAULT 0,
+        channel_count INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (playlist_id, category_id)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_xt_cats_pl ON xtream_live_categories (playlist_id, sort_index)',
+    );
+  }
+
+  ({
+    String base,
+    String user,
+    String pass,
+    String encUser,
+    String encPass,
+  })? _resolveSingleXtreamCreds(IptvPlaylistSource src) {
+    final extracted =
+        FloxIptvIngestionService.extractXtreamCredentials(src.serverOrUrl);
+    final hasExplicitCreds =
+        src.username.trim().isNotEmpty && src.password.trim().isNotEmpty;
+    if (src.loginType != IptvSourceLoginType.xtreamLogin &&
+        !hasExplicitCreds &&
+        extracted == null) {
+      return null;
+    }
+    final san = FloxIptvIngestionService.sanitizeXtreamInputs(
+      serverUrl: extracted != null ? extracted.baseUrl : src.serverOrUrl,
+      username:
+          hasExplicitCreds ? src.username : (extracted?.username ?? ''),
+      password:
+          hasExplicitCreds ? src.password : (extracted?.password ?? ''),
+    );
+    if (san.serverUrl.isEmpty || san.username.isEmpty) return null;
+    return (
+      base: san.serverUrl,
+      user: san.username,
+      pass: san.password,
+      encUser: Uri.encodeComponent(san.username),
+      encPass: Uri.encodeComponent(san.password),
+    );
+  }
+
+  /// Reads cached Xtream live categories immediately from SQLite, falling back
+  /// to the permanent disk cache keyed by stable `playlistId`, or distinct
+  /// groups already stored in `live_channels`.
+  Future<List<({String id, String name, int count})>> getCachedLiveCategories(
+    IptvPlaylistSource src,
+  ) async {
+    final playlistKey = stablePlaylistCacheKey(src);
+    final db = await _getDb();
+    if (db != null) {
+      try {
+        final rows = await db.query(
+          'xtream_live_categories',
+          where: 'playlist_id = ?',
+          whereArgs: [playlistKey],
+          orderBy: 'sort_index ASC',
+        );
+        if (rows.isNotEmpty) {
+          final list = rows
+              .map((r) => (
+                    id: (r['category_id'] ?? '').toString(),
+                    name: (r['category_name'] ?? '').toString(),
+                    count: (r['channel_count'] as num?)?.toInt() ?? 0,
+                  ))
+              .where((c) => c.id.isNotEmpty && c.name.isNotEmpty)
+              .toList();
+          if (list.isNotEmpty) return list;
+        }
+      } catch (_) {}
+    } else {
+      final mem = _memXtreamCategories[playlistKey];
+      if (mem != null && mem.isNotEmpty) {
+        return List.of(mem);
+      }
+    }
+
+    // Persistent disk cache fallback (keyed by stable playlistId).
+    try {
+      final cached = await flox_io.loadPlaylistJsonCache('cats_$playlistKey');
+      final rawCats = cached?['categories'];
+      if (rawCats is List && rawCats.isNotEmpty) {
+        final parsed = <({String id, String name, int count})>[];
+        for (final item in rawCats) {
+          if (item is Map) {
+            final cid = (item['id'] ?? '').toString().trim();
+            final cname = (item['name'] ?? '').toString().trim();
+            final cnt = (item['count'] as num?)?.toInt() ?? 0;
+            if (cid.isNotEmpty && cname.isNotEmpty) {
+              parsed.add((id: cid, name: cname, count: cnt));
+            }
+          }
+        }
+        if (parsed.isNotEmpty) {
+          await _persistLiveCategories(src, playlistKey, parsed);
+          return parsed;
+        }
+      }
+    } catch (_) {}
+
+    return const <({String id, String name, int count})>[];
+  }
+
+  Future<void> _persistLiveCategories(
+    IptvPlaylistSource src,
+    String playlistKey,
+    List<({String id, String name, int count})> categories,
+  ) async {
+    if (categories.isEmpty) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    _memXtreamCategories[playlistKey] = List.of(categories);
+    final db = await _getDb();
+    if (db != null) {
+      try {
+        await db.transaction((txn) async {
+          await txn.delete(
+            'xtream_live_categories',
+            where: 'playlist_id = ?',
+            whereArgs: [playlistKey],
+          );
+          final batch = txn.batch();
+          for (int i = 0; i < categories.length; i++) {
+            final c = categories[i];
+            batch.insert(
+              'xtream_live_categories',
+              {
+                'playlist_id': playlistKey,
+                'category_id': c.id,
+                'category_name': c.name,
+                'source_name': src.name,
+                'sort_index': i,
+                'channel_count': c.count,
+                'updated_at': nowMs,
+              },
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+          await batch.commit(noResult: true);
+        });
+      } catch (_) {}
+    }
+    unawaited(
+      flox_io.savePlaylistJsonCache('cats_$playlistKey', {
+        'playlistId': playlistKey,
+        'sourceName': src.name,
+        'updatedAtMs': nowMs,
+        'categories': [
+          for (final c in categories)
+            {'id': c.id, 'name': c.name, 'count': c.count},
+        ],
+      }),
+    );
+  }
+
+  /// Active-only stale-while-revalidate refresh for `get_live_categories`.
+  /// Never overwrites a non-empty local cache with an empty or failed response.
+  Future<({
+    List<({String id, String name, int count})> categories,
+    String? error,
+    bool usedStaleCache,
+  })> refreshLiveCategoriesLazy(
+    IptvPlaylistSource src, {
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final existing = await getCachedLiveCategories(src);
+    final creds = _resolveSingleXtreamCreds(src);
+    if (creds == null) {
+      return (
+        categories: existing,
+        error: 'Not an Xtream profile',
+        usedStaleCache: existing.isNotEmpty,
+      );
+    }
+
+    final playlistKey = stablePlaylistCacheKey(src);
+    try {
+      final res = await FloxIptvIngestionService.resilientGet(
+        '${creds.base}/player_api.php?username=${creds.encUser}&password=${creds.encPass}&action=get_live_categories',
+        customHeader: src.customHeader,
+        useStreamHeaders: true,
+        timeout: timeout,
+      ).timeout(timeout);
+      if (!FloxIptvIngestionService.isValidJsonResponse(res)) {
+        final err = FloxIptvIngestionService.describeHttpError(res);
+        return (
+          categories: existing,
+          error: err,
+          usedStaleCache: existing.isNotEmpty,
+        );
+      }
+      final list = FloxIptvIngestionService.decodeJsonListStatic(res.bodyBytes);
+      final existingCounts = {for (final c in existing) c.id: c.count};
+      final parsed = <({String id, String name, int count})>[];
+      for (final item in list) {
+        if (item is Map) {
+          final cid = (item['category_id'] ?? '').toString().trim();
+          final cname = (item['category_name'] ?? '').toString().trim();
+          if (cid.isNotEmpty && cname.isNotEmpty) {
+            parsed.add((
+              id: cid,
+              name: cname,
+              count: existingCounts[cid] ?? 0,
+            ));
+          }
+        }
+      }
+      // Never wipe a non-empty local cache with an empty server response.
+      if (parsed.isEmpty) {
+        return (
+          categories: existing,
+          error: existing.isNotEmpty
+              ? 'Server returned 0 categories — keeping cached list'
+              : 'No live categories returned by server',
+          usedStaleCache: existing.isNotEmpty,
+        );
+      }
+      await _persistLiveCategories(src, playlistKey, parsed);
+      src.serverStatus = 'Online';
+      FloxIptvIngestionStore.serverStatus = 'Online';
+      return (categories: parsed, error: null, usedStaleCache: false);
+    } on TimeoutException {
+      return (
+        categories: existing,
+        error: 'Timed out refreshing categories',
+        usedStaleCache: existing.isNotEmpty,
+      );
+    } catch (e) {
+      return (
+        categories: existing,
+        error: 'Refresh error: $e',
+        usedStaleCache: existing.isNotEmpty,
+      );
+    }
+  }
+
+  /// Hydrates cached live channels for one `(playlistId, categoryId)` from
+  /// SQLite or persistent disk cache.
+  Future<List<IptvChannelEntry>> getCachedCategoryStreams(
+    IptvPlaylistSource src, {
+    required String categoryId,
+    required String categoryName,
+  }) async {
+    final existing = await queryLiveChannels(
+      providerName: src.name,
+      group: categoryName,
+      limit: 2000,
+      offset: 0,
+    );
+    if (existing.channels.isNotEmpty) {
+      return existing.channels;
+    }
+
+    final playlistKey = stablePlaylistCacheKey(src);
+    final safeCat = categoryId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    try {
+      final cached =
+          await flox_io.loadPlaylistJsonCache('ch_${playlistKey}__$safeCat');
+      final rawRows = cached?['rows'];
+      if (rawRows is List && rawRows.isNotEmpty) {
+        final rows = rawRows
+            .whereType<Map>()
+            .map((m) => Map<String, Object?>.from(m))
+            .toList();
+        if (rows.isNotEmpty) {
+          await _replaceProviderCategoryRows(
+            sourceName: src.name,
+            groupLower: categoryName.toLowerCase(),
+            rows: rows,
+          );
+          final hydrated = await queryLiveChannels(
+            providerName: src.name,
+            group: categoryName,
+            limit: 2000,
+            offset: 0,
+          );
+          return hydrated.channels;
+        }
+      }
+    } catch (_) {}
+    return const <IptvChannelEntry>[];
+  }
+
+  Future<void> _replaceProviderCategoryRows({
+    required String sourceName,
+    required String groupLower,
+    required List<Map<String, Object?>> rows,
+  }) async {
+    if (rows.isEmpty) return;
+    final db = await _getDb();
+    if (db == null) {
+      _memLive.removeWhere((r) =>
+          (r['source_name'] ?? '').toString() == sourceName &&
+          (r['group_lower'] ?? '').toString() == groupLower);
+      _memLive.addAll(rows);
+      return;
+    }
+    await db.transaction((txn) async {
+      await txn.delete(
+        'live_channels',
+        where: 'source_name = ? AND group_lower = ?',
+        whereArgs: [sourceName, groupLower],
+      );
+      final batch = txn.batch();
+      for (final row in rows) {
+        batch.insert(
+          'live_channels',
+          row,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
+  /// Lazy on-demand fetch for `get_live_streams&category_id=<id>` scoped to a
+  /// single active profile and single category, cached locally by
+  /// `playlistId + categoryId`. Never overwrites non-empty cache on failure or
+  /// empty response.
+  Future<({
+    List<IptvChannelEntry> channels,
+    String? error,
+    bool usedStaleCache,
+  })> fetchCategoryStreamsLazy(
+    IptvPlaylistSource src, {
+    required String categoryId,
+    required String categoryName,
+    bool force = false,
+    Duration timeout = const Duration(seconds: 25),
+  }) async {
+    final existing = await getCachedCategoryStreams(
+      src,
+      categoryId: categoryId,
+      categoryName: categoryName,
+    );
+    if (!force && existing.isNotEmpty) {
+      return (channels: existing, error: null, usedStaleCache: false);
+    }
+
+    final creds = _resolveSingleXtreamCreds(src);
+    if (creds == null) {
+      return (
+        channels: existing,
+        error: 'Not an Xtream profile',
+        usedStaleCache: existing.isNotEmpty,
+      );
+    }
+
+    final playlistKey = stablePlaylistCacheKey(src);
+    final safeCat = categoryId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    final encCat = Uri.encodeComponent(categoryId.trim());
+    final liveExt = FloxIptvIngestionService.effectiveXtreamLiveExtension;
+    try {
+      final res = await FloxIptvIngestionService.resilientGet(
+        '${creds.base}/player_api.php?username=${creds.encUser}&password=${creds.encPass}&action=get_live_streams&category_id=$encCat',
+        customHeader: src.customHeader,
+        useStreamHeaders: true,
+        timeout: timeout,
+      ).timeout(timeout);
+      if (!FloxIptvIngestionService.isValidJsonResponse(res)) {
+        final err = FloxIptvIngestionService.describeHttpError(res);
+        return (
+          channels: existing,
+          error: err,
+          usedStaleCache: existing.isNotEmpty,
+        );
+      }
+      final rows = await compute(_parseXtreamLiveSqlRowsIsolate, <String, Object>{
+        'bytes': res.bodyBytes,
+        'catMap': <String, String>{categoryId.trim(): categoryName.trim()},
+        'sourceLabel': src.name,
+        'base': creds.base,
+        'pathUser': creds.encUser,
+        'pathPass': creds.encPass,
+        'username': creds.user,
+        'password': creds.pass,
+        'liveExt': liveExt,
+        'customHeader': src.customHeader,
+        'startOrder': 0,
+      });
+      // Never wipe a non-empty cache with an empty response.
+      if (rows.isEmpty) {
+        return (
+          channels: existing,
+          error: existing.isNotEmpty
+              ? 'Server returned 0 channels — keeping cached list'
+              : 'No channels found in $categoryName',
+          usedStaleCache: existing.isNotEmpty,
+        );
+      }
+      await _replaceProviderCategoryRows(
+        sourceName: src.name,
+        groupLower: categoryName.trim().toLowerCase(),
+        rows: rows,
+      );
+      final db = await _getDb();
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (db != null) {
+        try {
+          await db.update(
+            'xtream_live_categories',
+            {'channel_count': rows.length, 'updated_at': nowMs},
+            where: 'playlist_id = ? AND category_id = ?',
+            whereArgs: [playlistKey, categoryId.trim()],
+          );
+        } catch (_) {}
+      }
+      unawaited(
+        flox_io.savePlaylistJsonCache('ch_${playlistKey}__$safeCat', {
+          'playlistId': playlistKey,
+          'categoryId': categoryId.trim(),
+          'categoryName': categoryName.trim(),
+          'updatedAtMs': nowMs,
+          'rows': rows,
+        }),
+      );
+      src.serverStatus = 'Online';
+      src.lastUpdatedAt = DateTime.now().toIso8601String();
+      FloxIptvIngestionStore.serverStatus = 'Online';
+      final refreshed = await queryLiveChannels(
+        providerName: src.name,
+        group: categoryName,
+        limit: 2000,
+        offset: 0,
+      );
+      revision.value++;
+      return (channels: refreshed.channels, error: null, usedStaleCache: false);
+    } on TimeoutException {
+      return (
+        channels: existing,
+        error: 'Timed out loading $categoryName',
+        usedStaleCache: existing.isNotEmpty,
+      );
+    } catch (e) {
+      return (
+        channels: existing,
+        error: 'Load error: $e',
+        usedStaleCache: existing.isNotEmpty,
+      );
+    }
   }
 
   Future<void> _upgradeToV3(DatabaseExecutor db) async {
@@ -1842,12 +2356,17 @@ class FloxIptvDatabase {
                   'customHeader': src.customHeader,
                   'startOrder': liveTotal,
                 });
-                await _batchReplaceProviderTable('live_channels', src.name, rows);
-                liveTotal += rows.length;
-                src.tvCount = rows.length;
-                src.serverStatus = 'Online';
-                src.lastUpdatedAt = DateTime.now().toIso8601String();
-                revision.value++;
+                if (rows.isNotEmpty) {
+                  await _batchReplaceProviderTable(
+                      'live_channels', src.name, rows);
+                  liveTotal += rows.length;
+                  src.tvCount = rows.length;
+                  src.serverStatus = 'Online';
+                  src.lastUpdatedAt = DateTime.now().toIso8601String();
+                  revision.value++;
+                } else {
+                  errors.add('${src.name} Live returned 0 channels (cache kept)');
+                }
               } else {
                 errors.add(
                   '${src.name} Live ${FloxIptvIngestionService.describeHttpError(res)}',
@@ -1880,12 +2399,17 @@ class FloxIptvDatabase {
                 'customHeader': src.customHeader,
                 'startOrder': liveTotal,
               });
-              await _batchReplaceProviderTable('live_channels', src.name, rows);
-              liveTotal += rows.length;
-              src.tvCount = rows.length;
-              src.serverStatus = 'Online';
-              src.lastUpdatedAt = DateTime.now().toIso8601String();
-              revision.value++;
+              if (rows.isNotEmpty) {
+                await _batchReplaceProviderTable(
+                    'live_channels', src.name, rows);
+                liveTotal += rows.length;
+                src.tvCount = rows.length;
+                src.serverStatus = 'Online';
+                src.lastUpdatedAt = DateTime.now().toIso8601String();
+                revision.value++;
+              } else {
+                errors.add('${src.name} M3U returned 0 channels (cache kept)');
+              }
             }
           } on TimeoutException {
             errors.add('${src.name} M3U timed out (${timeout.inSeconds}s)');
@@ -2264,23 +2788,27 @@ class FloxIptvDatabase {
               wasCancelled = true;
               break;
             }
-            for (final r in rows) {
-              final eid = (r['epg_channel_id'] ?? '').toString().trim().toLowerCase();
-              if (eid.isNotEmpty) allLiveChannelIds.add(eid);
+            if (rows.isNotEmpty) {
+              for (final r in rows) {
+                final eid = (r['epg_channel_id'] ?? '').toString().trim().toLowerCase();
+                if (eid.isNotEmpty) allLiveChannelIds.add(eid);
+              }
+              await _batchReplaceProviderTable('live_channels', xt.src.name, rows);
+              liveTotal += rows.length;
+              xt.src.tvCount = rows.length;
+              xt.src.serverStatus = 'Online';
+              xt.src.lastUpdatedAt = DateTime.now().toIso8601String();
+              emitProgress(
+                phase: 'Loaded ${rows.length} Live TV (${xt.src.name})',
+                processed: liveTotal + vodTotal + seriesTotal,
+                sourceName: xt.src.name,
+                fraction: 0.35,
+                stepIndex: 2,
+              );
+              revision.value++;
+            } else {
+              errors.add('${xt.src.name} Live returned 0 channels (cache kept)');
             }
-            await _batchReplaceProviderTable('live_channels', xt.src.name, rows);
-            liveTotal += rows.length;
-            xt.src.tvCount = rows.length;
-            xt.src.serverStatus = 'Online';
-            xt.src.lastUpdatedAt = DateTime.now().toIso8601String();
-            emitProgress(
-              phase: 'Loaded ${rows.length} Live TV (${xt.src.name})',
-              processed: liveTotal + vodTotal + seriesTotal,
-              sourceName: xt.src.name,
-              fraction: 0.35,
-              stepIndex: 2,
-            );
-            revision.value++;
           } else {
             final err = FloxIptvIngestionService.describeHttpError(res);
             errors.add('${xt.src.name} Live $err');
@@ -2329,22 +2857,26 @@ class FloxIptvDatabase {
               wasCancelled = true;
               break;
             }
-            for (final r in rows) {
-              final eid = (r['epg_channel_id'] ?? '').toString().trim().toLowerCase();
-              if (eid.isNotEmpty) allLiveChannelIds.add(eid);
+            if (rows.isNotEmpty) {
+              for (final r in rows) {
+                final eid = (r['epg_channel_id'] ?? '').toString().trim().toLowerCase();
+                if (eid.isNotEmpty) allLiveChannelIds.add(eid);
+              }
+              await _batchReplaceProviderTable('live_channels', src.name, rows);
+              liveTotal += rows.length;
+              src.tvCount = rows.length;
+              src.serverStatus = 'Online';
+              src.lastUpdatedAt = DateTime.now().toIso8601String();
+              emitProgress(
+                phase: 'Loaded ${rows.length} M3U channels (${src.name})',
+                processed: liveTotal + vodTotal + seriesTotal,
+                sourceName: src.name,
+                fraction: 0.4,
+              );
+              revision.value++;
+            } else {
+              errors.add('${src.name} M3U returned 0 channels (cache kept)');
             }
-            await _batchReplaceProviderTable('live_channels', src.name, rows);
-            liveTotal += rows.length;
-            src.tvCount = rows.length;
-            src.serverStatus = 'Online';
-            src.lastUpdatedAt = DateTime.now().toIso8601String();
-            emitProgress(
-              phase: 'Loaded ${rows.length} M3U channels (${src.name})',
-              processed: liveTotal + vodTotal + seriesTotal,
-              sourceName: src.name,
-              fraction: 0.4,
-            );
-            revision.value++;
           } else {
             final err = FloxIptvIngestionService.describeHttpError(res);
             errors.add('${src.name} M3U $err');

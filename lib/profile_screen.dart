@@ -1106,21 +1106,10 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
     ParentalControlService.instance.setAdultUnlocked(allowAdult);
     FloxIptvIngestionStore.hydrateFromSources(FloxSettingsStore.iptvSources);
     unawaited(FloxIptvIngestionStore.loadCachedIntoStoreIfNeeded(profile.id));
-
-    final gate = FloxIptvDatabase.instance.evaluatePostProfileSyncGate();
-    if (gate.mode == 'no_playlist' || gate.mode == 'up_to_date') {
-      return;
-    }
-    if (gate.targetSources.isNotEmpty) {
-      unawaited(
-        FloxIptvDatabase.instance.syncConfiguredSources(
-          includeEpg: true,
-          force: false,
-          onlySourceIds: [for (final p in gate.targetSources) p.id],
-          silentBackground: true,
-        ),
-      );
-    }
+    // Active-only lazy Xtream loading: do NOT eagerly sync idle profiles or
+    // run full playlist downloads in the background on startup (low RAM on TV).
+    // Live TV hydrates local cache instantly and refreshes only the active
+    // profile's categories on demand when opened.
   }
 
   void _navigateToProfileHome(FloxProfile profile, bool allowAdult) {

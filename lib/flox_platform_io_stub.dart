@@ -80,6 +80,14 @@ class FloxPointerInterceptor extends StatelessWidget {
   }
 }
 
+Future<void> savePlaylistJsonCache(
+  String cacheKey,
+  Map<String, dynamic> payload,
+) async {}
+
+Future<Map<String, dynamic>?> loadPlaylistJsonCache(String cacheKey) async =>
+    null;
+
 Future<void> saveGzipJsonCache(
   String pid,
   List<Map<String, dynamic>> rawMaps,

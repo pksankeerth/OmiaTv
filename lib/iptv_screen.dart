@@ -12,6 +12,7 @@ import 'services/flox_nav_shell.dart';
 import 'services/sports_channel_matcher.dart';
 import 'services/sports_stream_verifier.dart';
 import 'services/verified_sports_match_store.dart';
+import 'settings_screen.dart';
 import 'settings_theme_store.dart';
 import 'tv_focus.dart';
 import 'widgets/flox_channel_action_row.dart';
@@ -161,7 +162,12 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   String _searchQuery = '';
   DateTime? _lastFullscreenReturnedAt;
 
-  // Paginated SQLite data
+  // Paginated SQLite & active-only lazy Xtream cache data
+  IptvPlaylistSource? _activeProfile;
+  List<({String id, String name, int count})> _lazyCategories = const [];
+  bool _loadingLazyCategory = false;
+  bool _refreshingLazyCategories = false;
+  int _lazyLoadGen = 0;
   List<({String providerName, int count})> _providers = const [];
   List<FloxGroupCount> _groups = const [];
   List<IptvChannelEntry> _channels = const [];
@@ -354,15 +360,199 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
 
   bool get _hasPopulatedLocalCache {
     if (_channels.isNotEmpty || _totalChannels > 0) return true;
+    if (_lazyCategories.isNotEmpty) return true;
     final totalLoadedChannels =
         _providers.fold<int>(0, (sum, p) => sum + p.count);
     return totalLoadedChannels > 0 || FloxIptvIngestionStore.hasCachedChannels;
   }
 
+  void _showSubtleToast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFF131C2B),
+          duration: const Duration(seconds: 3),
+          margin: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(color: _accentCyan.withValues(alpha: 0.35)),
+          ),
+          content: Text(
+            message,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      );
+  }
+
+  String? _categoryIdForName(String name) {
+    final target = name.trim().toLowerCase();
+    if (target.isEmpty || target == 'all') return null;
+    for (final c in _lazyCategories) {
+      if (c.name.trim().toLowerCase() == target) return c.id;
+    }
+    return null;
+  }
+
+  Future<void> _revalidateActiveProfileCategories(
+    IptvPlaylistSource profile, {
+    bool fetchFirstIfEmpty = false,
+    bool userInitiated = false,
+  }) async {
+    if (!FloxIptvDatabase.isXtreamSource(profile)) return;
+    final myGen = _lazyLoadGen;
+    if (mounted) setState(() => _refreshingLazyCategories = true);
+    try {
+      final res = await _db.refreshLiveCategoriesLazy(profile);
+      if (!mounted || myGen != _lazyLoadGen) return;
+      if (res.categories.isNotEmpty) {
+        setState(() {
+          _lazyCategories = res.categories;
+        });
+      }
+      if (res.error != null && res.error!.isNotEmpty) {
+        if (res.usedStaleCache || _hasPopulatedLocalCache) {
+          _showSubtleToast('Showing cached list • ${res.error}');
+        } else if (userInitiated) {
+          _showSubtleToast(res.error!);
+        }
+      } else if (userInitiated && res.categories.isNotEmpty) {
+        _showSubtleToast(
+          'Updated ${res.categories.length} categories (${profile.name})',
+        );
+      }
+
+      if (fetchFirstIfEmpty &&
+          _channels.isEmpty &&
+          !_favoritesOnly &&
+          !_sportsOnly &&
+          !_verifiedOnly &&
+          _searchQuery.isEmpty &&
+          res.categories.isNotEmpty) {
+        final targetCat = _selectedGroup != 'All'
+            ? res.categories.firstWhere(
+                (c) =>
+                    c.name.trim().toLowerCase() ==
+                    _selectedGroup.trim().toLowerCase(),
+                orElse: () => res.categories.first,
+              )
+            : res.categories.first;
+        if (mounted && myGen == _lazyLoadGen) {
+          setState(() => _selectedGroup = targetCat.name);
+        }
+        await _loadLazyCategoryStreams(
+          profile,
+          categoryId: targetCat.id,
+          categoryName: targetCat.name,
+          force: userInitiated,
+        );
+      } else if (userInitiated &&
+          _selectedGroup != 'All' &&
+          !_favoritesOnly &&
+          !_sportsOnly) {
+        final cid = _categoryIdForName(_selectedGroup);
+        if (cid != null) {
+          await _loadLazyCategoryStreams(
+            profile,
+            categoryId: cid,
+            categoryName: _selectedGroup,
+            force: true,
+          );
+        }
+      }
+    } finally {
+      if (mounted && myGen == _lazyLoadGen) {
+        setState(() => _refreshingLazyCategories = false);
+      }
+    }
+  }
+
+  Future<void> _loadLazyCategoryStreams(
+    IptvPlaylistSource profile, {
+    required String categoryId,
+    required String categoryName,
+    bool force = false,
+  }) async {
+    final myGen = _lazyLoadGen;
+    // Immediately hydrate any cached streams for this playlistId + categoryId.
+    final cached = await _db.getCachedCategoryStreams(
+      profile,
+      categoryId: categoryId,
+      categoryName: categoryName,
+    );
+    if (!mounted || myGen != _lazyLoadGen) return;
+    if (cached.isNotEmpty) {
+      setState(() {
+        _channels = cached;
+        _totalChannels = cached.length;
+        _suppressedLogoUrls =
+            _IptvChannelLogoHelper.computeSuppressedLogoUrls(_channels);
+        _loadingChannels = false;
+        _focusedChannel = cached.first;
+      });
+    }
+    if (!force && cached.isNotEmpty) return;
+
+    if (mounted) setState(() => _loadingLazyCategory = true);
+    try {
+      final res = await _db.fetchCategoryStreamsLazy(
+        profile,
+        categoryId: categoryId,
+        categoryName: categoryName,
+        force: force,
+      );
+      if (!mounted || myGen != _lazyLoadGen) return;
+      if (res.channels.isNotEmpty) {
+        setState(() {
+          _channels = res.channels;
+          _totalChannels = res.channels.length;
+          _suppressedLogoUrls =
+              _IptvChannelLogoHelper.computeSuppressedLogoUrls(_channels);
+          _loadingChannels = false;
+          _focusedChannel = res.channels.first;
+        });
+      }
+      if (res.error != null && res.error!.isNotEmpty) {
+        if (res.usedStaleCache || res.channels.isNotEmpty) {
+          _showSubtleToast('Showing cached channels • ${res.error}');
+        } else {
+          _showSubtleToast(res.error!);
+        }
+      }
+    } finally {
+      if (mounted && myGen == _lazyLoadGen) {
+        setState(() => _loadingLazyCategory = false);
+      }
+    }
+  }
+
   void _startManualPlaylistRefresh() {
-    if (_isSyncRequestInFlight ||
+    if (_refreshingLazyCategories ||
+        _loadingLazyCategory ||
+        _isSyncRequestInFlight ||
         _db.isSyncing.value ||
         FloxIptvIngestionService.isRefreshing) {
+      return;
+    }
+    final activeProf = _activeProfile ?? _db.resolveActiveLiveProfile();
+    if (activeProf != null && FloxIptvDatabase.isXtreamSource(activeProf)) {
+      _activeProfile = activeProf;
+      unawaited(
+        _revalidateActiveProfileCategories(
+          activeProf,
+          fetchFirstIfEmpty: _channels.isEmpty,
+          userInitiated: true,
+        ),
+      );
       return;
     }
     _isSyncRequestInFlight = true;
@@ -379,6 +569,9 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       _db
           .syncActivePlaylistToSqlite(force: true)
           .catchError((Object _) {
+        if (mounted && _hasPopulatedLocalCache) {
+          _showSubtleToast('Showing cached playlist • Refresh failed');
+        }
         return (
           liveCount: _totalChannels,
           vodCount: 0,
@@ -401,13 +594,18 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
 
   void _stopActiveSync() {
     _isSyncRequestInFlight = false;
+    _lazyLoadGen++;
     if (mounted) {
       setState(() {
         _userInitiatedSync = false;
+        _refreshingLazyCategories = false;
+        _loadingLazyCategory = false;
         _syncBannerDismissed = true;
       });
     } else {
       _userInitiatedSync = false;
+      _refreshingLazyCategories = false;
+      _loadingLazyCategory = false;
       _syncBannerDismissed = true;
     }
     try {
@@ -438,6 +636,17 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   }
 
   Future<void> _bootstrapData() async {
+    // Active-only lazy Xtream loading: connect ONLY to the active/primary
+    // profile and NEVER eagerly sync idle backup usernames on open.
+    _activeProfile = _db.resolveActiveLiveProfile();
+    if (_activeProfile != null) {
+      _selectedProvider = _activeProfile!.name;
+      final cachedCats = await _db.getCachedLiveCategories(_activeProfile!);
+      if (mounted && cachedCats.isNotEmpty) {
+        _lazyCategories = cachedCats;
+      }
+    }
+
     var counts = await _db.getCounts();
     if (counts.live == 0) {
       if (FloxIptvIngestionStore.entries.isEmpty) {
@@ -451,8 +660,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       }
     }
 
-    // Open straight into cached Live TV immediately with zero automatic re-sync
-    // or blocking XMLTV parsing overlay on mount.
+    // Open straight into cached Live TV immediately with zero blocking sync.
     await _reloadGroupsAndChannels(resetScroll: true);
 
     if (!mounted) return;
@@ -465,6 +673,19 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
           FloxIptvIngestionStore.defaultCacheFreshnessWindow,
         )) {
       _stopActiveSync();
+    }
+
+    // Stale-while-revalidate ONLY `get_live_categories` for the active profile
+    // in the background (never wiping cached channels/categories on failure).
+    if (_activeProfile != null &&
+        FloxIptvDatabase.isXtreamSource(_activeProfile!)) {
+      unawaited(
+        _revalidateActiveProfileCategories(
+          _activeProfile!,
+          fetchFirstIfEmpty: _channels.isEmpty,
+          userInitiated: false,
+        ),
+      );
     }
 
     if (widget.initialChannel != null && mounted) {
@@ -538,7 +759,11 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
 
     setState(() {
       _providers = provs;
+      final isConfiguredProfile = _selectedProvider == _activeProfile?.name ||
+          FloxSettingsStore.iptvSources
+              .any((s) => s.isEnabled && s.name == _selectedProvider);
       if (_selectedProvider != 'All' &&
+          !isConfiguredProfile &&
           !provs.any((p) => p.providerName == _selectedProvider)) {
         _selectedProvider = 'All';
       }
@@ -890,31 +1115,121 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     );
   }
 
+  /// Active-profile switcher (1–2 D-pad clicks): lists ALL enabled saved
+  /// IPTV profiles (including backup usernames sharing the same server) even
+  /// before their channels are downloaded lazily.
   Future<void> _openProviderPicker() async {
-    final allTotal =
-        _providers.fold<int>(0, (sum, p) => sum + p.count);
-    final options = <FloxTvOption<String>>[
-      FloxTvOption<String>(
-        value: 'All',
-        label: 'All Providers ($allTotal)',
-        subtitle: 'Show channels from every synced IPTV playlist',
-      ),
-      for (final p in _providers)
+    final enabledSources = FloxSettingsStore.iptvSources
+        .where((s) => s.isEnabled && s.serverOrUrl.trim().isNotEmpty)
+        .toList();
+    final countsByName = <String, int>{
+      for (final p in _providers) p.providerName: p.count,
+    };
+    final options = <FloxTvOption<String>>[];
+
+    if (enabledSources.isNotEmpty) {
+      for (final s in enabledSources) {
+        final cachedCnt = countsByName[s.name] ?? 0;
+        final userHint =
+            s.username.trim().isNotEmpty ? 'User: ${s.username.trim()}' : s.loginTypeLabel;
+        final isActive = _activeProfile?.id == s.id;
+        options.add(
+          FloxTvOption<String>(
+            value: 'pl:${s.id}',
+            label: isActive
+                ? '${s.name} (Active)${cachedCnt > 0 ? ' • $cachedCnt' : ''}'
+                : '${s.name}${cachedCnt > 0 ? ' • $cachedCnt' : ''}',
+            subtitle: cachedCnt > 0
+                ? '$userHint • $cachedCnt cached channels'
+                : '$userHint • Loads categories on demand',
+          ),
+        );
+      }
+    }
+
+    // Include any synced legacy provider names not already listed.
+    for (final p in _providers) {
+      if (enabledSources.any((s) => s.name == p.providerName)) continue;
+      options.add(
         FloxTvOption<String>(
-          value: p.providerName,
+          value: 'legacy:${p.providerName}',
           label: '${p.providerName} (${p.count})',
-          subtitle: 'Filter Live TV & Groups to ${p.providerName}',
+          subtitle: '${p.count} cached channels',
         ),
-    ];
+      );
+    }
+
+    if (_providers.length > 1) {
+      final allTotal = _providers.fold<int>(0, (sum, p) => sum + p.count);
+      options.add(
+        FloxTvOption<String>(
+          value: 'All',
+          label: 'All Synced ($allTotal)',
+          subtitle: 'Combine channels already cached across profiles',
+        ),
+      );
+    }
+
+    final currentKey = _selectedProvider == 'All'
+        ? 'All'
+        : (_activeProfile != null &&
+                enabledSources.any((s) => s.id == _activeProfile!.id)
+            ? 'pl:${_activeProfile!.id}'
+            : 'legacy:$_selectedProvider');
+
     final chosen = await showFloxTvPickerModal<String>(
       context: context,
-      title: 'Select IPTV Provider',
-      currentValue: _selectedProvider,
+      title: 'Switch IPTV Profile',
+      currentValue: currentKey,
       options: options,
     );
-    if (chosen != null && chosen != _selectedProvider && mounted) {
+    if (chosen == null || chosen == currentKey || !mounted) return;
+
+    _lazyLoadGen++;
+    if (chosen == 'All') {
       setState(() {
-        _selectedProvider = chosen;
+        _selectedProvider = 'All';
+        _selectedGroup = 'All';
+      });
+      await _reloadGroupsAndChannels(resetScroll: true);
+      return;
+    }
+
+    if (chosen.startsWith('pl:')) {
+      final targetId = chosen.substring(3);
+      final target =
+          enabledSources.where((s) => s.id == targetId).firstOrNull;
+      if (target == null) return;
+      FloxExtendedSettingsStore.iptvActivePlaylistId = target.id;
+      unawaited(FloxProfileStorage.saveExtendedSettings());
+      final cachedCats = await _db.getCachedLiveCategories(target);
+      if (!mounted) return;
+      setState(() {
+        _activeProfile = target;
+        _selectedProvider = target.name;
+        _selectedGroup = 'All';
+        _favoritesOnly = false;
+        _sportsOnly = false;
+        _lazyCategories = cachedCats;
+        _loadingChannels = true;
+      });
+      await _reloadGroupsAndChannels(resetScroll: true);
+      if (FloxIptvDatabase.isXtreamSource(target)) {
+        unawaited(
+          _revalidateActiveProfileCategories(
+            target,
+            fetchFirstIfEmpty: _channels.isEmpty,
+            userInitiated: false,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (chosen.startsWith('legacy:')) {
+      final name = chosen.substring(7);
+      setState(() {
+        _selectedProvider = name;
         _selectedGroup = 'All';
       });
       await _reloadGroupsAndChannels(resetScroll: true);
@@ -961,13 +1276,17 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       returnFocusNode: _categoryChipFocus,
       builder: (dialogCtx) => StatefulBuilder(
         builder: (ctx, setModalState) {
+          final seenLower = <String>{};
           final options = <FloxFilterBoxOption<String>>[
             const FloxFilterBoxOption<String>(
               value: 'All',
               label: 'All Categories / Groups',
-              subtitle: 'Show all live channels in the selected provider & country',
+              subtitle: 'Show all cached live channels in the active profile',
             ),
-            for (final g in currentGroups)
+          ];
+          for (final g in currentGroups) {
+            seenLower.add(g.name.trim().toLowerCase());
+            options.add(
               FloxFilterBoxOption<String>(
                 value: g.name,
                 label: '${g.name} (${g.count})',
@@ -988,7 +1307,19 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                   }
                 },
               ),
-          ];
+            );
+          }
+          // Append any lazy Xtream categories not yet downloaded into SQLite.
+          for (final lc in _lazyCategories) {
+            if (!seenLower.add(lc.name.trim().toLowerCase())) continue;
+            options.add(
+              FloxFilterBoxOption<String>(
+                value: lc.name,
+                label: lc.count > 0 ? '${lc.name} (${lc.count})' : lc.name,
+                subtitle: 'Select to load channels on demand',
+              ),
+            );
+          }
           return FloxFilterBoxDialog<String>(
             title: 'Select Category / Group',
             headerHint: 'OK SELECT • HOLD OK PIN',
@@ -1000,12 +1331,26 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       ),
     );
     if (chosen != null && mounted) {
+      _lazyLoadGen++;
       setState(() {
         _favoritesOnly = false;
         _sportsOnly = false;
         _selectedGroup = chosen;
       });
-      await _reloadGroupsAndChannels(resetScroll: true);
+      final activeProf = _activeProfile;
+      final catId = chosen != 'All' ? _categoryIdForName(chosen) : null;
+      if (activeProf != null &&
+          catId != null &&
+          FloxIptvDatabase.isXtreamSource(activeProf)) {
+        await _loadLazyCategoryStreams(
+          activeProf,
+          categoryId: catId,
+          categoryName: chosen,
+          force: false,
+        );
+      } else {
+        await _reloadGroupsAndChannels(resetScroll: true);
+      }
     }
   }
 
@@ -1020,8 +1365,10 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                 .firstOrNull ??
             _totalChannels;
     final providerPillLabel = _selectedProvider == 'All'
-        ? 'Provider: All ($allProviderTotal)'
-        : '$_selectedProvider ($activeProviderCount)';
+        ? 'Profile: All ($allProviderTotal)'
+        : activeProviderCount > 0
+            ? 'Profile: $_selectedProvider ($activeProviderCount)'
+            : 'Profile: $_selectedProvider';
     final groupPillLabel = _selectedGroup == 'All'
         ? 'Category: All'
         : _selectedGroup;
@@ -1110,10 +1457,12 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
               ValueListenableBuilder<bool>(
                 valueListenable: _db.isSyncing,
                 builder: (context, syncing, _) {
-                  final activeSync = syncing &&
-                      !_syncBannerDismissed &&
-                      !FloxIptvIngestionStore.stopRequested &&
-                      (_userInitiatedSync || !_hasPopulatedLocalCache);
+                  final activeSync = _refreshingLazyCategories ||
+                      _loadingLazyCategory ||
+                      (syncing &&
+                          !_syncBannerDismissed &&
+                          !FloxIptvIngestionStore.stopRequested &&
+                          (_userInitiatedSync || !_hasPopulatedLocalCache));
                   return _LiveChipPill(
                     focusNode: _syncFocusNode,
                     icon: activeSync ? Icons.sync : Icons.refresh,
@@ -1406,19 +1755,36 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
           builder: (context, progress, _) {
             final banner = _buildNonBlockingSyncBanner(progress, syncing);
 
-            if (_loadingChannels && _channels.isEmpty) {
+            if ((_loadingChannels || _loadingLazyCategory) &&
+                _channels.isEmpty) {
               return Column(
                 children: [
                   banner,
-                  const Expanded(
+                  Expanded(
                     child: Center(
-                      child: SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.2,
-                          color: _accentCyan,
-                        ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: _accentCyan,
+                            ),
+                          ),
+                          if (_loadingLazyCategory) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              'Loading $_activeCategoryHeading…',
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   ),
@@ -1429,6 +1795,8 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
             if (_channels.isEmpty) {
               final totalLoadedChannels =
                   _providers.fold<int>(0, (sum, p) => sum + p.count);
+              final isBusyLoading =
+                  syncing || _refreshingLazyCategories || _loadingLazyCategory;
               return Column(
                 children: [
                   banner,
@@ -1443,9 +1811,11 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                                 size: 46, color: Colors.white24),
                             const SizedBox(height: 12),
                             Text(
-                              syncing
-                                  ? 'Indexing playlist in background...'
-                                  : 'No channels found in $_activeCategoryHeading',
+                              isBusyLoading
+                                  ? 'Loading categories for ${_activeProfile?.name ?? 'active profile'}…'
+                                  : (_lazyCategories.isNotEmpty
+                                      ? 'Select a category (${_lazyCategories.length} cached)'
+                                      : 'No channels found in $_activeCategoryHeading'),
                               textAlign: TextAlign.center,
                               style: const TextStyle(
                                 color: Colors.white70,
@@ -1453,9 +1823,16 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
-                            if (!syncing) ...[
+                            if (!isBusyLoading) ...[
                               const SizedBox(height: 12),
-                              if (totalLoadedChannels > 0)
+                              if (_lazyCategories.isNotEmpty)
+                                _LiveChipPill(
+                                  icon: Icons.category_outlined,
+                                  label: 'Pick a Category',
+                                  selected: true,
+                                  onPressed: _openGroupPicker,
+                                )
+                              else if (totalLoadedChannels > 0)
                                 _LiveChipPill(
                                   icon: Icons.filter_alt_off_rounded,
                                   label: 'Clear Filters',

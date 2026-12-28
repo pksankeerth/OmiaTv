@@ -405,12 +405,104 @@ class FloxPointerInterceptor extends StatelessWidget {
   Widget build(BuildContext context) => child;
 }
 
+Future<String> _resolvePersistentIptvCacheDir() async {
+  final sep = Platform.pathSeparator;
+  try {
+    if (Platform.isAndroid) {
+      try {
+        final filesDir =
+            await _floxSystemChannel.invokeMethod<String>('getFilesDir');
+        if (filesDir != null && filesDir.trim().isNotEmpty) {
+          final dir = Directory('${filesDir.trim()}${sep}flox_iptv_cache');
+          if (!dir.existsSync()) dir.createSync(recursive: true);
+          return dir.path;
+        }
+      } catch (_) {}
+      try {
+        final extDir = await _floxSystemChannel.invokeMethod<String>(
+          'getExternalFilesDir',
+        );
+        if (extDir != null && extDir.trim().isNotEmpty) {
+          final dir = Directory('${extDir.trim()}${sep}flox_iptv_cache');
+          if (!dir.existsSync()) dir.createSync(recursive: true);
+          return dir.path;
+        }
+      } catch (_) {}
+    } else if (Platform.isWindows) {
+      final home = Platform.environment['USERPROFILE'] ?? '';
+      if (home.trim().isNotEmpty) {
+        final dir = Directory('${home.trim()}${sep}.flox_cache');
+        if (!dir.existsSync()) dir.createSync(recursive: true);
+        return dir.path;
+      }
+    } else {
+      final home = Platform.environment['HOME'] ?? '';
+      if (home.trim().isNotEmpty) {
+        final dir = Directory('${home.trim()}${sep}.flox_cache');
+        if (!dir.existsSync()) dir.createSync(recursive: true);
+        return dir.path;
+      }
+    }
+  } catch (_) {}
+  final fallback = Directory('${Directory.systemTemp.path}${sep}flox_iptv_cache');
+  try {
+    if (!fallback.existsSync()) fallback.createSync(recursive: true);
+  } catch (_) {}
+  return fallback.path;
+}
+
+String _sanitizeCacheKey(String raw) {
+  final cleaned = raw.trim().replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+  return cleaned.isEmpty ? 'default' : cleaned;
+}
+
+/// Persists a single JSON object (e.g. Xtream categories or per-category
+/// live streams keyed by stable `playlistId` / `playlistId__categoryId`) to
+/// permanent app storage so app version bumps never wipe cached playlists.
+Future<void> savePlaylistJsonCache(
+  String cacheKey,
+  Map<String, dynamic> payload,
+) async {
+  try {
+    final dirPath = await _resolvePersistentIptvCacheDir();
+    final sep = Platform.pathSeparator;
+    final path = '$dirPath${sep}flox_pl_${_sanitizeCacheKey(cacheKey)}.json.gz';
+    await Isolate.run(() {
+      final tmpFile = File('$path.tmp');
+      final encoded = gzip.encode(utf8.encode(jsonEncode(payload)));
+      tmpFile.writeAsBytesSync(encoded, flush: true);
+      tmpFile.renameSync(path);
+    });
+  } catch (_) {}
+}
+
+/// Loads a persisted JSON object previously saved via [savePlaylistJsonCache].
+Future<Map<String, dynamic>?> loadPlaylistJsonCache(String cacheKey) async {
+  try {
+    final dirPath = await _resolvePersistentIptvCacheDir();
+    final sep = Platform.pathSeparator;
+    final file = File('$dirPath${sep}flox_pl_${_sanitizeCacheKey(cacheKey)}.json.gz');
+    if (!await file.exists()) return null;
+    return await Isolate.run(() {
+      final bytes = file.readAsBytesSync();
+      final text = utf8.decode(gzip.decode(bytes), allowMalformed: true);
+      final decoded = jsonDecode(text);
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      return null;
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
 Future<void> saveGzipJsonCache(
   String pid,
   List<Map<String, dynamic>> rawMaps,
 ) async {
   try {
-    final path = '${Directory.systemTemp.path}/flox_iptv_cache_$pid.json.gz';
+    final dirPath = await _resolvePersistentIptvCacheDir();
+    final sep = Platform.pathSeparator;
+    final path = '$dirPath${sep}flox_iptv_cache_${_sanitizeCacheKey(pid)}.json.gz';
     await Isolate.run(() {
       final tmpFile = File('$path.tmp');
       final sink = gzip.encoder.startChunkedConversion(
@@ -450,8 +542,13 @@ class _FileByteSink implements Sink<List<int>> {
 
 Future<List<Map<String, dynamic>>> loadGzipJsonCache(String pid) async {
   try {
-    final file =
-        File('${Directory.systemTemp.path}/flox_iptv_cache_$pid.json.gz');
+    final dirPath = await _resolvePersistentIptvCacheDir();
+    final sep = Platform.pathSeparator;
+    var file = File('$dirPath${sep}flox_iptv_cache_${_sanitizeCacheKey(pid)}.json.gz');
+    if (!await file.exists()) {
+      // Legacy temp-dir fallback for seamless migration across version bumps.
+      file = File('${Directory.systemTemp.path}/flox_iptv_cache_$pid.json.gz');
+    }
     if (!await file.exists()) return const <Map<String, dynamic>>[];
     return await Isolate.run(() async {
       final out = <Map<String, dynamic>>[];

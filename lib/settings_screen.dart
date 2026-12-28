@@ -5660,14 +5660,19 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
 
     final extracted =
         FloxIptvIngestionService.extractXtreamCredentials(cleanServerOrUrl);
+    final resolvedUser = sanitized.username.isNotEmpty
+        ? sanitized.username
+        : (extracted?.username ?? '');
+    final safeUserSlug =
+        resolvedUser.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
     final newSource = IptvPlaylistSource(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
+      id: safeUserSlug.isNotEmpty
+          ? '${DateTime.now().microsecondsSinceEpoch}_$safeUserSlug'
+          : DateTime.now().microsecondsSinceEpoch.toString(),
       loginType: _selectedLoginType,
       name: defaultName,
       serverOrUrl: cleanServerOrUrl,
-      username: sanitized.username.isNotEmpty
-          ? sanitized.username
-          : (extracted?.username ?? ''),
+      username: resolvedUser,
       password: sanitized.password.isNotEmpty
           ? sanitized.password
           : (extracted?.password ?? ''),
@@ -5717,6 +5722,26 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
         ),
       ),
     );
+  }
+
+  void _prefillAnotherUsername(IptvPlaylistSource src) {
+    final sameServerCount = FloxSettingsStore.iptvSources
+        .where((s) =>
+            s.serverOrUrl.trim().toLowerCase() ==
+            src.serverOrUrl.trim().toLowerCase())
+        .length;
+    setState(() {
+      _selectedLoginType = IptvSourceLoginType.xtreamLogin;
+      _nameCtrl.text = '${src.name} (${sameServerCount + 1})';
+      _urlOrServerCtrl.text = src.serverOrUrl;
+      _userCtrl.clear();
+      _passCtrl.text = src.password;
+      _headerCtrl.text = src.customHeader;
+      _epgCtrl.text = src.epgUrl;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      safeRequestFocus(_userFocus, isMounted: () => mounted);
+    });
   }
 
   Future<void> _removePlaylistSource(IptvPlaylistSource src) async {
@@ -6017,48 +6042,113 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
                                     ),
                                   ],
                                   const SizedBox(height: 8),
-                                  FloxTvFocusable(
-                                    borderRadius: BorderRadius.circular(8),
-                                    onTap: () => _removePlaylistSource(src),
-                                    builder: (context, focused) => Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 6,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: focused
-                                            ? const Color(0xFFEF4444)
-                                            : const Color(0xFF7F1D1D)
-                                                .withValues(alpha: 0.45),
-                                        borderRadius: BorderRadius.circular(8),
-                                        border: Border.all(
-                                          color: focused
-                                              ? Colors.white
-                                              : const Color(0xFFF87171)
-                                                  .withValues(alpha: 0.5),
-                                          width: focused ? 2.0 : 1.0,
-                                        ),
-                                      ),
-                                      child: const Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            Icons.link_off_rounded,
-                                            size: 13,
-                                            color: Colors.white,
-                                          ),
-                                          SizedBox(width: 5),
-                                          Text(
-                                            'Disconnect / Delete',
-                                            style: TextStyle(
-                                              color: Colors.white,
-                                              fontSize: FloxTypography.subtitleSize,
-                                              fontWeight: FontWeight.w700,
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: [
+                                      if (src.loginType ==
+                                              IptvSourceLoginType.xtreamLogin ||
+                                          src.username.trim().isNotEmpty)
+                                        FloxTvFocusable(
+                                          borderRadius: BorderRadius.circular(8),
+                                          onTap: () =>
+                                              _prefillAnotherUsername(src),
+                                          builder: (context, focused) =>
+                                              Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 9,
+                                              vertical: 6,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: focused
+                                                  ? kFloxTvFocusFill
+                                                  : const Color(0xFF0E2235),
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              border: Border.all(
+                                                color: focused
+                                                    ? kFloxTvAccent
+                                                    : const Color(0xFF00D4FF)
+                                                        .withValues(alpha: 0.55),
+                                                width: focused ? 2.0 : 1.0,
+                                              ),
+                                              boxShadow: focused
+                                                  ? kFloxTvDoubleRingShadows
+                                                  : null,
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.person_add_alt_1_rounded,
+                                                  size: 13,
+                                                  color: focused
+                                                      ? kFloxTvInvertedText
+                                                      : const Color(0xFF00D4FF),
+                                                ),
+                                                const SizedBox(width: 5),
+                                                Text(
+                                                  'Add username',
+                                                  style: TextStyle(
+                                                    color: focused
+                                                        ? kFloxTvInvertedText
+                                                        : Colors.white,
+                                                    fontSize: FloxTypography
+                                                        .subtitleSize,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                           ),
-                                        ],
+                                        ),
+                                      FloxTvFocusable(
+                                        borderRadius: BorderRadius.circular(8),
+                                        onTap: () => _removePlaylistSource(src),
+                                        builder: (context, focused) =>
+                                            Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 6,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: focused
+                                                ? const Color(0xFFEF4444)
+                                                : const Color(0xFF7F1D1D)
+                                                    .withValues(alpha: 0.45),
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                            border: Border.all(
+                                              color: focused
+                                                  ? Colors.white
+                                                  : const Color(0xFFF87171)
+                                                      .withValues(alpha: 0.5),
+                                              width: focused ? 2.0 : 1.0,
+                                            ),
+                                          ),
+                                          child: const Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                Icons.link_off_rounded,
+                                                size: 13,
+                                                color: Colors.white,
+                                              ),
+                                              SizedBox(width: 5),
+                                              Text(
+                                                'Disconnect / Delete',
+                                                style: TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: FloxTypography
+                                                      .subtitleSize,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                    ],
                                   ),
                                 ],
                               ),

@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.77",
-  "build_number": "210",
-  "buildNumber": 210,
+  "version": "1.7.78",
+  "build_number": "211",
+  "buildNumber": 211,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.77+210/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.78+211/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.77+210: Standardized Search with the full Discover filter set (Genre, OTT, Language, Year, Rating/Score, Maturity, Country, Sort), replaced implicit D-pad traversal with explicit mounted-safe FocusNode wiring to prevent lost cursors, and fixed Clear focus restoration back to the Search input."
+  "notes": "v1.7.78+211: Multi-username Xtream profile support (iptvPlaylists canonical sync, Add Username shortcuts, ACTIVE badge, and 1-2 click Live TV profile switcher), active-only lazy Xtream category loading, and persistent stale-while-revalidate local caching keyed by stable playlistId + categoryId."
 }

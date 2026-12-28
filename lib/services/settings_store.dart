@@ -449,15 +449,18 @@ class FloxSettingsStore {
       }
       return;
     }
-    final first = iptvSources.first;
-    iptvConn.serverUrl = first.resolvedPlaybackUrl;
-    iptvConn.username = first.username;
-    iptvConn.password = first.password;
-    iptvConn.macAddress = first.macAddress;
+    final primary = iptvSources.firstWhere(
+      (s) => s.isEnabled && s.serverOrUrl.trim().isNotEmpty,
+      orElse: () => iptvSources.first,
+    );
+    iptvConn.serverUrl = primary.resolvedPlaybackUrl;
+    iptvConn.username = primary.username;
+    iptvConn.password = primary.password;
+    iptvConn.macAddress = primary.macAddress;
     iptvConn.isConnected = true;
     iptvConn.statusText = iptvSources.length == 1
-        ? 'Connected (${first.name})'
-        : 'Connected (${iptvSources.length} sources)';
+        ? 'Connected (${primary.name})'
+        : 'Connected (${iptvSources.length} profiles)';
     FloxIptvIngestionStore.hydrateFromSources(iptvSources);
   }
 

@@ -620,6 +620,18 @@ class FloxFirebaseVaultService extends ChangeNotifier {
           'profileId': activeProfile.id,
         },
       };
+      // Guard: never let an empty legacy `iptv` map sit alongside populated
+      // `iptvPlaylists` profiles in shared_connections/default.
+      final hasPopulatedPlaylists =
+          sharedPayload['iptvPlaylists'] is List &&
+              (sharedPayload['iptvPlaylists'] as List).isNotEmpty;
+      if (hasPopulatedPlaylists && sharedPayload['iptv'] is Map) {
+        final legacyMap = sharedPayload['iptv'] as Map;
+        if ((legacyMap['serverUrl'] ?? '').toString().trim().isEmpty &&
+            (legacyMap['username'] ?? '').toString().trim().isEmpty) {
+          sharedPayload.remove('iptv');
+        }
+      }
 
       final watchlist = FloxWatchlistRepository.instance.toJsonList();
       final stremioAddons =
