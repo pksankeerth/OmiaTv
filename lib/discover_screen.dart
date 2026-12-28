@@ -450,9 +450,18 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
   Timer? _debounceTimer;
   Timer? _playableRefreshTimer;
   int _activeQueryToken = 0;
+  int _bootstrapGeneration = 0;
+  bool _isBootstrapping = false;
+  bool _isDisposed = false;
   http.Client? _activeClient;
+  http.Client? _ratingsClient;
   ModalRoute<void>? _subscribedRoute;
   final ValueNotifier<int> _probeTick = ValueNotifier<int>(0);
+
+  void _safeSetState(VoidCallback fn) {
+    if (_isDisposed || !mounted) return;
+    setState(fn);
+  }
 
   final FocusNode _backButtonNode =
       FocusNode(debugLabel: 'discover_back_button');
@@ -582,7 +591,7 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
       }
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (_isDisposed || !mounted) return;
       unawaited(_bootstrap());
       if (!widget.embeddedInExplore &&
           _firstFilterNode.context != null &&
@@ -617,7 +626,18 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
 
   @override
   void didPop() {
-    // Exiting Discover: reset filters back to All.
+    // Exiting Discover: cancel pending work, trim live image cache, and reset filters.
+    _activeQueryToken++;
+    _debounceTimer?.cancel();
+    _debounceTimer = null;
+    _playableRefreshTimer?.cancel();
+    _playableRefreshTimer = null;
+    _activeClient?.close();
+    _activeClient = null;
+    _ratingsClient?.close();
+    _ratingsClient = null;
+    DiscoverStreamProbeService.instance.clearPendingQueue();
+    PaintingBinding.instance.imageCache.clearLiveImages();
     _resetFiltersStateOnly();
   }
 
@@ -643,6 +663,10 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
 
   @override
   void dispose() {
+    _isDisposed = true;
+    _activeQueryToken++;
+    _bootstrapGeneration++;
+    _isBootstrapping = false;
     if (_subscribedRoute != null) {
       floxRouteObserver.unsubscribe(this);
       _subscribedRoute = null;
@@ -650,13 +674,20 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
     _mainScrollCtrl.removeListener(_onMainScroll);
     FloxNavShell.instance.clearTopLevelFocusAnchor(_focusFirstDiscoverItem);
     DiscoverStreamProbeService.instance.removeListener(_onProbeUpdated);
+    DiscoverStreamProbeService.instance.clearPendingQueue();
     ParentalControlService.instance.isAdultUnlockedNotifier
         .removeListener(_onParentalChanged);
     FloxProfileStorage.activeProfileNotifier
         .removeListener(_onActiveProfileChanged);
     _debounceTimer?.cancel();
+    _debounceTimer = null;
     _playableRefreshTimer?.cancel();
+    _playableRefreshTimer = null;
     _activeClient?.close();
+    _activeClient = null;
+    _ratingsClient?.close();
+    _ratingsClient = null;
+    PaintingBinding.instance.imageCache.clearLiveImages();
     _probeTick.dispose();
     _backButtonNode.dispose();
     if (widget.externalEntryFocusNode == null) {
@@ -674,12 +705,12 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
   }
 
   void _onActiveProfileChanged() {
-    if (!mounted) return;
+    if (_isDisposed || !mounted) return;
     _onParentalChanged();
   }
 
   void _onParentalChanged() {
-    if (!mounted) return;
+    if (_isDisposed || !mounted) return;
     final unlocked = ParentalControlService.instance.isAdultUnlocked;
     bool changed = false;
     if (!unlocked) {
@@ -724,20 +755,20 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
       }
     }
     unawaited(_loadStremioSources(forceRefresh: true));
-    setState(() {});
+    _safeSetState(() {});
     if (changed) {
       _scheduleQuery(immediate: true);
     }
   }
 
   void _onProbeUpdated() {
-    if (!mounted) return;
+    if (_isDisposed || !mounted) return;
     _probeTick.value++;
     if (_playableNowOnly) {
       _playableRefreshTimer?.cancel();
       _playableRefreshTimer = Timer(const Duration(milliseconds: 350), () {
-        if (mounted && _playableNowOnly) {
-          setState(() {});
+        if (!_isDisposed && mounted && _playableNowOnly) {
+          _safeSetState(() {});
         }
       });
     }
@@ -748,8 +779,8 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
       final sources = await StremioAddonsCatalogService.fetchInstalledCatalogSources(
         forceRefresh: forceRefresh,
       );
-      if (!mounted) return;
-      setState(() {
+      if (_isDisposed || !mounted) return;
+      _safeSetState(() {
         _stremioSources = sources;
         if (_selectedStremioSource != null) {
           final match = sources
@@ -992,22 +1023,32 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
   }
 
   Future<void> _bootstrap() async {
-    final profile = await FloxProfileStorage.getActiveProfile();
-    if (!mounted) return;
-    ParentalControlService.instance.syncFromProfile(profile);
-    if (mounted) setState(() {});
-    unawaited(_loadStremioSources());
-    await _executeDiscoverQuery(page: 1, append: false);
+    if (_isDisposed || !mounted || _isBootstrapping) return;
+    _isBootstrapping = true;
+    final gen = ++_bootstrapGeneration;
+    try {
+      final profile = await FloxProfileStorage.getActiveProfile();
+      if (_isDisposed || !mounted || gen != _bootstrapGeneration) return;
+      ParentalControlService.instance.syncFromProfile(profile);
+      _safeSetState(() {});
+      unawaited(_loadStremioSources());
+      await _executeDiscoverQuery(page: 1, append: false);
+    } finally {
+      if (gen == _bootstrapGeneration) {
+        _isBootstrapping = false;
+      }
+    }
   }
 
   void _scheduleQuery({bool immediate = false}) {
     _debounceTimer?.cancel();
+    if (_isDisposed || !mounted) return;
     if (immediate) {
       unawaited(_executeDiscoverQuery(page: 1, append: false));
       return;
     }
     _debounceTimer = Timer(const Duration(milliseconds: 350), () {
-      if (mounted) {
+      if (!_isDisposed && mounted) {
         unawaited(_executeDiscoverQuery(page: 1, append: false));
       }
     });
@@ -1558,8 +1599,11 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
       }
     }
 
-    if (cachedUpdates.isNotEmpty && mounted && seq == _activeQueryToken) {
-      setState(() {
+    if (cachedUpdates.isNotEmpty &&
+        !_isDisposed &&
+        mounted &&
+        seq == _activeQueryToken) {
+      _safeSetState(() {
         _results = _results.map((r) {
           final hit = cachedUpdates['${r.mediaType}:${r.tmdbId}'];
           if (hit == null) return r;
@@ -1568,15 +1612,20 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
       });
     }
 
-    if (toFetch.isEmpty) return;
+    if (toFetch.isEmpty || _isDisposed || !mounted || seq != _activeQueryToken) {
+      return;
+    }
 
     final tmdbKey = await FloxProfileStorage.hydrateTmdbApiKeyFromPrefs();
+    if (_isDisposed || !mounted || seq != _activeQueryToken) return;
+    _ratingsClient?.close();
     final client = FloxIptvIngestionService.createClient(
       connectionTimeout: const Duration(seconds: 6),
     );
+    _ratingsClient = client;
     try {
       for (var i = 0; i < toFetch.length; i += 6) {
-        if (!mounted || seq != _activeQueryToken) return;
+        if (_isDisposed || !mounted || seq != _activeQueryToken) return;
         final batch = toFetch.sublist(i, math.min(i + 6, toFetch.length));
         final batchUpdates = <String, ({String rating, double vote})>{};
 
@@ -1654,8 +1703,11 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
           _ratingCache[cacheKey] = (rating: '', vote: 0.0);
         }));
 
-        if (batchUpdates.isNotEmpty && mounted && seq == _activeQueryToken) {
-          setState(() {
+        if (batchUpdates.isNotEmpty &&
+            !_isDisposed &&
+            mounted &&
+            seq == _activeQueryToken) {
+          _safeSetState(() {
             _results = _results.map((r) {
               final hit = batchUpdates['${r.mediaType}:${r.tmdbId}'];
               if (hit == null) return r;
@@ -1665,6 +1717,9 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
         }
       }
     } finally {
+      if (identical(_ratingsClient, client)) {
+        _ratingsClient = null;
+      }
       client.close();
     }
   }
@@ -1682,9 +1737,12 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
     required bool append,
     bool forceRefresh = false,
   }) async {
+    if (_isDisposed || !mounted) return;
     final seq = ++_activeQueryToken;
     if (!append) {
       DiscoverStreamProbeService.instance.clearPendingQueue();
+      _ratingsClient?.close();
+      _ratingsClient = null;
     }
     _activeClient?.close();
     final client = FloxIptvIngestionService.createClient(
@@ -2077,11 +2135,9 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
         if (!mounted || seq != _activeQueryToken) return;
       }
 
-      // Fetch Pages 1-2 on initial load for fast first paint,
-      // and 1 page per batch on scroll / Playable Now auto-deepening.
-      final pagesToFetch = !append && page == 1
-          ? const [1, 2]
-          : [page];
+      // Fetch 1 page per batch on Fire TV to keep initial RAM/decode bounded;
+      // scrolling automatically loads subsequent pages.
+      final pagesToFetch = [page];
 
       final queryAllTypes =
           _selectedCategory == FloxMediaCategory.all && !_selectedGenre.forceTv;
@@ -2491,8 +2547,9 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
 
   void _probeVisibleItems(List<_DiscoverTitleItem> items,
       {bool forceRefresh = false}) {
+    if (_isDisposed || !mounted) return;
     unawaited(_enrichMissingRatings(items, seq: _activeQueryToken));
-    for (final item in items.take(24)) {
+    for (final item in items.take(12)) {
       unawaited(
         DiscoverStreamProbeService.instance.probeTitle(
           tmdbId: item.tmdbId,
@@ -2557,9 +2614,12 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
   }
 
   void _restorePosterFocus(FocusNode? node) {
-    if (!mounted || node == null) return;
+    if (_isDisposed || !mounted || node == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && node.context != null && node.canRequestFocus) {
+      if (!_isDisposed &&
+          mounted &&
+          node.context != null &&
+          node.canRequestFocus) {
         node.requestFocus();
       }
     });
@@ -2931,11 +2991,11 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
             final cardWidth = gridInnerWidth / cols;
             final dpr = MediaQuery.devicePixelRatioOf(context);
             final posterCacheWidth =
-                (cardWidth * dpr).round().clamp(200, 380);
+                (cardWidth * dpr).round().clamp(180, 280);
 
             return CustomScrollView(
               controller: _mainScrollCtrl,
-              scrollCacheExtent: const ScrollCacheExtent.pixels(360.0),
+              scrollCacheExtent: const ScrollCacheExtent.pixels(240.0),
               slivers: [
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(
@@ -3955,6 +4015,7 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
                             probeTick: _probeTick,
                             posterCacheWidth: posterCacheWidth,
                             onFocused: () {
+                              if (_isDisposed || !mounted) return;
                               if (item.iptvVodItem != null) return;
                               unawaited(
                                 DiscoverStreamProbeService.instance.probeTitle(
@@ -4044,6 +4105,7 @@ class _DiscoverPosterCardState extends State<_DiscoverPosterCard> {
   Timer? _longPressTimer;
   Timer? _focusProbeTimer;
   bool _longPressTriggered = false;
+  bool _isDisposed = false;
 
   FocusNode get _effectiveFocusNode =>
       widget.focusNode ??
@@ -4053,34 +4115,20 @@ class _DiscoverPosterCardState extends State<_DiscoverPosterCard> {
   @override
   void initState() {
     super.initState();
-    _ensureProbedIfMissing();
   }
 
   @override
   void didUpdateWidget(covariant _DiscoverPosterCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.item.tmdbId != widget.item.tmdbId ||
-        oldWidget.item.mediaType != widget.item.mediaType) {
-      _ensureProbedIfMissing();
-    }
-  }
-
-  void _ensureProbedIfMissing() {
-    final probe = DiscoverStreamProbeService.instance
-        .getCached(widget.item.mediaType, widget.item.tmdbId);
-    if (probe == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          widget.onFocused();
-        }
-      });
-    }
   }
 
   @override
   void dispose() {
+    _isDisposed = true;
     _longPressTimer?.cancel();
+    _longPressTimer = null;
     _focusProbeTimer?.cancel();
+    _focusProbeTimer = null;
     _ownedFocusNode?.dispose();
     _visualState.dispose();
     super.dispose();
@@ -4211,15 +4259,19 @@ class _DiscoverPosterCardState extends State<_DiscoverPosterCard> {
           focusNode: _effectiveFocusNode,
           onFocusChange: (f) {
             _focusProbeTimer?.cancel();
-            if (f) {
+            _focusProbeTimer = null;
+            if (f && !_isDisposed && mounted) {
               _focusProbeTimer = Timer(const Duration(milliseconds: 120), () {
-                if (mounted) widget.onFocused();
+                if (!_isDisposed && mounted) widget.onFocused();
               });
             } else {
               _longPressTimer?.cancel();
+              _longPressTimer = null;
               _longPressTriggered = false;
             }
-            _setFlag(1, f);
+            if (!_isDisposed && mounted) {
+              _setFlag(1, f);
+            }
           },
           onKeyEvent: (_, event) {
             if (event is KeyRepeatEvent) {
@@ -4766,15 +4818,19 @@ class _DiscoverFilterPillState extends State<_DiscoverFilterPill> {
     return RepaintBoundary(
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
+        onEnter: (_) {
+          if (mounted) setState(() => _hovered = true);
+        },
+        onExit: (_) {
+          if (mounted) setState(() => _hovered = false);
+        },
         child: FloxTvFocusable(
           focusNode: widget.focusNode,
           autofocus: widget.autofocus,
           ensureVisible: false,
           onFocusChange: (f) {
             if (f) widget.onFocusGained?.call();
-            setState(() => _focused = f);
+            if (mounted) setState(() => _focused = f);
           },
           onTap: widget.onTap,
           child: Container(

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -31,6 +30,149 @@ import 'choose_source_screen.dart';
 import 'widgets/actor_profile_modal.dart';
 
 export 'choose_source_screen.dart';
+
+Map<String, dynamic> _decodeDetailsJsonInIsolate(String rawBody) {
+  try {
+    final decoded = jsonDecode(rawBody);
+    if (decoded is Map<String, dynamic>) return decoded;
+    if (decoded is Map) return Map<String, dynamic>.from(decoded);
+  } catch (_) {}
+  return const <String, dynamic>{};
+}
+
+String _cleanImdbHtmlText(String raw) {
+  return raw
+      .replaceAll(RegExp(r'<script[^>]*>.*?</script>', dotAll: true), ' ')
+      .replaceAll(RegExp(r'<style[^>]*>.*?</style>', dotAll: true), ' ')
+      .replaceAll(RegExp(r'<[^>]+>'), ' ')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#39;', "'")
+      .replaceAll('&#x27;', "'")
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&nbsp;', ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+}
+
+Map<String, dynamic> _parseImdbPagesInIsolate(Map<String, String> pages) {
+  final pgHtml = pages['pg'] ?? '';
+  final triviaHtml = pages['trivia'] ?? '';
+  final goofsHtml = pages['goofs'] ?? '';
+  final reviewsHtml = pages['reviews'] ?? '';
+
+  final parsedPg = <Map<String, dynamic>>[];
+  if (pgHtml.isNotEmpty) {
+    const catMappings = [
+      (id: 'nudity', title: 'Sex & Nudity'),
+      (id: 'violence', title: 'Violence & Gore'),
+      (id: 'profanity', title: 'Profanity'),
+      (id: 'alcohol', title: 'Alcohol, Drugs & Smoking'),
+      (id: 'frightening', title: 'Frightening & Intense Scenes'),
+    ];
+    for (final cat in catMappings) {
+      final sectionPattern = RegExp(
+        '(?:id=["\']advisory-${cat.id}["\']|${RegExp.escape(cat.title)})(.*?)(?:id=["\']advisory-|</section>)',
+        caseSensitive: false,
+        dotAll: true,
+      );
+      final secMatch = sectionPattern.firstMatch(pgHtml);
+      final chunk = secMatch?.group(1) ?? '';
+      if (chunk.isEmpty) continue;
+
+      final sevMatch = RegExp(
+        r'(?:Severity|status-pill)[^a-zA-Z]*(Severe|Moderate|Mild|None)',
+        caseSensitive: false,
+      ).firstMatch(chunk);
+      final rawSev = (sevMatch?.group(1) ?? '').trim();
+      final level = rawSev.isNotEmpty
+          ? '${rawSev[0].toUpperCase()}${rawSev.substring(1).toLowerCase()}'
+          : 'Mild';
+
+      final voteMatch = RegExp(
+        r'(\d[\d,]*\s+of\s+\d[\d,]*\s+found\s+this\s+[a-zA-Z]+)',
+        caseSensitive: false,
+      ).firstMatch(_cleanImdbHtmlText(chunk));
+      final voteText = voteMatch?.group(1) ?? '';
+
+      final itemMatches = RegExp(
+        r'<li[^>]*class="[^"]*(?:ipl-zebra-list__item|ipc-metadata-list__item)[^"]*"[^>]*>(.*?)</li>',
+        dotAll: true,
+      ).allMatches(chunk);
+      final snippets = <String>[];
+      for (final im in itemMatches.take(12)) {
+        final rawLi = im.group(1) ?? '';
+        final cleaned = _cleanImdbHtmlText(rawLi);
+        if (cleaned.length >= 16 &&
+            !cleaned.toLowerCase().contains('found this') &&
+            !cleaned.toLowerCase().startsWith('edit') &&
+            !snippets.contains(cleaned)) {
+          snippets.add(cleaned);
+        }
+      }
+      parsedPg.add(<String, dynamic>{
+        'category': cat.title,
+        'level': level,
+        'voteSummary': voteText,
+        'scenes': snippets,
+      });
+    }
+  }
+
+  final parsedDyk = <Map<String, String>>[];
+  void extractCards(String html, String tag) {
+    if (html.isEmpty) return;
+    final matches = RegExp(
+      r'<div[^>]*class="[^"]*(?:ipc-html-content-inner-div|sodatext)[^"]*"[^>]*>(.*?)</div>',
+      dotAll: true,
+    ).allMatches(html);
+    for (final m in matches.take(5)) {
+      final cleaned = _cleanImdbHtmlText(m.group(1) ?? '');
+      if (cleaned.length >= 24 && cleaned.length <= 420) {
+        parsedDyk.add(<String, String>{'tag': tag, 'body': cleaned});
+      }
+    }
+  }
+
+  extractCards(triviaHtml, 'TRIVIA');
+  extractCards(goofsHtml, 'GOOF');
+
+  final parsedReviews = <Map<String, String>>[];
+  if (reviewsHtml.isNotEmpty) {
+    final blocks = RegExp(
+      r'<div[^>]*class="[^"]*(?:review-container|lister-item-content)[^"]*"[^>]*>(.*?)</div>\s*</div>',
+      dotAll: true,
+    ).allMatches(reviewsHtml);
+    for (final b in blocks.take(4)) {
+      final htmlBlock = b.group(1) ?? '';
+      final bodyMatch = RegExp(
+        r'class="[^"]*(?:text show-more__control|ipc-html-content-inner-div)[^"]*"[^>]*>(.*?)</div',
+        dotAll: true,
+      ).firstMatch(htmlBlock);
+      final quote = _cleanImdbHtmlText(bodyMatch?.group(1) ?? '');
+      if (quote.length < 25) continue;
+      final ratingMatch = RegExp(r'>(\d{1,2})<[^>]*>/10').firstMatch(htmlBlock);
+      final score = ratingMatch?.group(1);
+      final authorMatch = RegExp(
+        r'class="[^"]*(?:display-name-link|ipc-link)[^"]*"[^>]*>(.*?)</',
+        dotAll: true,
+      ).firstMatch(htmlBlock);
+      final author = _cleanImdbHtmlText(authorMatch?.group(1) ?? 'IMDb User');
+      parsedReviews.add(<String, String>{
+        'author': author.isEmpty ? 'IMDb User' : author,
+        'badge': score != null ? '★ $score / 10' : 'IMDb REVIEW',
+        'quote': quote,
+      });
+    }
+  }
+
+  return <String, dynamic>{
+    'pg': parsedPg,
+    'dyk': parsedDyk,
+    'reviews': parsedReviews,
+  };
+}
 
 class FloxProviderSourceStatus {
   final String name;
@@ -247,9 +389,15 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
   static const Color _tvAccent = Color(0xFF00D4FF);
   static const Color _tvFocusFill = Color(0x2400D4FF);
   static const Color _tvBg = Color(0xFF090B10);
+  static final RegExp _seasonWordRx = RegExp(r'\bS\d{1,2}\b');
+  static final RegExp _seasonEpisodeRx = RegExp(r'\bS\d{1,2}E\d{1,2}\b');
 
   final ScrollController scrollController = ScrollController();
   final GlobalKey _exploreSectionKey = GlobalKey();
+  final FocusNode _primaryPlayFocusNode =
+      FocusNode(debugLabel: 'details_primary_play');
+  Timer? _bgTrailerDelayTimer;
+  bool _isDisposed = false;
 
   bool isLoadingMeta = true;
   bool isLoadingStreams = false;
@@ -374,17 +522,23 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
         FloxWatchlistRepository.instance
             .contains(_watchlistId, _watchlistMediaType);
     FloxWatchlistRepository.instance.addListener(_syncWatchlistState);
-    if (!FloxWatchlistRepository.instance.isLoaded) {
-      unawaited(FloxWatchlistRepository.instance.load());
-    }
-    _initProfileAndContent();
-    unawaited(_loadResumeContext());
-    _scheduleBackgroundTrailer();
-    if (widget.openStreamsOnLoad) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) openChooseSourceScreen();
-      });
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_isDisposed || !mounted) return;
+      if (widget.openStreamsOnLoad) {
+        openChooseSourceScreen();
+      } else {
+        safeRequestFocus(
+          _primaryPlayFocusNode,
+          isMounted: () => !_isDisposed && mounted,
+        );
+      }
+      if (!FloxWatchlistRepository.instance.isLoaded) {
+        unawaited(FloxWatchlistRepository.instance.load());
+      }
+      unawaited(_loadResumeContext());
+      unawaited(_initProfileAndContent());
+      _scheduleBackgroundTrailer();
+    });
   }
 
   Future<void> _initProfileAndContent() async {
@@ -510,7 +664,8 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
           Image.network(
             backdropUrl,
             fit: BoxFit.cover,
-            filterQuality: FilterQuality.high,
+            cacheWidth: 480,
+            filterQuality: FilterQuality.low,
             webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
             errorBuilder: (_, _, _) => Container(color: const Color(0xFF1A2233)),
           )
@@ -559,12 +714,15 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
 
   void _scheduleBackgroundTrailer() {
     if (kIsWeb ||
+        _isDisposed ||
         !FloxExtendedSettingsStore.playTrailerBehindDetailsArtwork ||
-        _bgTrailerStopped) {
+        _bgTrailerStopped ||
+        _bgTrailerDelayTimer != null) {
       return;
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _bgTrailerStopped) return;
+    _bgTrailerDelayTimer = Timer(const Duration(milliseconds: 1500), () {
+      _bgTrailerDelayTimer = null;
+      if (_isDisposed || !mounted || _bgTrailerStopped) return;
       unawaited(_startBackgroundTrailer());
     });
   }
@@ -624,6 +782,8 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
   }
 
   Future<void> _stopBackgroundTrailer({bool preventRestart = true}) async {
+    _bgTrailerDelayTimer?.cancel();
+    _bgTrailerDelayTimer = null;
     if (preventRestart) _bgTrailerStopped = true;
     final ctrl = _bgTrailerCtrl;
     _bgTrailerCtrl = null;
@@ -731,13 +891,17 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
 
   @override
   void dispose() {
+    _isDisposed = true;
     _bgTrailerStopped = true;
+    _bgTrailerDelayTimer?.cancel();
+    _bgTrailerDelayTimer = null;
     final bgCtrl = _bgTrailerCtrl;
     _bgTrailerCtrl = null;
     if (bgCtrl != null) {
       unawaited(bgCtrl.dispose());
     }
     FloxWatchlistRepository.instance.removeListener(_syncWatchlistState);
+    _primaryPlayFocusNode.dispose();
     _streamsNotifier.dispose();
     _streamsLoadingNotifier.dispose();
     _streamStatusNotifier.dispose();
@@ -911,7 +1075,9 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
         );
         if (findRes.statusCode != 200) return;
 
-        final findJson = jsonDecode(findRes.body) as Map<String, dynamic>;
+        final findJson =
+            await compute(_decodeDetailsJsonInIsolate, findRes.body);
+        if (_isDisposed || !mounted) return;
         final bucketKey = isSeries ? 'tv_results' : 'movie_results';
         final results = (findJson[bucketKey] as List?) ?? [];
         if (results.isEmpty || results.first is! Map) return;
@@ -936,7 +1102,8 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
       );
       if (detailRes.statusCode != 200) return;
 
-      final detail = jsonDecode(detailRes.body) as Map<String, dynamic>;
+      final detail = await compute(_decodeDetailsJsonInIsolate, detailRes.body);
+      if (_isDisposed || !mounted || detail.isEmpty) return;
 
       final tmdbExtImdb = FloxPlaybackProviderService.normalizeValidImdbId(
         (detail['external_ids'] is Map
@@ -1288,24 +1455,8 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
     } catch (_) {}
   }
 
-  String _cleanHtmlText(String raw) {
-    return raw
-        .replaceAll(RegExp(r'<script[^>]*>.*?</script>', dotAll: true), ' ')
-        .replaceAll(RegExp(r'<style[^>]*>.*?</style>', dotAll: true), ' ')
-        .replaceAll(RegExp(r'<[^>]+>'), ' ')
-        .replaceAll('&amp;', '&')
-        .replaceAll('&quot;', '"')
-        .replaceAll('&#39;', "'")
-        .replaceAll('&#x27;', "'")
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .replaceAll('&nbsp;', ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-  }
-
   Future<void> _enrichFromImdbPages(String imdbId) async {
-    if (!imdbId.startsWith('tt')) return;
+    if (!imdbId.startsWith('tt') || _isDisposed || !mounted) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       final cachedRaw = prefs.getString('flox_pg_cache_$imdbId');
@@ -1352,139 +1503,77 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
       fetchHtml('reviews'),
     ]);
 
-    final pgHtml = results[0];
-    final triviaHtml = results[1];
-    final goofsHtml = results[2];
-    final reviewsHtml = results[3];
+    final parsedPayload = await compute(
+      _parseImdbPagesInIsolate,
+      <String, String>{
+        'pg': results[0],
+        'trivia': results[1],
+        'goofs': results[2],
+        'reviews': results[3],
+      },
+    );
+    if (_isDisposed || !mounted) return;
 
+    final rawPgList = (parsedPayload['pg'] as List?) ?? const [];
     final parsedPg = <_ParentGuideItem>[];
-    if (pgHtml.isNotEmpty) {
-      const catMappings = [
-        (id: 'nudity', title: 'Sex & Nudity'),
-        (id: 'violence', title: 'Violence & Gore'),
-        (id: 'profanity', title: 'Profanity'),
-        (id: 'alcohol', title: 'Alcohol, Drugs & Smoking'),
-        (id: 'frightening', title: 'Frightening & Intense Scenes'),
-      ];
+    for (final rawItem in rawPgList) {
+      if (rawItem is! Map) continue;
+      final category = (rawItem['category'] ?? '').toString();
+      final level = (rawItem['level'] ?? 'Mild').toString();
+      final voteText = (rawItem['voteSummary'] ?? '').toString();
+      final snippets = ((rawItem['scenes'] as List?) ?? const [])
+          .map((e) => e.toString())
+          .toList();
+      final estCue = _estimateAdvisoryWindow(category, level);
+      parsedPg.add(
+        _ParentGuideItem(
+          category: category,
+          level: level,
+          voteSummary: voteText,
+          whenWhere: estCue,
+          scenes: snippets,
+          details: snippets.isNotEmpty
+              ? '${snippets.length} scene advisories documented on IMDb Parents Guide.'
+              : (voteText.isNotEmpty
+                  ? '$voteText on IMDb Parents Guide.'
+                  : 'Rated $level on IMDb Parents Guide.'),
+        ),
+      );
+    }
 
-      for (final cat in catMappings) {
-        final sectionPattern = RegExp(
-          '(?:id=["\']advisory-${cat.id}["\']|${RegExp.escape(cat.title)})(.*?)(?:id=["\']advisory-|</section>)',
-          caseSensitive: false,
-          dotAll: true,
+    if (parsedPg.isNotEmpty) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          'flox_pg_cache_$imdbId',
+          jsonEncode(parsedPg.map((e) => e.toJson()).toList()),
         );
-        final secMatch = sectionPattern.firstMatch(pgHtml);
-        final chunk = secMatch?.group(1) ?? '';
-        if (chunk.isEmpty) continue;
+      } catch (_) {}
+    }
 
-        final sevMatch = RegExp(
-          r'(?:Severity|status-pill)[^a-zA-Z]*(Severe|Moderate|Mild|None)',
-          caseSensitive: false,
-        ).firstMatch(chunk);
-        final rawSev = (sevMatch?.group(1) ?? '').trim();
-        final level = rawSev.isNotEmpty
-            ? '${rawSev[0].toUpperCase()}${rawSev.substring(1).toLowerCase()}'
-            : 'Mild';
-
-        final voteMatch = RegExp(
-          r'(\d[\d,]*\s+of\s+\d[\d,]*\s+found\s+this\s+[a-zA-Z]+)',
-          caseSensitive: false,
-        ).firstMatch(_cleanHtmlText(chunk));
-        final voteText = voteMatch?.group(1) ?? '';
-
-        final itemMatches = RegExp(
-          r'<li[^>]*class="[^"]*(?:ipl-zebra-list__item|ipc-metadata-list__item)[^"]*"[^>]*>(.*?)</li>',
-          dotAll: true,
-        ).allMatches(chunk);
-        final snippets = <String>[];
-        for (final im in itemMatches.take(12)) {
-          final rawLi = im.group(1) ?? '';
-          final cleaned = _cleanHtmlText(rawLi);
-          if (cleaned.length >= 16 &&
-              !cleaned.toLowerCase().contains('found this') &&
-              !cleaned.toLowerCase().startsWith('edit') &&
-              !snippets.contains(cleaned)) {
-            snippets.add(cleaned);
-          }
-        }
-        final estCue = _estimateAdvisoryWindow(cat.title, level);
-        parsedPg.add(
-          _ParentGuideItem(
-            category: cat.title,
-            level: level,
-            voteSummary: voteText,
-            whenWhere: estCue,
-            scenes: snippets,
-            details: snippets.isNotEmpty
-                ? '${snippets.length} scene advisories documented on IMDb Parents Guide.'
-                : (voteText.isNotEmpty
-                    ? '$voteText on IMDb Parents Guide.'
-                    : 'Rated $level on IMDb Parents Guide.'),
+    final rawDykList = (parsedPayload['dyk'] as List?) ?? const [];
+    final parsedDyk = <_DidYouKnowCardData>[
+      for (final m in rawDykList)
+        if (m is Map)
+          _DidYouKnowCardData(
+            tag: (m['tag'] ?? '').toString(),
+            body: (m['body'] ?? '').toString(),
           ),
-        );
-      }
-      if (parsedPg.isNotEmpty) {
-        try {
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setString(
-            'flox_pg_cache_$imdbId',
-            jsonEncode(parsedPg.map((e) => e.toJson()).toList()),
-          );
-        } catch (_) {}
-      }
-    }
+    ];
 
-    final parsedDyk = <_DidYouKnowCardData>[];
-    void extractCards(String html, String tag) {
-      if (html.isEmpty) return;
-      final matches = RegExp(
-        r'<div[^>]*class="[^"]*(?:ipc-html-content-inner-div|sodatext)[^"]*"[^>]*>(.*?)</div>',
-        dotAll: true,
-      ).allMatches(html);
-      for (final m in matches.take(5)) {
-        final cleaned = _cleanHtmlText(m.group(1) ?? '');
-        if (cleaned.length >= 24 && cleaned.length <= 420) {
-          parsedDyk.add(_DidYouKnowCardData(tag: tag, body: cleaned));
-        }
-      }
-    }
-
-    extractCards(triviaHtml, 'TRIVIA');
-    extractCards(goofsHtml, 'GOOF');
-
-    final parsedReviews = <ReviewSnippetEntry>[];
-    if (reviewsHtml.isNotEmpty) {
-      final blocks = RegExp(
-        r'<div[^>]*class="[^"]*(?:review-container|lister-item-content)[^"]*"[^>]*>(.*?)</div>\s*</div>',
-        dotAll: true,
-      ).allMatches(reviewsHtml);
-      for (final b in blocks.take(4)) {
-        final htmlBlock = b.group(1) ?? '';
-        final bodyMatch = RegExp(
-          r'class="[^"]*(?:text show-more__control|ipc-html-content-inner-div)[^"]*"[^>]*>(.*?)</div',
-          dotAll: true,
-        ).firstMatch(htmlBlock);
-        final quote = _cleanHtmlText(bodyMatch?.group(1) ?? '');
-        if (quote.length < 25) continue;
-        final ratingMatch = RegExp(r'>(\d{1,2})<[^>]*>/10').firstMatch(htmlBlock);
-        final score = ratingMatch?.group(1);
-        final authorMatch = RegExp(
-          r'class="[^"]*(?:display-name-link|ipc-link)[^"]*"[^>]*>(.*?)</',
-          dotAll: true,
-        ).firstMatch(htmlBlock);
-        final author = _cleanHtmlText(authorMatch?.group(1) ?? 'IMDb User');
-        parsedReviews.add(
+    final rawRevList = (parsedPayload['reviews'] as List?) ?? const [];
+    final parsedReviews = <ReviewSnippetEntry>[
+      for (final m in rawRevList)
+        if (m is Map)
           ReviewSnippetEntry(
             sourceLabel: 'IMDb Review',
-            author: author.isEmpty ? 'IMDb User' : author,
-            badge: score != null ? '★ $score / 10' : 'IMDb REVIEW',
-            quote: quote,
+            author: (m['author'] ?? 'IMDb User').toString(),
+            badge: (m['badge'] ?? 'IMDb REVIEW').toString(),
+            quote: (m['quote'] ?? '').toString(),
           ),
-        );
-      }
-    }
+    ];
 
-    if (!mounted) return;
+    if (_isDisposed || !mounted) return;
     if (parsedPg.isNotEmpty || parsedDyk.isNotEmpty || parsedReviews.isNotEmpty) {
       setState(() {
         if (parsedPg.isNotEmpty) _imdbParentsGuide = parsedPg;
@@ -1598,7 +1687,8 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
       );
 
       if (res.statusCode == 200) {
-        final decoded = jsonDecode(res.body) as Map<String, dynamic>;
+        final decoded = await compute(_decodeDetailsJsonInIsolate, res.body);
+        if (_isDisposed || !mounted) return;
         final metaObj = decoded['meta'] as Map<String, dynamic>?;
 
         if (metaObj != null) {
@@ -2656,12 +2746,10 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
           ];
         },
         onProgress: (partial) {
-          if (!mounted || token != _streamQueryToken) return;
+          if (_isDisposed || !mounted || token != _streamQueryToken) return;
           final mapped = partial.map(_mapUnifiedCandidate).toList();
+          resolvedStreams = mapped;
           _streamsNotifier.value = mapped;
-          setState(() {
-            resolvedStreams = mapped;
-          });
         },
         onProviderResult: (providerName, count, error) {
           if (!mounted || token != _streamQueryToken) return;
@@ -3779,8 +3867,7 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
       final hay = '${s.title} ${s.description}'.toUpperCase();
       return hay.contains('SEASON') ||
           hay.contains('COMPLETE') ||
-          RegExp(r'\bS\d{1,2}\b').hasMatch(hay) &&
-              !RegExp(r'\bS\d{1,2}E\d{1,2}\b').hasMatch(hay);
+          _seasonWordRx.hasMatch(hay) && !_seasonEpisodeRx.hasMatch(hay);
     }).toList();
 
     final parentsGuideItems = _buildParentsGuideItems();
@@ -5283,18 +5370,15 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
           if (backdropUrl.isNotEmpty)
             Positioned.fill(
               child: RepaintBoundary(
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                  child: Opacity(
-                    opacity: 0.24,
-                    child: Image.network(
-                      backdropUrl,
-                      fit: BoxFit.cover,
-                      cacheWidth: 640,
-                      filterQuality: FilterQuality.low,
-                      webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
-                      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                    ),
+                child: Opacity(
+                  opacity: 0.16,
+                  child: Image.network(
+                    backdropUrl,
+                    fit: BoxFit.cover,
+                    cacheWidth: 640,
+                    filterQuality: FilterQuality.low,
+                    webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                   ),
                 ),
               ),
@@ -5380,7 +5464,8 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                                 primaryUrl: backdropUrl,
                                 fit: BoxFit.cover,
                                 alignment: Alignment.topCenter,
-                                filterQuality: FilterQuality.medium,
+                                cacheWidth: 960,
+                                filterQuality: FilterQuality.low,
                               ),
                             ),
                           ),
@@ -5708,7 +5793,7 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                                         WrapCrossAlignment.center,
                                     children: [
                                       ElevatedButton.icon(
-                                        autofocus: true,
+                                        focusNode: _primaryPlayFocusNode,
                                         style: ElevatedButton.styleFrom(
                                           backgroundColor: Colors.white,
                                           foregroundColor: Colors.black,
@@ -5825,11 +5910,15 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                                           playTrailer();
                                         },
                                       ),
-                                      _ExpandingActionPill(
-                                        icon: Icons.layers_outlined,
-                                        label:
-                                            'Streams (${resolvedStreams.length})',
-                                        onTap: openChooseSourceScreen,
+                                      ValueListenableBuilder<
+                                          List<ResolvedStreamOption>>(
+                                        valueListenable: _streamsNotifier,
+                                        builder: (context, streams, _) =>
+                                            _ExpandingActionPill(
+                                          icon: Icons.layers_outlined,
+                                          label: 'Streams (${streams.length})',
+                                          onTap: openChooseSourceScreen,
+                                        ),
                                       ),
                                       _ExpandingActionPill(
                                         icon: Icons.explore_outlined,
@@ -6397,14 +6486,24 @@ class _TvFocusableCard extends StatefulWidget {
 }
 
 class _TvFocusableCardState extends State<_TvFocusableCard> {
-  bool _focused = false;
+  final ValueNotifier<bool> _focusedNotifier = ValueNotifier<bool>(false);
+
+  @override
+  void dispose() {
+    _focusedNotifier.dispose();
+    super.dispose();
+  }
 
   void _handleFocusChange(bool hasFocus) {
     if (!mounted) return;
-    setState(() => _focused = hasFocus);
+    if (_focusedNotifier.value != hasFocus) {
+      _focusedNotifier.value = hasFocus;
+    }
     if (hasFocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _focused && Focus.maybeOf(context)?.hasFocus == true) {
+        if (mounted &&
+            _focusedNotifier.value &&
+            Focus.maybeOf(context)?.hasFocus == true) {
           safeEnsureVisible(
             context,
             alignment: 0.45,
@@ -6434,25 +6533,28 @@ class _TvFocusableCardState extends State<_TvFocusableCard> {
       child: GestureDetector(
         onTap: widget.onTap,
         child: RepaintBoundary(
-          child: AnimatedScale(
-            scale: _focused ? 1.07 : 1.0,
-            duration: const Duration(milliseconds: 115),
-            curve: Curves.easeOutCubic,
-            child: widget.builder != null
-                ? widget.builder!(context, _focused)
-                : AnimatedContainer(
-                    duration: const Duration(milliseconds: 100),
-                    curve: Curves.easeOut,
-                    decoration: BoxDecoration(
-                      color: _focused ? focusFill : Colors.transparent,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: _focused ? accent : Colors.transparent,
-                        width: _focused ? 2.0 : 0.0,
+          child: ValueListenableBuilder<bool>(
+            valueListenable: _focusedNotifier,
+            builder: (context, focused, _) => AnimatedScale(
+              scale: focused ? 1.07 : 1.0,
+              duration: const Duration(milliseconds: 115),
+              curve: Curves.easeOutCubic,
+              child: widget.builder != null
+                  ? widget.builder!(context, focused)
+                  : AnimatedContainer(
+                      duration: const Duration(milliseconds: 100),
+                      curve: Curves.easeOut,
+                      decoration: BoxDecoration(
+                        color: focused ? focusFill : Colors.transparent,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: focused ? accent : Colors.transparent,
+                          width: focused ? 2.0 : 0.0,
+                        ),
                       ),
+                      child: widget.child,
                     ),
-                    child: widget.child,
-                  ),
+            ),
           ),
         ),
       ),
@@ -6595,11 +6697,17 @@ class _ExpandingActionPill extends StatefulWidget {
 }
 
 class _ExpandingActionPillState extends State<_ExpandingActionPill> {
-  bool _isExpanded = false;
+  final ValueNotifier<bool> _expandedNotifier = ValueNotifier<bool>(false);
+
+  @override
+  void dispose() {
+    _expandedNotifier.dispose();
+    super.dispose();
+  }
 
   void _setExpanded(bool active) {
-    if (_isExpanded == active) return;
-    setState(() => _isExpanded = active);
+    if (!mounted || _expandedNotifier.value == active) return;
+    _expandedNotifier.value = active;
   }
 
   @override
@@ -6618,46 +6726,51 @@ class _ExpandingActionPillState extends State<_ExpandingActionPill> {
         },
         child: GestureDetector(
           onTap: widget.onTap,
-          child: AnimatedScale(
-            scale: _isExpanded ? 1.07 : 1.0,
-            duration: const Duration(milliseconds: 115),
-            curve: Curves.easeOutCubic,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 100),
-              curve: Curves.easeOut,
-              padding: EdgeInsets.symmetric(
-                horizontal: _isExpanded ? 18 : 13,
-                vertical: 13,
-              ),
-              decoration: BoxDecoration(
-                color: _isExpanded
-                    ? Colors.white
-                    : const Color(0xFF141824).withValues(alpha: 0.85),
-                borderRadius: BorderRadius.circular(28),
-                border: Border.all(
-                  color: _isExpanded ? Colors.white : Colors.white24,
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    widget.icon,
-                    size: 19,
-                    color: _isExpanded ? Colors.black : Colors.white,
+          child: RepaintBoundary(
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _expandedNotifier,
+              builder: (context, isExpanded, _) => AnimatedScale(
+                scale: isExpanded ? 1.07 : 1.0,
+                duration: const Duration(milliseconds: 115),
+                curve: Curves.easeOutCubic,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 100),
+                  curve: Curves.easeOut,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isExpanded ? 18 : 13,
+                    vertical: 13,
                   ),
-                  if (_isExpanded) ...[
-                    const SizedBox(width: 8),
-                    Text(
-                      widget.label,
-                      style: const TextStyle(
-                        color: Colors.black,
-                        fontSize: FloxTypography.bodyTitleSize,
-                        fontWeight: FontWeight.w800,
-                      ),
+                  decoration: BoxDecoration(
+                    color: isExpanded
+                        ? Colors.white
+                        : const Color(0xFF141824).withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(28),
+                    border: Border.all(
+                      color: isExpanded ? Colors.white : Colors.white24,
                     ),
-                  ],
-                ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        widget.icon,
+                        size: 19,
+                        color: isExpanded ? Colors.black : Colors.white,
+                      ),
+                      if (isExpanded) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          widget.label,
+                          style: const TextStyle(
+                            color: Colors.black,
+                            fontSize: FloxTypography.bodyTitleSize,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ),
             ),
           ),

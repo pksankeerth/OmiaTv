@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.74',
+      title: 'Fix: Movie Details Open Freeze & Search-Discover Rapid-Switch Crash',
+      changes: [
+        'Deferred Details screen profile, metadata, resume, watchlist, and background trailer initialization until after the first frame, moved TMDB JSON and IMDb HTML regex parsing off the UI thread via compute(), removed full-screen backdrop blur, capped hero backdrop decode width to 960px, requested immediate primary Play focus after frame 1, and scoped focus/stream badge updates locally with ValueNotifier',
+        'Hardened Discover against rapid Search-Discover switches by adding _isDisposed and bootstrap generation guards, tracking and cancelling the ratings HTTP client alongside active queries/timers/probe queues on dispose and pop, gently clearing live decoded images on exit, limiting initial fetch to 1 page per type with 12 background probes, and tightening poster cacheWidth to 180-280px',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.73',
       title: 'Fix: Unblock Fire TV D-Pad Focus Trap on Add-ons Screen',
       changes: [
