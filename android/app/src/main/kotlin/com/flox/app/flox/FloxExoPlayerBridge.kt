@@ -61,26 +61,26 @@ private class FloxAdaptiveLoadControl : LoadControl {
         .setAllocator(sharedAllocator)
         .setBufferDurationsMs(
             10_000,  // minBufferMs (lean live buffer close to live edge)
-            30_000,  // maxBufferMs
-            2_500,   // bufferForPlaybackMs
-            5_000,   // bufferForPlaybackAfterRebufferMs
+            25_000,  // maxBufferMs
+            2_000,   // bufferForPlaybackMs
+            4_000,   // bufferForPlaybackAfterRebufferMs
         )
-        .setTargetBufferBytes(32 * 1024 * 1024)
-        .setPrioritizeTimeOverSizeThresholds(true)
+        .setTargetBufferBytes(16 * 1024 * 1024)
+        .setPrioritizeTimeOverSizeThresholds(false)
         .setBackBuffer(0, false)
         .build()
 
     private val vodControl = DefaultLoadControl.Builder()
         .setAllocator(sharedAllocator)
         .setBufferDurationsMs(
-            30_000,  // minBufferMs (healthy forward buffer for VOD Direct Stream MP4/MKV)
-            90_000,  // maxBufferMs
-            2_500,   // bufferForPlaybackMs
-            5_000,   // bufferForPlaybackAfterRebufferMs
+            12_000,  // minBufferMs (bounded for low-RAM Fire TV Stick)
+            25_000,  // maxBufferMs
+            2_000,   // bufferForPlaybackMs
+            4_000,   // bufferForPlaybackAfterRebufferMs
         )
-        .setTargetBufferBytes(96 * 1024 * 1024)
-        .setPrioritizeTimeOverSizeThresholds(true)
-        .setBackBuffer(15_000, false)
+        .setTargetBufferBytes(20 * 1024 * 1024)
+        .setPrioritizeTimeOverSizeThresholds(false)
+        .setBackBuffer(5_000, false)
         .build()
 
     @Volatile
@@ -511,12 +511,15 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
         mainHandler.removeCallbacks(positionTicker)
         mainHandler.removeCallbacks(stallWatchdog)
         mainHandler.removeCallbacks(pendingReconnectRunnable)
+        updateKeepScreenOn(false)
         emitEvent(mapOf("type" to "cues", "lines" to emptyList<String>()))
         try {
             exoPlayer?.removeListener(this)
             exoPlayer?.setVideoSurface(null)
             exoPlayer?.stop()
+            exoPlayer?.clearMediaItems()
             exoPlayer?.release()
+            adaptiveLoadControl?.trimBuffers()
         } catch (e: Exception) {
             Log.w(TAG, "Error releasing ExoPlayer: ${e.message}")
         } finally {
@@ -594,6 +597,9 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
 
                 try {
                     currentVideoOutputMode = videoOutputMode
+                    if (exoPlayer?.playerError != null) {
+                        releasePlayerInternal()
+                    }
                     val (player, texId) = ensurePlayer(videoOutputMode)
                     mediaSessionId++
                     lastVideoWidth = 0
@@ -685,6 +691,7 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
                     exoPlayer?.pause()
                     exoPlayer?.stop()
                     exoPlayer?.clearMediaItems()
+                    adaptiveLoadControl?.trimBuffers()
                     updateKeepScreenOn(false)
                     emitEvent(mapOf("type" to "cues", "lines" to emptyList<String>()))
                     emitStateSnapshot()

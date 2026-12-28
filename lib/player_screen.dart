@@ -543,14 +543,22 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     }
     FloxNavShell.instance.popFullScreenVideo();
     _osdTimer?.cancel();
+    _osdTimer = null;
     _clockTimer?.cancel();
+    _clockTimer = null;
     _historyTimer?.cancel();
+    _historyTimer = null;
     _upNextCountdownTimer?.cancel();
+    _upNextCountdownTimer = null;
     _stallWatchdogTimer?.cancel();
+    _stallWatchdogTimer = null;
     _cancelLiveRetryWait();
     _sportsVerifyTimer?.cancel();
+    _sportsVerifyTimer = null;
     _actionBadgeTimer?.cancel();
+    _actionBadgeTimer = null;
     _hybridBannerTimer?.cancel();
+    _hybridBannerTimer = null;
     _stopStallWatchdog();
     _player.isCompleted.removeListener(_onPlayerCompleted);
     _player.errorMessage.removeListener(_onPlayerError);
@@ -561,9 +569,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     _player.cancelPendingOpens();
     _activeUrl = '';
     _activeChannelEntry = null;
-    if (_player.isSessionActive) {
-      unawaited(_player.safeStopAndRelease());
-    }
+    unawaited(_player.safeStopAndRelease());
     _rootFocus.dispose();
     _errorVlcFocusNode.dispose();
     _osdPlayFocusNode.dispose();

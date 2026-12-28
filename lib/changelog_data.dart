@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.70',
+      title: 'Fix: Fire TV VOD Buffer RAM Cap & Add-ons D-Pad Freeze',
+      changes: [
+        'Capped Media3 DefaultLoadControl VOD buffer durations (12s-25s) and target RAM budget (20 MB VOD / 16 MB Live with size-prioritized enforcement) and ensured clean decoder/buffer release on stop, error, and reopen to prevent Fire TV OOM crashes',
+        'Hardened player teardown in FloxPlayerScreen.dispose() to cancel/null all timers and release native player sessions and wake locks reliably',
+        'Converted the Add-ons community list to lazy ListView.builder with RepaintBoundary, fixed OrderedTraversalPolicy D-pad traversal across filter bar, category pills, and addon cards, and standardized #00D4FF/#06121E focus pills',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.69',
       title: 'Perf: Local-First Persistence & Non-Blocking Startup',
       changes: [
