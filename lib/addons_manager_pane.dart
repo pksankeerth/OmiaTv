@@ -1053,7 +1053,7 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
           // Lazy Scrollable body: Metadata Provider Card + Addons list
           Expanded(
             child: FocusTraversalOrder(
-              order: const NumericFocusOrder(3.0),
+              order: NumericFocusOrder(showCategoryChips ? 3.0 : 2.0),
               child: ListView.builder(
                 padding: const EdgeInsets.only(right: 6, bottom: 28),
                 itemCount: listCount,
@@ -1487,272 +1487,302 @@ class _DebrifyAddonCard extends StatelessWidget {
         ? item.badges.take(3).toList()
         : const <String>['STREAMS'];
 
-    return FloxTvFocusable(
-      borderRadius: BorderRadius.circular(16),
-      onTap: onTapCard,
-      builder: (_, focused) => AnimatedContainer(
-        duration: const Duration(milliseconds: 110),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: focused ? const Color(0x2400D4FF) : const Color(0xFF111520),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: focused
-                ? accent
-                : (item.isInstalled && item.isEnabled
-                    ? purple.withValues(alpha: 0.45)
-                    : Colors.white12),
-            width: focused ? 2.5 : 1.0,
-          ),
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF111520),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: item.isInstalled && item.isEnabled
+              ? purple.withValues(alpha: 0.45)
+              : Colors.white12,
+          width: 1.0,
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                color: purple.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(11),
-                border: Border.all(color: purple.withValues(alpha: 0.35)),
-              ),
-              child: const Icon(
-                Icons.extension_rounded,
-                size: 21,
-                color: purple,
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          item.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: FloxTypography.bodyTitleSize,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          item.version.startsWith('v')
-                              ? item.version
-                              : 'v${item.version}',
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      if (item.needsDebrid &&
-                          FloxSettingsStore.activeDebrid != null) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: mint.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            FloxSettingsStore.activeDebrid!.badgeCode,
-                            style: const TextStyle(
-                              color: mint,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: FloxTvFocusable(
+              borderRadius: BorderRadius.circular(12),
+              onTap: onTapCard,
+              builder: (_, infoFocused) => AnimatedContainer(
+                duration: const Duration(milliseconds: 110),
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: infoFocused
+                      ? const Color(0x2400D4FF)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: infoFocused ? accent : Colors.transparent,
+                    width: infoFocused ? 2.0 : 1.0,
                   ),
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        mediaTypesText,
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.56),
-                          fontSize: FloxTypography.badgeSize,
-                          fontWeight: FontWeight.w600,
-                        ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: purple.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(color: purple.withValues(alpha: 0.35)),
                       ),
-                      for (final badge in badges)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: purple.withValues(alpha: 0.20),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: purple.withValues(alpha: 0.45),
-                            ),
-                          ),
-                          child: Text(
-                            badge.toUpperCase(),
-                            style: const TextStyle(
-                              color: Color(0xFFC4B5FD),
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    item.description,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.72),
-                      fontSize: FloxTypography.subtitleSize,
+                      child: const Icon(
+                        Icons.extension_rounded,
+                        size: 21,
+                        color: purple,
+                      ),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  item.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: FloxTypography.bodyTitleSize,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.08),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  item.version.startsWith('v')
+                                      ? item.version
+                                      : 'v${item.version}',
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              if (item.needsDebrid &&
+                                  FloxSettingsStore.activeDebrid != null) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: mint.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    FloxSettingsStore.activeDebrid!.badgeCode,
+                                    style: const TextStyle(
+                                      color: mint,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                mediaTypesText,
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.56),
+                                  fontSize: FloxTypography.badgeSize,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              for (final badge in badges)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: purple.withValues(alpha: 0.20),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(
+                                      color: purple.withValues(alpha: 0.45),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    badge.toUpperCase(),
+                                    style: const TextStyle(
+                                      color: Color(0xFFC4B5FD),
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.5,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            item.description,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.72),
+                              fontSize: FloxTypography.subtitleSize,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(width: 14),
-            Row(
+          ),
+          const SizedBox(width: 12),
+          FocusTraversalGroup(
+            policy: OrderedTraversalPolicy(),
+            child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                FloxTvFocusable(
-                  borderRadius: BorderRadius.circular(20),
-                  onTap: onActionTap,
-                  builder: (_, btnFocused) {
-                    if (!item.isInstalled) {
+                FocusTraversalOrder(
+                  order: const NumericFocusOrder(1.0),
+                  child: FloxTvFocusable(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: onActionTap,
+                    builder: (_, btnFocused) {
+                      if (!item.isInstalled) {
+                        return Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: btnFocused
+                                ? kFloxTvFocusFill
+                                : mint.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: btnFocused ? accent : mint,
+                              width: btnFocused ? 2.0 : 1.0,
+                            ),
+                            boxShadow:
+                                btnFocused ? kFloxTvDoubleRingShadows : null,
+                          ),
+                          child: isInstalling
+                              ? SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: btnFocused
+                                        ? kFloxTvInvertedText
+                                        : Colors.white,
+                                  ),
+                                )
+                              : Text(
+                                  'Install',
+                                  style: TextStyle(
+                                    color: btnFocused
+                                        ? kFloxTvInvertedText
+                                        : mint,
+                                    fontSize: FloxTypography.subtitleSize,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                        );
+                      }
+
+                      final isOn = item.isEnabled;
                       return Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
+                          horizontal: 13,
+                          vertical: 7,
                         ),
                         decoration: BoxDecoration(
                           color: btnFocused
                               ? kFloxTvFocusFill
-                              : mint.withValues(alpha: 0.16),
+                              : (isOn
+                                  ? purple.withValues(alpha: 0.88)
+                                  : Colors.white.withValues(alpha: 0.08)),
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(
-                            color: btnFocused ? accent : mint,
+                            color: btnFocused
+                                ? accent
+                                : (isOn ? purple : Colors.white24),
                             width: btnFocused ? 2.0 : 1.0,
                           ),
                           boxShadow:
                               btnFocused ? kFloxTvDoubleRingShadows : null,
                         ),
-                        child: isInstalling
-                            ? SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: btnFocused
-                                      ? kFloxTvInvertedText
-                                      : Colors.white,
-                                ),
-                              )
-                            : Text(
-                                'Install',
-                                style: TextStyle(
-                                  color: btnFocused
-                                      ? kFloxTvInvertedText
-                                      : mint,
-                                  fontSize: FloxTypography.subtitleSize,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
+                        child: Text(
+                          isOn ? 'Installed • ON' : 'Installed • OFF',
+                          style: TextStyle(
+                            color: btnFocused
+                                ? kFloxTvInvertedText
+                                : (isOn ? Colors.white : Colors.white60),
+                            fontSize: FloxTypography.subtitleSize,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
                       );
-                    }
-
-                    final isOn = item.isEnabled;
-                    return Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 13,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: btnFocused
-                            ? kFloxTvFocusFill
-                            : (isOn
-                                ? purple.withValues(alpha: 0.88)
-                                : Colors.white.withValues(alpha: 0.08)),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: btnFocused
-                              ? accent
-                              : (isOn ? purple : Colors.white24),
-                          width: btnFocused ? 2.0 : 1.0,
-                        ),
-                        boxShadow:
-                            btnFocused ? kFloxTvDoubleRingShadows : null,
-                      ),
-                      child: Text(
-                        isOn ? 'Installed • ON' : 'Installed • OFF',
-                        style: TextStyle(
-                          color: btnFocused
-                              ? kFloxTvInvertedText
-                              : (isOn ? Colors.white : Colors.white60),
-                          fontSize: FloxTypography.subtitleSize,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    );
-                  },
+                    },
+                  ),
                 ),
                 if (item.isInstalled && onRemoveTap != null) ...[
                   const SizedBox(width: 8),
-                  FloxTvFocusable(
-                    borderRadius: BorderRadius.circular(18),
-                    onTap: onRemoveTap!,
-                    builder: (_, rmFocused) => Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: rmFocused
-                            ? const Color(0xFFEF4444)
-                            : const Color(0xFFEF4444).withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(
-                          color: rmFocused
-                              ? Colors.white
-                              : const Color(0xFFEF4444).withValues(alpha: 0.65),
-                          width: rmFocused ? 2.0 : 1.0,
+                  FocusTraversalOrder(
+                    order: const NumericFocusOrder(2.0),
+                    child: FloxTvFocusable(
+                      borderRadius: BorderRadius.circular(18),
+                      onTap: onRemoveTap!,
+                      builder: (_, rmFocused) => Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
                         ),
-                      ),
-                      child: Text(
-                        'Remove',
-                        style: TextStyle(
+                        decoration: BoxDecoration(
                           color: rmFocused
-                              ? Colors.white
-                              : const Color(0xFFFCA5A5),
-                          fontSize: FloxTypography.subtitleSize,
-                          fontWeight: FontWeight.w700,
+                              ? kFloxTvFocusFill
+                              : const Color(0xFFEF4444).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: rmFocused
+                                ? accent
+                                : const Color(0xFFEF4444)
+                                    .withValues(alpha: 0.65),
+                            width: rmFocused ? 2.0 : 1.0,
+                          ),
+                          boxShadow:
+                              rmFocused ? kFloxTvDoubleRingShadows : null,
+                        ),
+                        child: Text(
+                          'Remove',
+                          style: TextStyle(
+                            color: rmFocused
+                                ? kFloxTvInvertedText
+                                : const Color(0xFFFCA5A5),
+                            fontSize: FloxTypography.subtitleSize,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
                     ),
@@ -1760,8 +1790,8 @@ class _DebrifyAddonCard extends StatelessWidget {
                 ],
               ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

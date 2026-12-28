@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.70",
-  "build_number": "203",
-  "buildNumber": 203,
+  "version": "1.7.71",
+  "build_number": "204",
+  "buildNumber": 204,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.70+203/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.71+204/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.70+203: Capped Media3 VOD buffer RAM (20 MB / 25s) and hardened player teardown to prevent Fire TV OOM crashes, plus lazy ListView.builder and fixed D-pad traversal on the Add-ons screen."
+  "notes": "v1.7.71+204: Fixed Fire TV D-pad navigation to Installed ON/OFF and Remove buttons under External Add-ons by separating card info focus from the action buttons row."
 }

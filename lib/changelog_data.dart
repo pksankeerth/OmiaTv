@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.71',
+      title: 'Fix: Fire TV D-Pad Focus to Installed & Remove Buttons in External Add-ons',
+      changes: [
+        'Removed the outer overlapping FloxTvFocusable wrapper on add-on cards so the card info area, Installed ON/OFF pill, and Remove button sit side-by-side without swallowing D-pad Left/Right/Up/Down navigation',
+        'Updated FocusTraversalOrder when the category chips row is hidden (such as MANAGE = External) and applied #00D4FF cyan focus fill with #06121E inverted text to the Remove button',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.70',
       title: 'Fix: Fire TV VOD Buffer RAM Cap & Add-ons D-Pad Freeze',
       changes: [
