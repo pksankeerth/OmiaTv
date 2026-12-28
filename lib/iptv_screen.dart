@@ -23,6 +23,144 @@ import 'widgets/live_clock_widget.dart';
 
 export 'iptv_ingestion.dart';
 
+/// Lightweight UI-only channel display-name normalizer.
+///
+/// Cleans noisy IPTV decorator characters (`#`, `*`, `=`, `~`, `|`, `•`, `>`,
+/// `<`, extra dashes/underscores), removes redundant country/VIP/provider tags
+/// duplicated in [group] or [sourceName], collapses repeated tokens such as
+/// `F1 - F1 TV` → `F1 TV`, and collapses extra whitespace.
+///
+/// Never modifies underlying stream URLs, IDs, or EPG mappings.
+String cleanChannelDisplayName(
+  String raw, {
+  String group = '',
+  String sourceName = '',
+}) {
+  if (raw.isEmpty) return '';
+
+  // 1. Strip decorator runs and normalize repeated dashes/spaces.
+  var cleaned = raw
+      .replaceAll(RegExp(r'[#*=~|•><_]+'), ' ')
+      .replaceAll(RegExp(r'\s*-{2,}\s*'), ' - ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  cleaned = cleaned
+      .replaceAll(RegExp(r'^[\s\-:|.,]+'), '')
+      .replaceAll(RegExp(r'[\s\-:|.,]+$'), '')
+      .trim();
+  if (cleaned.isEmpty) return '';
+
+  // 2. Remove redundant provider prefix when duplicated from sourceName.
+  final normSource = sourceName.trim();
+  if (normSource.isNotEmpty) {
+    final escapedSrc = RegExp.escape(normSource);
+    final stripped = cleaned.replaceFirst(
+      RegExp('^$escapedSrc\\s*[-:]\\s*', caseSensitive: false),
+      '',
+    ).trim();
+    if (stripped.length >= 2) cleaned = stripped;
+  }
+
+  // 3. Remove redundant country/VIP/category prefix tags duplicated in group.
+  final groupUpper = group.toUpperCase();
+  if (groupUpper.isNotEmpty) {
+    final groupTokens = RegExp(r'[A-Z0-9]{2,}')
+        .allMatches(groupUpper)
+        .map((m) => m.group(0)!)
+        .toSet();
+    final commonTags = <String>{
+      'US', 'USA', 'UK', 'GB', 'IN', 'IND', 'CA', 'CAN', 'AU', 'AUS',
+      'DE', 'FR', 'ES', 'IT', 'NL', 'PT', 'BR', 'AR', 'MX', 'ZA',
+      'VIP', 'RAW', 'HEVC', 'BACKUP', '4K', 'UHD', 'FHD', 'HD', 'SD',
+      'F1', 'NBA', 'NFL', 'MLB', 'NHL', 'UFC', 'PPV', 'EPL', 'UCL',
+    };
+    final removable = groupTokens.intersection(commonTags);
+    for (int pass = 0; pass < 2; pass++) {
+      final prefixMatch = RegExp(
+        r'^[\[(]?([A-Za-z0-9]{2,6})[\])]?\s*[-:]\s*(.+)$',
+      ).firstMatch(cleaned);
+      if (prefixMatch == null) break;
+      final tag = prefixMatch.group(1)!.toUpperCase();
+      final rest = prefixMatch.group(2)!.trim();
+      if (removable.contains(tag) && rest.length >= 2) {
+        cleaned = rest;
+      } else {
+        break;
+      }
+    }
+    if (groupTokens.contains('VIP')) {
+      final noVip = cleaned
+          .replaceAll(RegExp(r'[\[(]VIP[\])]', caseSensitive: false), ' ')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      if (noVip.length >= 2) cleaned = noVip;
+    }
+  }
+
+  // 4. Split on dash separators and collapse repeated tokens across segments
+  //    (e.g. `F1 - F1 TV - RACE` → `F1 TV - RACE`).
+  final rawSegments = cleaned
+      .split(RegExp(r'\s+-\s+'))
+      .map((s) => s.trim())
+      .where((s) => s.isNotEmpty)
+      .toList();
+  final dedupedSegments = <String>[];
+  for (final seg in rawSegments) {
+    // Collapse adjacent duplicate words inside each segment (`F1 F1 TV` → `F1 TV`).
+    final words = seg.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    final collapsedWords = <String>[];
+    for (final w in words) {
+      if (collapsedWords.isNotEmpty &&
+          collapsedWords.last.toLowerCase() == w.toLowerCase()) {
+        continue;
+      }
+      collapsedWords.add(w);
+    }
+    final normSeg = collapsedWords.join(' ').trim();
+    if (normSeg.isEmpty) continue;
+
+    if (dedupedSegments.isNotEmpty) {
+      final prev = dedupedSegments.last;
+      final prevLower = prev.toLowerCase();
+      final curLower = normSeg.toLowerCase();
+      // Exact duplicate segment: `F1 - F1` → `F1`
+      if (prevLower == curLower) continue;
+      // Previous short token repeated at start of next segment:
+      // `F1 - F1 TV` → `F1 TV`
+      if (curLower.startsWith('$prevLower ')) {
+        dedupedSegments[dedupedSegments.length - 1] = normSeg;
+        continue;
+      }
+      // Next short token already finishes previous segment:
+      // `SKY F1 - F1` → `SKY F1`
+      if (prevLower.endsWith(' $curLower')) {
+        continue;
+      }
+    }
+    dedupedSegments.add(normSeg);
+  }
+
+  final joined = dedupedSegments.isNotEmpty ? dedupedSegments.join(' - ') : cleaned;
+  return joined
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll(RegExp(r'^[\s\-:|.,]+'), '')
+      .replaceAll(RegExp(r'[\s\-:|.,]+$'), '')
+      .trim();
+}
+
+/// Returns true if [ch] is a pure separator/divider row (no text after
+/// cleaning or wrapped in `###`/`***`/`===` with no playable stream URL).
+bool isChannelSeparatorHeader(IptvChannelEntry ch) {
+  final cleaned = cleanChannelDisplayName(
+    ch.name,
+    group: ch.group,
+    sourceName: ch.sourceName,
+  );
+  if (cleaned.isEmpty) return true;
+  if (ch.streamUrl.trim().isEmpty) return true;
+  return false;
+}
+
 /// Multi-level Sports filter constants (`Sports` -> `Region` -> `Sport/League`).
 class FloxIptvSportsFilter {
   static const List<String> regionOptions = [
@@ -999,7 +1137,11 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
           side: BorderSide(color: _accentCyan.withValues(alpha: 0.45)),
         ),
         title: Text(
-          ch.name,
+          cleanChannelDisplayName(
+            ch.name,
+            group: ch.group,
+            sourceName: ch.sourceName,
+          ),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
@@ -1873,6 +2015,13 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
               );
             }
 
+            final distinctProvidersInView = <String>{
+              for (final c in _channels)
+                if (c.sourceName.trim().isNotEmpty) c.sourceName.trim(),
+            };
+            final showProviderPill =
+                _selectedProvider == 'All' && distinctProvidersInView.length > 1;
+
             return Column(
               children: [
                 banner,
@@ -1898,11 +2047,24 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
               );
             }
             final ch = _channels[idx];
+            final displayName = cleanChannelDisplayName(
+              ch.name,
+              group: ch.group,
+              sourceName: ch.sourceName,
+            );
+            if (isChannelSeparatorHeader(ch)) {
+              if (displayName.isEmpty) {
+                return const SizedBox.shrink();
+              }
+              return _LiveSectionHeaderRow(title: displayName);
+            }
             final resolvedLogo =
                 _IptvChannelLogoHelper.resolveLogoUrl(ch, _suppressedLogoUrls);
             return _LiveChannelRow(
               key: ValueKey('ch_row_${ch.id}'),
               channel: ch,
+              displayName: displayName,
+              showProviderPill: showProviderPill,
               resolvedLogoUrl: resolvedLogo,
               focusNode: idx == 0 ? _firstChannelFocus : null,
               isPreviewing: _previewChannel != null &&
@@ -2013,7 +2175,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                       const SizedBox(height: 10),
                       Text(
                         active != null
-                            ? 'Press OK or â–¶ on ${active.name} to preview'
+                            ? 'Press OK or â–¶ on ${cleanChannelDisplayName(active.name, group: active.group, sourceName: active.sourceName)} to preview'
                             : 'Select a channel to preview',
                         style: TextStyle(
                           color: Colors.white.withValues(alpha: 0.65),
@@ -2083,8 +2245,8 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                             ),
                             child: _FloxMarqueeText(
                               text: _previewChannel!.sourceName.trim().isNotEmpty
-                                  ? '${_previewChannel!.number}  ${_previewChannel!.name}  •  ${_previewChannel!.sourceName}'
-                                  : '${_previewChannel!.number}  ${_previewChannel!.name}',
+                                  ? '${_previewChannel!.number}  ${cleanChannelDisplayName(_previewChannel!.name, group: _previewChannel!.group, sourceName: _previewChannel!.sourceName)}  •  ${_previewChannel!.sourceName}'
+                                  : '${_previewChannel!.number}  ${cleanChannelDisplayName(_previewChannel!.name, group: _previewChannel!.group, sourceName: _previewChannel!.sourceName)}',
                               active: true,
                               style: const TextStyle(
                                 color: Colors.white,
@@ -2436,8 +2598,51 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
 
 }
 
+class _LiveSectionHeaderRow extends StatelessWidget {
+  final String title;
+  const _LiveSectionHeaderRow({required this.title});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Container(
+              height: 1,
+              color: Colors.white.withValues(alpha: 0.12),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            title.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: const Color(0xFF00E5FF).withValues(alpha: 0.72),
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.1,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Container(
+              height: 1,
+              color: Colors.white.withValues(alpha: 0.12),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _LiveChannelRow extends StatefulWidget {
   final IptvChannelEntry channel;
+  final String displayName;
+  final bool showProviderPill;
   final String resolvedLogoUrl;
   final FocusNode? focusNode;
   final bool isPreviewing;
@@ -2454,6 +2659,8 @@ class _LiveChannelRow extends StatefulWidget {
   const _LiveChannelRow({
     super.key,
     required this.channel,
+    required this.displayName,
+    this.showProviderPill = false,
     required this.resolvedLogoUrl,
     this.focusNode,
     required this.isPreviewing,
@@ -2583,15 +2790,17 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
                                   cacheHeight: 54,
                                   fit: BoxFit.contain,
                                   errorBuilder: (_, __, ___) =>
-                                      _ChannelInitialsBadge(name: ch.name),
+                                      _ChannelInitialsBadge(name: widget.displayName),
                                 )
-                              : _ChannelInitialsBadge(name: ch.name),
+                              : _ChannelInitialsBadge(name: widget.displayName),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: _FloxMarqueeText(
-                          text: ch.name,
+                          text: widget.displayName.isNotEmpty
+                              ? widget.displayName
+                              : ch.name,
                           active: _focused,
                           style: TextStyle(
                             color: Colors.white,
@@ -2602,7 +2811,8 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
                           ),
                         ),
                       ),
-                      if (ch.sourceName.trim().isNotEmpty)
+                      if (widget.showProviderPill &&
+                          ch.sourceName.trim().isNotEmpty)
                         Container(
                           margin: const EdgeInsets.only(left: 6),
                           padding: const EdgeInsets.symmetric(

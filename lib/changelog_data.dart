@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.79',
+      title: 'Live TV Display-Name Normalizer & Decluttered Provider Pills',
+      changes: [
+        'Added cleanChannelDisplayName() to strip noisy decorator symbols (#, *, =, ~, |, •, >, <, extra dashes/underscores), redundant country/VIP/provider prefixes duplicated in the group label, and repeated tokens (e.g., F1 - F1 TV to F1 TV) for UI display without altering stream URLs, IDs, or EPG mappings',
+        'Hidden per-row provider pills when viewing a single active provider so cleaned channel titles have more room before truncating, showing pills only in mixed multi-provider lists',
+        'Hidden empty pure-divider rows and rendered non-stream separator rows cleanly as subtle section headers',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.78',
       title: 'Multi-Username Xtream Profiles & Stale-While-Revalidate Cache',
       changes: [
