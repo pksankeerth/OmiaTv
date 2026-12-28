@@ -2626,16 +2626,11 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
     if (targetContext != null) {
       Scrollable.ensureVisible(
         targetContext,
-        duration: const Duration(milliseconds: 120),
-        curve: Curves.easeOut,
+        duration: Duration.zero,
       );
       return;
     }
-    scrollController.animateTo(
-      MediaQuery.of(context).size.height * 0.85,
-      duration: const Duration(milliseconds: 120),
-      curve: Curves.easeOut,
-    );
+    scrollController.jumpTo(MediaQuery.of(context).size.height * 0.85);
   }
 
   Future<void> playTrailer() async {
@@ -6507,8 +6502,7 @@ class _TvFocusableCardState extends State<_TvFocusableCard> {
           safeEnsureVisible(
             context,
             alignment: 0.45,
-            duration: const Duration(milliseconds: 100),
-            curve: Curves.easeOut,
+            duration: Duration.zero,
           );
         }
       });

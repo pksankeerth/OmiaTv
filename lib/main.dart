@@ -44,8 +44,8 @@ void main() {
   runZonedGuarded(() {
     WidgetsFlutterBinding.ensureInitialized();
     // Bound in-memory decoded image cache for 1.5-2 GB RAM Fire TV devices.
-    PaintingBinding.instance.imageCache.maximumSizeBytes = 64 * 1024 * 1024;
-    PaintingBinding.instance.imageCache.maximumSize = 240;
+    PaintingBinding.instance.imageCache.maximumSize = 80;
+    PaintingBinding.instance.imageCache.maximumSizeBytes = 64 << 20;
     if (kIsWeb) {
       flox_io.initWebSqliteDatabaseFactory();
     }

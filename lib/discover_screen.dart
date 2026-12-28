@@ -541,11 +541,7 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
 
   void _focusFirstDiscoverItem() {
     if (_mainScrollCtrl.hasClients && _mainScrollCtrl.offset > 0) {
-      _mainScrollCtrl.animateTo(
-        0,
-        duration: const Duration(milliseconds: 110),
-        curve: Curves.easeOut,
-      );
+      _mainScrollCtrl.jumpTo(0);
     }
     if (mounted &&
         _firstPosterNode.context != null &&

@@ -124,7 +124,7 @@ bool safeRequestFocus(FocusNode? node, {bool Function()? isMounted}) {
 void safeEnsureVisible(
   BuildContext? ctx, {
   double alignment = 0.2,
-  Duration duration = const Duration(milliseconds: 120),
+  Duration duration = Duration.zero,
   Curve curve = Curves.easeOut,
 }) {
   if (ctx == null) return;
@@ -295,7 +295,7 @@ class FloxTvFocusable extends StatefulWidget {
 
 class _FloxTvFocusableState extends State<FloxTvFocusable> {
   FocusNode? _internalFocusNode;
-  bool _focused = false;
+  final ValueNotifier<bool> _focusedNotifier = ValueNotifier<bool>(false);
   DateTime? _lastRepeatKeyAt;
 
   FocusNode get _effectiveFocusNode =>
@@ -304,23 +304,24 @@ class _FloxTvFocusableState extends State<FloxTvFocusable> {
   @override
   void dispose() {
     _internalFocusNode?.dispose();
+    _focusedNotifier.dispose();
     super.dispose();
   }
 
   void _handleFocusChange(bool focused) {
-    if (mounted && _focused != focused) {
-      setState(() => _focused = focused);
+    if (!mounted) return;
+    if (_focusedNotifier.value != focused) {
+      _focusedNotifier.value = focused;
     }
     widget.onFocusChange?.call(focused);
     if (focused && widget.ensureVisible) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !context.mounted || !_focused) return;
+        if (!mounted || !context.mounted || !_focusedNotifier.value) return;
         if (!_effectiveFocusNode.hasFocus) return;
         safeEnsureVisible(
           context,
           alignment: 0.2,
-          duration: const Duration(milliseconds: 120),
-          curve: Curves.easeOut,
+          duration: Duration.zero,
         );
       });
     }
@@ -338,8 +339,8 @@ class _FloxTvFocusableState extends State<FloxTvFocusable> {
     final invertText = widget.focusFillColor == null ||
         widget.focusFillColor == kFloxTvFocusFill;
 
-    Widget wrapInverted(Widget child) {
-      if (!_focused || !invertText) return child;
+    Widget wrapInverted(bool focused, Widget child) {
+      if (!focused || !invertText) return child;
       return IconTheme.merge(
         data: const IconThemeData(color: kFloxTvInvertedText),
         child: DefaultTextStyle.merge(
@@ -352,56 +353,22 @@ class _FloxTvFocusableState extends State<FloxTvFocusable> {
       );
     }
 
-    Widget content;
-    if (widget.builder != null) {
-      content = wrapInverted(widget.builder!(context, _focused));
-    } else {
-      content = AnimatedContainer(
-        duration: const Duration(milliseconds: 120),
-        curve: Curves.easeOut,
-        padding: widget.padding,
-        decoration: BoxDecoration(
-          gradient: _focused && invertText ? kTvFocusGradient : null,
-          color: _focused ? focusFill : idleFill,
-          borderRadius: radius,
-          border: Border.all(
-            color: _focused ? focusBorder : idleBorder,
-            width: _focused ? 2.0 : 1.0,
-          ),
-          boxShadow: _focused
-              ? (invertText
-                  ? kFloxTvDoubleRingShadows
-                  : [
-                      BoxShadow(
-                        color: focusBorder.withValues(alpha: 0.55),
-                        blurRadius: 14,
-                        spreadRadius: 1,
-                      ),
-                    ])
-              : null,
-        ),
-        child: wrapInverted(widget.child ?? const SizedBox.shrink()),
-      );
-    }
-
-    if (widget.scaleOnFocus != 1.0) {
-      content = AnimatedScale(
-        scale: _focused ? widget.scaleOnFocus : 1.0,
-        duration: const Duration(milliseconds: 120),
-        curve: Curves.easeOutCubic,
-        child: content,
-      );
-    }
+    final staticChild = widget.builder == null
+        ? (widget.child ?? const SizedBox.shrink())
+        : null;
 
     return RepaintBoundary(
       child: MouseRegion(
         onEnter: (_) {
-          if (mounted && !_focused) setState(() => _focused = true);
+          if (mounted && !_focusedNotifier.value) {
+            _focusedNotifier.value = true;
+          }
         },
         onExit: (_) {
+          if (!mounted) return;
           final hasFocus = _effectiveFocusNode.hasFocus;
-          if (mounted && _focused != hasFocus) {
-            setState(() => _focused = hasFocus);
+          if (_focusedNotifier.value != hasFocus) {
+            _focusedNotifier.value = hasFocus;
           }
         },
         child: Focus(
@@ -434,7 +401,58 @@ class _FloxTvFocusableState extends State<FloxTvFocusable> {
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
             onLongPress: widget.onLongPress,
-            child: content,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _focusedNotifier,
+              child: staticChild,
+              builder: (context, focused, child) {
+                Widget content;
+                if (widget.builder != null) {
+                  content = wrapInverted(
+                    focused,
+                    widget.builder!(context, focused),
+                  );
+                } else {
+                  content = AnimatedContainer(
+                    duration: const Duration(milliseconds: 50),
+                    curve: Curves.easeOut,
+                    padding: widget.padding,
+                    decoration: BoxDecoration(
+                      gradient: focused && invertText ? kTvFocusGradient : null,
+                      color: focused ? focusFill : idleFill,
+                      borderRadius: radius,
+                      border: Border.all(
+                        color: focused ? focusBorder : idleBorder,
+                        width: focused ? 2.0 : 1.0,
+                      ),
+                      boxShadow: focused
+                          ? (invertText
+                              ? kFloxTvDoubleRingShadows
+                              : [
+                                  BoxShadow(
+                                    color: focusBorder.withValues(alpha: 0.55),
+                                    blurRadius: 14,
+                                    spreadRadius: 1,
+                                  ),
+                                ])
+                          : null,
+                    ),
+                    child: wrapInverted(
+                      focused,
+                      child ?? const SizedBox.shrink(),
+                    ),
+                  );
+                }
+                if (widget.scaleOnFocus != 1.0) {
+                  content = AnimatedScale(
+                    scale: focused ? widget.scaleOnFocus : 1.0,
+                    duration: const Duration(milliseconds: 50),
+                    curve: Curves.easeOutCubic,
+                    child: content,
+                  );
+                }
+                return content;
+              },
+            ),
           ),
         ),
       ),

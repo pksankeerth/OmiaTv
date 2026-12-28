@@ -271,6 +271,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
 
   @override
   void dispose() {
+    _searchSeq++;
     if (_subscribedRoute != null) {
       floxRouteObserver.unsubscribe(this);
       _subscribedRoute = null;
@@ -278,6 +279,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     FloxTvBackCoordinator.unregister(_handleSearchBack);
     FloxNavShell.instance.clearTopLevelFocusAnchor(_focusFirstFallback);
     _debounceTimer?.cancel();
+    _debounceTimer = null;
     _searchController.dispose();
     if (widget.externalEntryFocusNode == null) {
       _searchBarFocus.dispose();
@@ -836,10 +838,10 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     });
 
     _precacheTopPosters([
-      ...movieList.take(8),
-      ...seriesList.take(8),
-      ...soapList.take(6),
-      ...showsList.take(8),
+      ...movieList.take(4),
+      ...seriesList.take(4),
+      ...soapList.take(2),
+      ...showsList.take(2),
     ]);
   }
 
@@ -888,7 +890,10 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
       if (url.isEmpty) continue;
       if (kIsWeb && url.contains('images.metahub.space')) continue;
       unawaited(
-        precacheImage(NetworkImage(url), context).catchError((_) {}),
+        precacheImage(
+          ResizeImage(NetworkImage(url), width: 260),
+          context,
+        ).catchError((_) {}),
       );
     }
   }
@@ -2196,6 +2201,7 @@ class _SearchResultPosterCardState extends State<_SearchResultPosterCard> {
   @override
   void dispose() {
     _longPressTimer?.cancel();
+    _longPressTimer = null;
     _focused.dispose();
     super.dispose();
   }
@@ -2307,8 +2313,8 @@ class _SearchResultPosterCardState extends State<_SearchResultPosterCard> {
             child: ValueListenableBuilder<bool>(
               valueListenable: _focused,
               builder: (_, focused, cardBody) => AnimatedScale(
-                duration: const Duration(milliseconds: 100),
-                scale: focused ? 1.05 : 1.0,
+                duration: const Duration(milliseconds: 50),
+                scale: focused ? 1.04 : 1.0,
                 child: Container(
                   width: 138,
                   decoration: BoxDecoration(
@@ -2320,15 +2326,6 @@ class _SearchResultPosterCardState extends State<_SearchResultPosterCard> {
                           : Colors.white12,
                       width: focused ? 2.5 : 1.2,
                     ),
-                    boxShadow: focused
-                        ? [
-                            BoxShadow(
-                              color: _FloxSearchScreenState._accentCyan
-                                  .withValues(alpha: 0.42),
-                              blurRadius: 14,
-                            ),
-                          ]
-                        : null,
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: cardBody,
@@ -2341,7 +2338,8 @@ class _SearchResultPosterCardState extends State<_SearchResultPosterCard> {
                     Image.network(
                       activeUrl,
                       fit: BoxFit.cover,
-                      filterQuality: FilterQuality.medium,
+                      cacheWidth: 260,
+                      filterQuality: FilterQuality.low,
                       webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
                       frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
                         if (wasSynchronouslyLoaded || frame != null) {

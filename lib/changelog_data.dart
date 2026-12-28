@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.75',
+      title: 'Fix: Cap Fire TV Image Cache & Eliminate Queued D-Pad Lag',
+      changes: [
+        'Lowered global PaintingBinding.instance.imageCache limits in main() to 80 entries and 64 MB max to prevent low-RAM Fire TV OOM crashes across Search, Discover, and Movie Details',
+        'Changed safeEnsureVisible and FloxTvFocusable scroll-into-view to Duration.zero (and jumpTo in Discover/Details), converted FloxTvFocusable focus highlights to leaf ValueNotifier + ValueListenableBuilder with 50ms transitions so rapid D-pad navigation never piles up animations or triggers setState rebuilds',
+        'Added cacheWidth: 260 and FilterQuality.low to Search poster cards, switched Search precaching to ResizeImage(width: 260) capped at 12 posters, and invalidated pending search sequences and timers cleanly on dispose',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.74',
       title: 'Fix: Movie Details Open Freeze & Search-Discover Rapid-Switch Crash',
       changes: [

@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.74",
-  "build_number": "207",
-  "buildNumber": 207,
+  "version": "1.7.75",
+  "build_number": "208",
+  "buildNumber": 208,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.74+207/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.75+208/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.74+207: Fix — eliminated Movie Details UI-thread open freeze (off-thread parsing, no full-screen blur, post-frame init, capped hero decode, scoped focus updates) and hardened Discover against rapid Search-Discover crashes (_isDisposed/generation guards, client/timer cleanup, tighter poster cacheWidth)."
+  "notes": "v1.7.75+208: Fix — capped Fire TV imageCache (80 entries / 64 MB), eliminated overlapping focus-scroll animations (Duration.zero + ValueNotifier focus highlights), and added cacheWidth/ResizeImage precache bounds and teardown guards in Search."
 }
