@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.86",
-  "build_number": "219",
-  "buildNumber": 219,
+  "version": "1.7.87",
+  "build_number": "220",
+  "buildNumber": 220,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.86+219/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.87+220/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.86+219: Removed legacy multi-press Back exit remnants and 400ms exit-dialog debounce, enforced strict 1-press = 1-step Back navigation opening Menu directly from root, and wrapped auto-hide status toasts/snackbars with ExcludeFocus + IgnorePointer."
+  "notes": "v1.7.87+220: Replaced repetitive English-only hero feed with a diverse rotating deck (Indian movies/series/daily soaps/reality, new English releases, Live SportsHub, and Continue Watching/Watchlist priority), made hero banner full-bleed with bottom-left scrim and dedicated SportsHub backdrops, and switched inline trailers to a single shared muted controller with fixed card bounds and ~1.7s focus dwell."
 }

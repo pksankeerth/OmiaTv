@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'dart:math' show Random;
+import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -60,6 +61,13 @@ class _CinemetaItem {
   final List<String> genres;
   final String releaseDate;
   final bool isComingSoon;
+  final String categoryTag;
+  final String languageLabel;
+  final String homeBadgeUrl;
+  final String awayBadgeUrl;
+  final String sportsScore;
+  final String sportsStatus;
+  final bool isPriority;
 
   const _CinemetaItem({
     required this.id,
@@ -78,6 +86,13 @@ class _CinemetaItem {
     this.genres = const [],
     this.releaseDate = '',
     this.isComingSoon = false,
+    this.categoryTag = '',
+    this.languageLabel = '',
+    this.homeBadgeUrl = '',
+    this.awayBadgeUrl = '',
+    this.sportsScore = '',
+    this.sportsStatus = '',
+    this.isPriority = false,
   });
 
   String get displayGenres => genres.take(2).join(' • ');
@@ -99,6 +114,13 @@ class _CinemetaItem {
         'genres': genres,
         'releaseDate': releaseDate,
         'isComingSoon': isComingSoon,
+        'categoryTag': categoryTag,
+        'languageLabel': languageLabel,
+        'homeBadgeUrl': homeBadgeUrl,
+        'awayBadgeUrl': awayBadgeUrl,
+        'sportsScore': sportsScore,
+        'sportsStatus': sportsStatus,
+        'isPriority': isPriority,
       };
 
   factory _CinemetaItem.fromJson(Map<String, dynamic> json) => _CinemetaItem(
@@ -121,8 +143,47 @@ class _CinemetaItem {
             const [],
         releaseDate: (json['releaseDate'] ?? '').toString(),
         isComingSoon: json['isComingSoon'] == true,
+        categoryTag: (json['categoryTag'] ?? '').toString(),
+        languageLabel: (json['languageLabel'] ?? '').toString(),
+        homeBadgeUrl: (json['homeBadgeUrl'] ?? '').toString(),
+        awayBadgeUrl: (json['awayBadgeUrl'] ?? '').toString(),
+        sportsScore: (json['sportsScore'] ?? '').toString(),
+        sportsStatus: (json['sportsStatus'] ?? '').toString(),
+        isPriority: json['isPriority'] == true,
       );
 }
+
+class _InlineTrailerViewState {
+  final String? targetKey;
+  final VideoPlayerController? controller;
+  final bool ready;
+  final bool muted;
+
+  const _InlineTrailerViewState({
+    this.targetKey,
+    this.controller,
+    this.ready = false,
+    this.muted = true,
+  });
+
+  static const empty = _InlineTrailerViewState();
+}
+
+const String _kLegacySportsBackdropUrl =
+    'https://image.tmdb.org/t/p/w1280/2u7zbn8EudG6kLlBzUYqP8RyFU4.jpg';
+
+const Map<String, String> _kHeroLanguageLabels = {
+  'hi': 'Hindi',
+  'te': 'Telugu',
+  'ta': 'Tamil',
+  'ml': 'Malayalam',
+  'kn': 'Kannada',
+  'en': 'English',
+  'bn': 'Bengali',
+  'mr': 'Marathi',
+  'pa': 'Punjabi',
+  'gu': 'Gujarati',
+};
 
 const Map<int, String> _kHomeTmdbGenreNames = {
   28: 'Action',
@@ -223,6 +284,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   final FocusNode _heroPlayNode = FocusNode(debugLabel: 'hero_play');
   final FocusNode _heroStreamsNode = FocusNode(debugLabel: 'hero_streams');
   final FocusNode _heroTrailerNode = FocusNode(debugLabel: 'hero_trailer');
+  final FocusNode _heroMuteNode = FocusNode(debugLabel: 'hero_mute');
   final FocusNode _firstCatalogCardNode =
       FocusNode(debugLabel: 'home_first_catalog_card');
   final FocusNode _genresFirstNode =
@@ -233,10 +295,25 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   bool _homeDisposed = false;
   int _activeHomeRowIndex = 0;
   int _activeHomeItemIndex = 0;
-  static const String _heroCachePrefsKey = 'flox_cached_hero_slides_v1';
+  static const String _heroCachePrefsKey = 'flox_cached_hero_slides_v2';
+  static const int _maxHeroSlides = 12;
+  static const Duration _inlineTrailerDwell = Duration(milliseconds: 1700);
+  final int _heroSessionSeed =
+      DateTime.now().microsecondsSinceEpoch ^ Random().nextInt(1 << 20);
   bool _appInBackground = false;
+  bool _lastMenuOpenState = false;
+  bool _heroZoneFocused = true;
   DateTime? _heroUserPausedUntil;
+  DateTime? _heroTrailerStartedAt;
   Timer? _heroAutoAdvanceTimer;
+  Timer? _trailerDwellTimer;
+  int _trailerRequestToken = 0;
+  VideoPlayerController? _sharedTrailerController;
+  String? _sharedTrailerTargetKey;
+  bool _sharedTrailerMuted = true;
+  bool _sharedTrailerReady = false;
+  final ValueNotifier<_InlineTrailerViewState> _inlineTrailerNotifier =
+      ValueNotifier<_InlineTrailerViewState>(_InlineTrailerViewState.empty);
   List<_HomeLiveChannelItem> _homeLiveChannels = [];
   List<_CinemetaItem> _dynamicHeroSlides = [];
   final ScrollController _homeScrollController = ScrollController();
@@ -305,22 +382,28 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
       if (mounted && isMenuOpen) setState(() {});
     });
     _heroAutoAdvanceTimer =
-        Timer.periodic(const Duration(seconds: 8), (_) {
+        Timer.periodic(const Duration(seconds: 9), (_) {
       final pausedByUser = _heroUserPausedUntil != null &&
           DateTime.now().isBefore(_heroUserPausedUntil!);
+      final heroTrailerPlaying = _sharedTrailerReady &&
+          _sharedTrailerTargetKey != null &&
+          _sharedTrailerTargetKey!.startsWith('hero:') &&
+          _heroTrailerStartedAt != null &&
+          DateTime.now().difference(_heroTrailerStartedAt!) <
+              const Duration(seconds: 25);
       if (!mounted ||
           selectedMenuIndex != 1 ||
           isMenuOpen ||
           _appInBackground ||
           pausedByUser ||
+          heroTrailerPlaying ||
           heroItems.length <= 1) {
         return;
       }
-      setState(() {
-        heroIndex = (heroIndex + 1) % heroItems.length;
-      });
-      _precacheAdjacentHeroSlides();
+      _setHeroSlideIndex((heroIndex + 1) % heroItems.length);
     });
+    _lastMenuOpenState = isMenuOpen;
+    FloxNavShell.instance.addListener(_onNavShellChanged);
     unawaited(FloxHomeLayoutStore.instance.load());
     unawaited(_loadHomeLiveChannels());
     unawaited(_loadHomeGenreBackdrops());
@@ -335,16 +418,231 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     _initProfileAndCatalogs();
   }
 
+  void _onNavShellChanged() {
+    final open = FloxNavShell.instance.isMenuOpen;
+    if (open == _lastMenuOpenState) return;
+    _lastMenuOpenState = open;
+    if (open) {
+      _stopSharedInlineTrailer();
+    } else if (mounted &&
+        selectedMenuIndex == 1 &&
+        !_appInBackground &&
+        _heroZoneFocused) {
+      _scheduleActiveHeroTrailer();
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appInBackground = state != AppLifecycleState.resumed;
-    if (state == AppLifecycleState.resumed && mounted) {
+    if (_appInBackground) {
+      _stopSharedInlineTrailer();
+    } else if (mounted) {
       unawaited(UpdateService.instance.checkForUpdate());
+      if (selectedMenuIndex == 1 && !isMenuOpen && _heroZoneFocused) {
+        _scheduleActiveHeroTrailer();
+      }
     }
   }
 
   void _pauseHeroAutoRotateBriefly() {
-    _heroUserPausedUntil = DateTime.now().add(const Duration(seconds: 10));
+    _heroUserPausedUntil = DateTime.now().add(const Duration(seconds: 12));
+  }
+
+  void _publishInlineTrailerState() {
+    _inlineTrailerNotifier.value = _InlineTrailerViewState(
+      targetKey: _sharedTrailerTargetKey,
+      controller: _sharedTrailerController,
+      ready: _sharedTrailerReady,
+      muted: _sharedTrailerMuted,
+    );
+  }
+
+  void _onSharedTrailerValueChanged() {
+    final vc = _sharedTrailerController;
+    if (vc == null || _homeDisposed || !mounted) return;
+    final val = vc.value;
+    if (val.hasError) {
+      _stopSharedInlineTrailer();
+      return;
+    }
+    final isReady = val.isInitialized &&
+        val.size.width > 0 &&
+        val.size.height > 0 &&
+        (val.isPlaying || val.position > Duration.zero);
+    if (isReady != _sharedTrailerReady) {
+      _sharedTrailerReady = isReady;
+      if (isReady &&
+          _sharedTrailerTargetKey != null &&
+          _sharedTrailerTargetKey!.startsWith('hero:')) {
+        _heroTrailerStartedAt = DateTime.now();
+      }
+      _publishInlineTrailerState();
+    }
+  }
+
+  void _stopSharedInlineTrailer({
+    String? onlyIfTargetKey,
+    bool cancelTimer = true,
+    bool notify = true,
+  }) {
+    if (onlyIfTargetKey != null && _sharedTrailerTargetKey != onlyIfTargetKey) {
+      return;
+    }
+    _trailerRequestToken++;
+    if (cancelTimer) {
+      _trailerDwellTimer?.cancel();
+      _trailerDwellTimer = null;
+    }
+    final old = _sharedTrailerController;
+    _sharedTrailerController = null;
+    _sharedTrailerTargetKey = null;
+    _sharedTrailerReady = false;
+    _heroTrailerStartedAt = null;
+    if (old != null) {
+      old.removeListener(_onSharedTrailerValueChanged);
+      unawaited(() async {
+        try {
+          await old.pause();
+        } catch (_) {}
+        try {
+          await old.dispose();
+        } catch (_) {}
+      }());
+    }
+    if (notify && !_homeDisposed && mounted) {
+      _publishInlineTrailerState();
+    }
+  }
+
+  void _toggleSharedTrailerMute() {
+    _sharedTrailerMuted = !_sharedTrailerMuted;
+    final vc = _sharedTrailerController;
+    if (vc != null) {
+      unawaited(vc.setVolume(_sharedTrailerMuted ? 0.0 : 1.0));
+    }
+    if (!_homeDisposed && mounted) {
+      _publishInlineTrailerState();
+    }
+  }
+
+  bool _canPlayInlineTrailerNow() {
+    if (kIsWeb || _homeDisposed || !mounted) return false;
+    if (selectedMenuIndex != 1 || isMenuOpen || _appInBackground) return false;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return false;
+    return true;
+  }
+
+  void _scheduleInlineTrailer({
+    required String targetKey,
+    required _CinemetaItem item,
+  }) {
+    if (_sharedTrailerTargetKey == targetKey &&
+        (_sharedTrailerController != null || _trailerDwellTimer != null)) {
+      return;
+    }
+    _stopSharedInlineTrailer();
+    if (item.mediaType == 'sports' || !_canPlayInlineTrailerNow()) {
+      return;
+    }
+    _sharedTrailerTargetKey = targetKey;
+    final token = _trailerRequestToken;
+    _trailerDwellTimer = Timer(_inlineTrailerDwell, () async {
+      if (token != _trailerRequestToken || !_canPlayInlineTrailerNow()) {
+        return;
+      }
+      final ytId = await _resolveTrailerYoutubeId(item).timeout(
+        const Duration(seconds: 3),
+        onTimeout: () => null,
+      );
+      if (token != _trailerRequestToken ||
+          !_canPlayInlineTrailerNow() ||
+          ytId == null ||
+          ytId.isEmpty) {
+        return;
+      }
+      final streamUrl = await FloxTrailerService.instance
+          .resolveDirectStreamUrl(
+            ytId,
+            timeout: const Duration(seconds: 4),
+            allowVideoOnly: true,
+          );
+      if (token != _trailerRequestToken ||
+          !_canPlayInlineTrailerNow() ||
+          streamUrl == null ||
+          streamUrl.isEmpty) {
+        return;
+      }
+      VideoPlayerController? vc;
+      try {
+        vc = VideoPlayerController.networkUrl(
+          Uri.parse(streamUrl),
+          httpHeaders: const {
+            'User-Agent':
+                'Mozilla/5.0 (Linux; Android 11; AFTMM) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
+          },
+        );
+        await vc.initialize().timeout(const Duration(seconds: 4));
+        if (token != _trailerRequestToken || !_canPlayInlineTrailerNow()) {
+          unawaited(vc.dispose());
+          return;
+        }
+        await vc.setLooping(true);
+        await vc.setVolume(_sharedTrailerMuted ? 0.0 : 1.0);
+        if (token != _trailerRequestToken || !_canPlayInlineTrailerNow()) {
+          unawaited(vc.dispose());
+          return;
+        }
+        _sharedTrailerController = vc;
+        _sharedTrailerReady = false;
+        vc.addListener(_onSharedTrailerValueChanged);
+        await vc.play();
+        if (token != _trailerRequestToken || !_canPlayInlineTrailerNow()) {
+          _stopSharedInlineTrailer();
+          return;
+        }
+        _publishInlineTrailerState();
+      } catch (e) {
+        debugPrint('[HomeTrailer] inline preview failed: $e');
+        if (vc != null) {
+          if (_sharedTrailerController == vc) {
+            _stopSharedInlineTrailer();
+          } else {
+            unawaited(vc.dispose());
+          }
+        }
+      }
+    });
+  }
+
+  void _scheduleActiveHeroTrailer() {
+    if (heroItems.isEmpty || !_heroZoneFocused || !_canPlayInlineTrailerNow()) {
+      return;
+    }
+    final slide = heroItems[heroIndex % heroItems.length];
+    if (slide.mediaType == 'sports') {
+      _stopSharedInlineTrailer();
+      return;
+    }
+    _scheduleInlineTrailer(
+      targetKey: 'hero:${slide.id}',
+      item: slide,
+    );
+  }
+
+  void _setHeroSlideIndex(int nextIndex) {
+    if (heroItems.isEmpty) return;
+    final normalized = nextIndex % heroItems.length;
+    if (normalized == heroIndex) return;
+    _stopSharedInlineTrailer();
+    setState(() {
+      heroIndex = normalized;
+    });
+    _precacheAdjacentHeroSlides();
+    if (_heroZoneFocused && _canPlayInlineTrailerNow()) {
+      _scheduleActiveHeroTrailer();
+    }
   }
 
   void _onActiveProfileChanged() {
@@ -357,12 +655,15 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   @override
   void dispose() {
     _homeDisposed = true;
+    _stopSharedInlineTrailer(notify: false);
+    FloxNavShell.instance.removeListener(_onNavShellChanged);
     FloxProfileStorage.activeProfileNotifier.removeListener(
       _onActiveProfileChanged,
     );
     WidgetsBinding.instance.removeObserver(this);
     _clockTimer?.cancel();
     _heroAutoAdvanceTimer?.cancel();
+    _inlineTrailerNotifier.dispose();
     _homeScrollController.dispose();
     _drawerProfileNode.dispose();
     _homeMenuPillNode.dispose();
@@ -376,6 +677,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     _heroPlayNode.dispose();
     _heroStreamsNode.dispose();
     _heroTrailerNode.dispose();
+    _heroMuteNode.dispose();
     _firstCatalogCardNode.dispose();
     _genresFirstNode.dispose();
     for (final rowMap in _rowCardNodes.values) {
@@ -528,6 +830,9 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   }
 
   void _selectMenuIndex(int index) {
+    if (index != 1) {
+      _stopSharedInlineTrailer();
+    }
     if (!FloxNavShell.instance.isMenuOpen) {
       FloxNavShell.instance.clearPushedRoutesToRoot();
     }
@@ -557,6 +862,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   }
 
   void _selectSubmenuTarget(FloxSubmenuTarget target) {
+    _stopSharedInlineTrailer();
     if (!FloxNavShell.instance.isMenuOpen) {
       FloxNavShell.instance.clearPushedRoutesToRoot();
     }
@@ -622,6 +928,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   }
 
   void _openDiscoverWithGenre(String genreId) {
+    _stopSharedInlineTrailer();
     if (selectedMenuIndex == 3) {
       FloxPlayerService.instance.cancelPendingOpens();
       unawaited(FloxPlayerService.instance.stop());
@@ -638,6 +945,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   }
 
   void _handleGuideAction(OmiaGuideAction action) {
+    _stopSharedInlineTrailer();
     switch (action) {
       case OmiaGuideAction.switchProfile:
         Navigator.of(context).push(
@@ -691,6 +999,65 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     }
   }
 
+  List<_CinemetaItem> _sanitizeHeroSlide(_CinemetaItem item) {
+    if (item.title.trim().isEmpty) return const [];
+    if (item.mediaType == 'sports' &&
+        item.backdropUrl.trim() == _kLegacySportsBackdropUrl) {
+      return [
+        _CinemetaItem(
+          id: item.id,
+          title: item.title,
+          rating: item.rating,
+          maturity: item.maturity,
+          year: item.year,
+          meta: item.meta,
+          synopsis: item.synopsis,
+          posterUrl: item.posterUrl,
+          backdropUrl: '',
+          mediaType: 'sports',
+          isRestricted: item.isRestricted,
+          heroBadge: item.heroBadge,
+          genres: item.genres,
+          releaseDate: item.releaseDate,
+          isComingSoon: item.isComingSoon,
+          categoryTag: 'sports',
+          languageLabel: item.languageLabel,
+          homeBadgeUrl: item.homeBadgeUrl,
+          awayBadgeUrl: item.awayBadgeUrl,
+          sportsScore: item.sportsScore,
+          sportsStatus: item.sportsStatus,
+          isPriority: item.isPriority,
+        ),
+      ];
+    }
+    if (item.mediaType != 'sports' &&
+        item.backdropUrl.trim().isEmpty &&
+        item.posterUrl.trim().isEmpty) {
+      return const [];
+    }
+    return [item];
+  }
+
+  List<_CinemetaItem> _rotateHeroSlides(
+    List<_CinemetaItem> slides, {
+    int salt = 0,
+  }) {
+    if (slides.length <= 1) return List<_CinemetaItem>.from(slides);
+    final copy = List<_CinemetaItem>.from(slides);
+    copy.shuffle(Random(_heroSessionSeed + salt * 7919));
+    return copy;
+  }
+
+  String _normalizedHeroTitleKey(String title) =>
+      title.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+  bool _isRecentReleaseYear(String rawYear) {
+    final match = RegExp(r'(19|20)\d{2}').firstMatch(rawYear);
+    if (match == null) return false;
+    final yr = int.tryParse(match.group(0)!) ?? 0;
+    return yr >= DateTime.now().year - 1;
+  }
+
   Future<void> _loadCachedHeroSlides() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -698,17 +1065,25 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw);
       if (decoded is! List) return;
-      final cached = <_CinemetaItem>[];
+      final priority = <_CinemetaItem>[];
+      final regular = <_CinemetaItem>[];
       for (final entry in decoded) {
         if (entry is Map) {
-          final item = _CinemetaItem.fromJson(Map<String, dynamic>.from(entry));
-          if (item.title.isNotEmpty &&
-              (item.backdropUrl.isNotEmpty || item.posterUrl.isNotEmpty)) {
-            cached.add(item);
+          final parsed = _CinemetaItem.fromJson(Map<String, dynamic>.from(entry));
+          for (final item in _sanitizeHeroSlide(parsed)) {
+            if (item.isPriority) {
+              priority.add(item);
+            } else {
+              regular.add(item);
+            }
           }
         }
       }
-      final filtered = _filterForProfile(cached);
+      final rotated = [
+        ...priority.take(2),
+        ..._rotateHeroSlides(regular, salt: 11),
+      ].take(_maxHeroSlides).toList();
+      final filtered = _filterForProfile(rotated);
       if (mounted && filtered.isNotEmpty && heroItems.isEmpty) {
         setState(() {
           _dynamicHeroSlides = filtered;
@@ -716,6 +1091,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
           if (heroIndex >= heroItems.length) heroIndex = 0;
         });
         _precacheAdjacentHeroSlides();
+        _scheduleActiveHeroTrailer();
       }
     } catch (e) {
       debugPrint('[HomeHero] cache read warning: $e');
@@ -726,7 +1102,9 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     if (slides.isEmpty) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final encoded = jsonEncode(slides.take(10).map((e) => e.toJson()).toList());
+      final encoded = jsonEncode(
+        slides.take(_maxHeroSlides).map((e) => e.toJson()).toList(),
+      );
       await prefs.setString(_heroCachePrefsKey, encoded);
     } catch (_) {}
   }
@@ -750,6 +1128,8 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
           _heroPlayNode.canRequestFocus &&
           _heroPlayNode.context != null) {
         _heroPlayNode.requestFocus();
+        _heroZoneFocused = true;
+        _scheduleActiveHeroTrailer();
       } else if (_homeMenuPillNode.canRequestFocus &&
           _homeMenuPillNode.context != null) {
         _homeMenuPillNode.requestFocus();
@@ -953,177 +1333,615 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     } catch (_) {}
   }
 
-  Future<void> _loadDynamicHeroSlides() async {
-    final slides = <_CinemetaItem>[];
-    final seenIds = <String>{};
-    final tmdbKey = FloxSettingsStore.tmdbApiKey.trim();
+  String _isoDateOffsetDays(int deltaDays) {
+    final dt = DateTime.now().add(Duration(days: deltaDays));
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
 
-    void publishReadySlides() {
-      if (!mounted || slides.isEmpty) return;
-      final copy = List<_CinemetaItem>.from(slides);
-      setState(() {
-        _dynamicHeroSlides = copy;
-        _applyFilteredCatalogsToState();
-      });
-      unawaited(_saveCachedHeroSlides(copy));
+  List<_CinemetaItem> _composeDiverseHeroDeck({
+    required List<_CinemetaItem> priority,
+    required List<_CinemetaItem> indianMovies,
+    required List<_CinemetaItem> indianSeries,
+    required List<_CinemetaItem> indianSoapReality,
+    required List<_CinemetaItem> englishMovies,
+    required List<_CinemetaItem> englishSeries,
+    required List<_CinemetaItem> sports,
+  }) {
+    final out = <_CinemetaItem>[];
+    final seenIds = <String>{};
+    final seenTitles = <String>{};
+
+    bool tryAdd(_CinemetaItem item) {
+      if (out.length >= _maxHeroSlides) return false;
+      final cleanId = item.id.trim().toLowerCase();
+      final cleanTitle = _normalizedHeroTitleKey(item.title);
+      if (cleanId.isEmpty || cleanTitle.isEmpty) return false;
+      if (seenIds.contains(cleanId) || seenTitles.contains(cleanTitle)) {
+        return false;
+      }
+      if (!_canAccessRestricted && item.isRestricted) return false;
+      if (ParentalControlService.instance.shouldHideItem(
+        isAdult: item.isRestricted,
+        title: item.title,
+        rating: item.maturity,
+        genres: item.genres,
+      )) {
+        return false;
+      }
+      seenIds.add(cleanId);
+      seenTitles.add(cleanTitle);
+      out.add(item);
+      return true;
     }
 
-    if (tmdbKey.isNotEmpty) {
-      Future<void> fetchTmdbHero(
-        String path,
-        String mediaType,
-        String prefix,
-      ) async {
-        try {
-          final res = await FloxIptvIngestionService.getTmdb(
-            path,
-            queryParameters: const {
-              'language': 'en-US',
-              'page': '1',
-            },
-            apiKeyOrToken: tmdbKey,
-            timeout: const Duration(seconds: 6),
-          );
-          if (res.statusCode != 200) {
-            debugPrint(
-              '[HomeHero] TMDB $path returned HTTP ${res.statusCode}',
-            );
-            return;
+    // 1. Prioritize Continue Watching / Watchlist near the front (up to 2).
+    var priorityAdded = 0;
+    for (final p in priority) {
+      if (priorityAdded >= 2) break;
+      if (tryAdd(p)) priorityAdded++;
+    }
+
+    // 2. Round-robin blend across diverse rotated buckets so every launch
+    // feels fresh and balanced across Indian cinema/TV, English, and Sports.
+    final buckets = <List<_CinemetaItem>>[
+      _rotateHeroSlides(indianMovies, salt: 1),
+      _rotateHeroSlides(sports, salt: 2),
+      _rotateHeroSlides(indianSeries, salt: 3),
+      _rotateHeroSlides(englishMovies, salt: 4),
+      _rotateHeroSlides(indianSoapReality, salt: 5),
+      _rotateHeroSlides(englishSeries, salt: 6),
+    ];
+    final cursors = List<int>.filled(buckets.length, 0);
+    var progressed = true;
+    while (out.length < _maxHeroSlides && progressed) {
+      progressed = false;
+      for (var b = 0; b < buckets.length && out.length < _maxHeroSlides; b++) {
+        final list = buckets[b];
+        while (cursors[b] < list.length) {
+          final candidate = list[cursors[b]++];
+          if (tryAdd(candidate)) {
+            progressed = true;
+            break;
           }
-          final dec = jsonDecode(res.body);
-          final results = (dec is Map && dec['results'] is List)
-              ? (dec['results'] as List)
-              : const [];
-          var added = 0;
-          for (final raw in results.take(6)) {
-            if (raw is! Map) continue;
-            final rawMap = Map<String, dynamic>.from(raw);
-            if (!ParentalControlService.instance.isAdultUnlocked &&
-                ParentalControlService.instance.isAdultTmdbItem(rawMap)) {
-              continue;
+        }
+      }
+    }
+    return out;
+  }
+
+  Future<void> _loadDynamicHeroSlides() async {
+    final priorityBucket = <_CinemetaItem>[];
+    final indianMoviesBucket = <_CinemetaItem>[];
+    final indianSeriesBucket = <_CinemetaItem>[];
+    final indianSoapRealityBucket = <_CinemetaItem>[];
+    final englishMoviesBucket = <_CinemetaItem>[];
+    final englishSeriesBucket = <_CinemetaItem>[];
+    final sportsBucket = <_CinemetaItem>[];
+
+    final hydratedKey = await FloxProfileStorage.hydrateTmdbApiKeyFromPrefs();
+    final tmdbKey = hydratedKey.trim().isNotEmpty
+        ? hydratedKey.trim()
+        : FloxSettingsStore.tmdbApiKey.trim();
+
+    void publishReadySlides() {
+      if (!mounted) return;
+      final blended = _composeDiverseHeroDeck(
+        priority: priorityBucket,
+        indianMovies: indianMoviesBucket,
+        indianSeries: indianSeriesBucket,
+        indianSoapReality: indianSoapRealityBucket,
+        englishMovies: englishMoviesBucket,
+        englishSeries: englishSeriesBucket,
+        sports: sportsBucket,
+      );
+      if (blended.isEmpty) return;
+      final previousHeroId =
+          heroItems.isNotEmpty ? heroItems[heroIndex % heroItems.length].id : null;
+      setState(() {
+        _dynamicHeroSlides = blended;
+        _applyFilteredCatalogsToState();
+      });
+      final newHeroId =
+          heroItems.isNotEmpty ? heroItems[heroIndex % heroItems.length].id : null;
+      if (previousHeroId != newHeroId && _heroZoneFocused) {
+        _stopSharedInlineTrailer();
+        _scheduleActiveHeroTrailer();
+      }
+      _precacheAdjacentHeroSlides();
+      unawaited(_saveCachedHeroSlides(blended));
+    }
+
+    _CinemetaItem? parseTmdbHeroItem(
+      Map raw, {
+      required String mediaType,
+      required String badgePrefix,
+      required String categoryTag,
+      String fallbackLang = '',
+    }) {
+      final rawMap = Map<String, dynamic>.from(raw);
+      if (!ParentalControlService.instance.isAdultUnlocked &&
+          ParentalControlService.instance.isAdultTmdbItem(rawMap)) {
+        return null;
+      }
+      final rawId = (raw['id'] ?? '').toString().trim();
+      if (rawId.isEmpty) return null;
+      final title = (raw['title'] ?? raw['name'] ?? '').toString().trim();
+      final backdropPath = (raw['backdrop_path'] ?? '').toString().trim();
+      final posterPath = (raw['poster_path'] ?? '').toString().trim();
+      if (title.isEmpty || (backdropPath.isEmpty && posterPath.isEmpty)) {
+        return null;
+      }
+      final dateStr = (raw['release_date'] ?? raw['first_air_date'] ?? '')
+          .toString()
+          .trim();
+      final fmtDate = _formatDateBadge(dateStr);
+      final vote = raw['vote_average'];
+      final rating = vote is num && vote > 0 ? vote.toStringAsFixed(1) : '';
+      final origLang = (raw['original_language'] ?? fallbackLang)
+          .toString()
+          .trim()
+          .toLowerCase();
+      final langLabel = _kHeroLanguageLabels[origLang] ?? '';
+      final rawGenreIds = raw['genre_ids'];
+      final mappedGenres = <String>[];
+      if (rawGenreIds is List) {
+        for (final gid in rawGenreIds) {
+          final idInt = gid is int ? gid : int.tryParse(gid.toString());
+          if (idInt != null && _kHomeTmdbGenreNames.containsKey(idInt)) {
+            mappedGenres.add(_kHomeTmdbGenreNames[idInt]!);
+          }
+        }
+      }
+      final normBackdrop = FloxPosterArtwork.normalizeImageUrl(
+        backdropPath,
+        isBackdrop: true,
+      );
+      final normPoster = FloxPosterArtwork.normalizeImageUrl(
+        posterPath,
+        preferW500: true,
+      );
+      final badgeParts = <String>[
+        badgePrefix,
+        if (langLabel.isNotEmpty) langLabel.toUpperCase(),
+        if (fmtDate.isNotEmpty) fmtDate,
+      ];
+      final metaParts = <String>[
+        mediaType == 'series' ? 'Series' : 'Movie',
+        if (langLabel.isNotEmpty) langLabel,
+        if (dateStr.isNotEmpty) dateStr,
+      ];
+      final overview = (raw['overview'] ?? '').toString().trim();
+      return _CinemetaItem(
+        id: 'tmdb:$rawId',
+        title: title,
+        rating: rating,
+        maturity: mediaType == 'series' ? 'TV-14' : 'PG-13',
+        year: dateStr.length >= 4 ? dateStr.substring(0, 4) : '',
+        meta: metaParts.join(' • '),
+        synopsis: overview.isNotEmpty
+            ? overview
+            : 'Fresh ${langLabel.isNotEmpty ? '$langLabel ' : ''}${mediaType == 'series' ? 'series' : 'release'}.',
+        posterUrl: normPoster,
+        backdropUrl: normBackdrop.isNotEmpty ? normBackdrop : normPoster,
+        mediaType: mediaType,
+        heroBadge: badgeParts.join(' • '),
+        genres: mappedGenres.take(2).toList(),
+        releaseDate: dateStr,
+        categoryTag: categoryTag,
+        languageLabel: langLabel,
+      );
+    }
+
+    Future<void> fetchTmdbBucket({
+      required String path,
+      required Map<String, String> query,
+      required String mediaType,
+      required String badgePrefix,
+      required String categoryTag,
+      required List<_CinemetaItem> target,
+      int maxItems = 4,
+      bool diversifyLanguage = false,
+    }) async {
+      if (tmdbKey.isEmpty) return;
+      try {
+        final res = await FloxIptvIngestionService.getTmdb(
+          path,
+          queryParameters: {
+            'language': 'en-US',
+            'page': '1',
+            'include_adult':
+                ParentalControlService.instance.isAdultUnlocked ? 'true' : 'false',
+            ...query,
+          },
+          apiKeyOrToken: tmdbKey,
+          timeout: const Duration(seconds: 6),
+        );
+        if (res.statusCode != 200) {
+          debugPrint('[HomeHero] TMDB $path returned HTTP ${res.statusCode}');
+          return;
+        }
+        final dec = jsonDecode(res.body);
+        final results = (dec is Map && dec['results'] is List)
+            ? (dec['results'] as List)
+            : const [];
+        final parsed = <_CinemetaItem>[];
+        for (final raw in results.take(18)) {
+          if (raw is! Map) continue;
+          final item = parseTmdbHeroItem(
+            raw,
+            mediaType: mediaType,
+            badgePrefix: badgePrefix,
+            categoryTag: categoryTag,
+          );
+          if (item != null) parsed.add(item);
+        }
+        if (parsed.isEmpty) return;
+        final shuffled = _rotateHeroSlides(parsed, salt: categoryTag.hashCode);
+        if (diversifyLanguage) {
+          final pickedLangs = <String>{};
+          final diverse = <_CinemetaItem>[];
+          final overflow = <_CinemetaItem>[];
+          for (final item in shuffled) {
+            if (item.languageLabel.isNotEmpty &&
+                pickedLangs.add(item.languageLabel)) {
+              diverse.add(item);
+            } else {
+              overflow.add(item);
             }
-            if (added >= 2) break;
-            final id = 'tmdb:${raw['id']}';
-            if (!seenIds.add(id)) continue;
-            final title = (raw['title'] ?? raw['name'] ?? '').toString().trim();
-            final backdropPath = (raw['backdrop_path'] ?? '').toString().trim();
-            final posterPath = (raw['poster_path'] ?? '').toString().trim();
-            if (title.isEmpty || (backdropPath.isEmpty && posterPath.isEmpty)) {
-              continue;
+          }
+          target.addAll([...diverse, ...overflow].take(maxItems));
+        } else {
+          target.addAll(shuffled.take(maxItems));
+        }
+        publishReadySlides();
+      } on TimeoutException {
+        debugPrint('[HomeHero] TMDB $path timed out after 6s');
+      } catch (e) {
+        debugPrint('[HomeHero] TMDB $path error: $e');
+      }
+    }
+
+    Future<void> fetchPrimeReserveVodIndianFallback() async {
+      try {
+        final primaryVod = FloxIptvDatabase.instance.resolvePrimeReserveVodProfile();
+        final cached = await FloxIptvDatabase.instance.queryVodItems(
+          kind: 'movie',
+          sortBy: 'recent',
+          sourceName: primaryVod?.name ?? '',
+          limit: 30,
+        );
+        const langMarkers = {
+          'hindi': 'Hindi',
+          'bollywood': 'Hindi',
+          'telugu': 'Telugu',
+          'tollywood': 'Telugu',
+          'tamil': 'Tamil',
+          'kollywood': 'Tamil',
+          'malayalam': 'Malayalam',
+          'kannada': 'Kannada',
+        };
+        var added = 0;
+        for (final v in cached.items) {
+          if (added >= 2) break;
+          final tmdbRaw = v.tmdbId.trim();
+          if (tmdbRaw.isEmpty) continue;
+          final hay = '${v.group} ${v.name}'.toLowerCase();
+          String matchedLang = '';
+          for (final entry in langMarkers.entries) {
+            if (hay.contains(entry.key)) {
+              matchedLang = entry.value;
+              break;
             }
-            final dateStr = (raw['release_date'] ?? raw['first_air_date'] ?? '')
-                .toString()
-                .trim();
-            final fmtDate = _formatDateBadge(dateStr);
-            final vote = raw['vote_average'];
-            final rating = vote is num && vote > 0 ? vote.toStringAsFixed(1) : '';
-            final rawGenreIds = raw['genre_ids'];
-            final mappedGenres = <String>[];
-            if (rawGenreIds is List) {
-              for (final gid in rawGenreIds) {
-                final idInt = gid is int ? gid : int.tryParse(gid.toString());
-                if (idInt != null && _kHomeTmdbGenreNames.containsKey(idInt)) {
-                  mappedGenres.add(_kHomeTmdbGenreNames[idInt]!);
+          }
+          if (matchedLang.isEmpty) continue;
+          final poster = FloxPosterArtwork.normalizeImageUrl(
+            v.posterUrl,
+            preferW500: true,
+          );
+          final backdrop = FloxPosterArtwork.normalizeImageUrl(
+            v.backdropUrl,
+            isBackdrop: true,
+          );
+          if (poster.isEmpty && backdrop.isEmpty) continue;
+          final id = tmdbRaw.startsWith('tt') || tmdbRaw.startsWith('tmdb:')
+              ? tmdbRaw
+              : 'tmdb:$tmdbRaw';
+          indianMoviesBucket.add(
+            _CinemetaItem(
+              id: id,
+              title: v.name.trim(),
+              rating: v.rating.trim(),
+              maturity: 'PG-13',
+              year: v.releaseDate.length >= 4
+                  ? v.releaseDate.substring(0, 4)
+                  : '',
+              meta: 'Movie • $matchedLang${v.releaseDate.isNotEmpty ? ' • ${v.releaseDate}' : ''}',
+              synopsis: v.plot.trim().isNotEmpty
+                  ? v.plot.trim()
+                  : 'Featured $matchedLang movie from your catalog.',
+              posterUrl: poster,
+              backdropUrl: backdrop.isNotEmpty ? backdrop : poster,
+              mediaType: 'movie',
+              heroBadge: 'INDIAN MOVIE • ${matchedLang.toUpperCase()}',
+              categoryTag: 'indian_movie',
+              languageLabel: matchedLang,
+            ),
+          );
+          added++;
+        }
+        if (added > 0) publishReadySlides();
+      } catch (e) {
+        debugPrint('[HomeHero] cached VOD hero warning: $e');
+      }
+    }
+
+    Future<void> fetchPriorityContinueAndWatchlist() async {
+      try {
+        final cwItems = await FloxIptvDatabase.instance
+            .getContinueWatchingItems(limit: 6)
+            .timeout(const Duration(seconds: 3));
+        for (final cw in cwItems) {
+          if (cw.watched || cw.kind == 'live' || cw.title.trim().isEmpty) {
+            continue;
+          }
+          final cleanId = cw.parentId.trim().isNotEmpty
+              ? cw.parentId.trim()
+              : cw.itemId.trim();
+          final isCanonical =
+              cleanId.startsWith('tt') || cleanId.startsWith('tmdb:');
+          final poster = FloxPosterArtwork.normalizeImageUrl(
+            cw.poster,
+            preferW500: true,
+          );
+          if (!isCanonical || poster.isEmpty) continue;
+          final pct = cw.durationMs > 0
+              ? ((cw.positionMs / cw.durationMs) * 100).round().clamp(1, 99)
+              : 0;
+          priorityBucket.add(
+            _CinemetaItem(
+              id: cleanId,
+              title: cw.title.trim(),
+              rating: '',
+              maturity: cw.kind == 'series' ? 'TV-14' : 'PG-13',
+              year: '',
+              meta: cw.subtitle.trim().isNotEmpty
+                  ? cw.subtitle.trim()
+                  : (pct > 0 ? 'Resume • $pct% watched' : 'Continue Watching'),
+              synopsis: 'Pick up right where you left off.',
+              posterUrl: poster,
+              backdropUrl: poster,
+              mediaType: cw.kind == 'series' ? 'series' : 'movie',
+              heroBadge: pct > 0
+                  ? 'CONTINUE WATCHING • $pct%'
+                  : 'CONTINUE WATCHING',
+              categoryTag: 'priority',
+              isPriority: true,
+            ),
+          );
+          if (priorityBucket.length >= 1) break;
+        }
+      } catch (_) {}
+
+      try {
+        if (!FloxWatchlistRepository.instance.isLoaded) {
+          await FloxWatchlistRepository.instance
+              .load()
+              .timeout(const Duration(seconds: 3));
+        }
+        final wl = FloxWatchlistRepository.instance.items;
+        if (wl.isNotEmpty) {
+          final first = wl.first;
+          var backdrop = '';
+          var synopsis = 'Saved in your Watchlist.';
+          final rawNumeric = FloxTrailerService.extractNumericId(first.tmdbId);
+          if (tmdbKey.isNotEmpty && rawNumeric != null) {
+            try {
+              final detailRes = await FloxIptvIngestionService.getTmdb(
+                '/3/${first.isSeries ? 'tv' : 'movie'}/$rawNumeric',
+                queryParameters: const {'language': 'en-US'},
+                apiKeyOrToken: tmdbKey,
+                timeout: const Duration(seconds: 3),
+              );
+              if (detailRes.statusCode == 200) {
+                final dec = jsonDecode(detailRes.body);
+                if (dec is Map) {
+                  final bp = (dec['backdrop_path'] ?? '').toString().trim();
+                  if (bp.isNotEmpty) {
+                    backdrop = FloxPosterArtwork.normalizeImageUrl(
+                      bp,
+                      isBackdrop: true,
+                    );
+                  }
+                  final ov = (dec['overview'] ?? '').toString().trim();
+                  if (ov.isNotEmpty) synopsis = ov;
                 }
               }
-            }
-            slides.add(
+            } catch (_) {}
+          }
+          final poster = first.resolvedPosterUrl;
+          if (poster.isNotEmpty || backdrop.isNotEmpty) {
+            priorityBucket.add(
               _CinemetaItem(
-                id: id,
-                title: title,
-                rating: rating,
-                maturity: mediaType == 'series' ? 'TV-14' : 'PG-13',
-                year: dateStr.length >= 4 ? dateStr.substring(0, 4) : '',
-                meta:
-                    '${mediaType == 'series' ? 'Series' : 'Movie'}${dateStr.isNotEmpty ? ' • $dateStr' : ''}',
-                synopsis:
-                    (raw['overview'] ?? 'Featured upcoming release.').toString(),
-                posterUrl: FloxPosterArtwork.normalizeImageUrl(posterPath),
-                backdropUrl: FloxPosterArtwork.normalizeImageUrl(
-                  backdropPath,
-                  isBackdrop: true,
-                ).isNotEmpty
-                    ? FloxPosterArtwork.normalizeImageUrl(
-                        backdropPath,
-                        isBackdrop: true,
-                      )
-                    : FloxPosterArtwork.normalizeImageUrl(
-                        posterPath,
-                        preferW500: true,
-                      ),
-                mediaType: mediaType,
-                heroBadge: fmtDate.isNotEmpty ? '$prefix $fmtDate' : prefix,
-                genres: mappedGenres.take(2).toList(),
+                id: first.tmdbId.startsWith('tt') ||
+                        first.tmdbId.startsWith('tmdb:')
+                    ? first.tmdbId
+                    : 'tmdb:${first.tmdbId}',
+                title: first.title,
+                rating: first.voteAverage,
+                maturity: first.certification.isNotEmpty
+                    ? first.certification
+                    : (first.isSeries ? 'TV-14' : 'PG-13'),
+                year: first.releaseYear,
+                meta: [
+                  first.isSeries ? 'Series' : 'Movie',
+                  if (first.releaseYear.isNotEmpty) first.releaseYear,
+                  if (first.genres.isNotEmpty) first.genres.take(2).join(' • '),
+                ].join(' • '),
+                synopsis: synopsis,
+                posterUrl: poster,
+                backdropUrl: backdrop.isNotEmpty ? backdrop : poster,
+                mediaType: first.isSeries ? 'series' : 'movie',
+                heroBadge: 'FROM WATCHLIST',
+                genres: first.genres.take(2).toList(),
+                categoryTag: 'priority',
+                isPriority: true,
               ),
             );
-            added++;
           }
-          if (added > 0) publishReadySlides();
-        } on TimeoutException {
-          debugPrint('[HomeHero] TMDB $path timed out after 6s');
-        } catch (e) {
-          debugPrint('[HomeHero] TMDB $path error: $e');
         }
-      }
+      } catch (_) {}
 
-      Future<void> fetchSportsHero() async {
-        try {
-          var fixtures = await FloxSportsService.instance
-              .queryCachedFixtures(dateBucket: 'live', sport: 'All Sports')
+      if (priorityBucket.isNotEmpty) publishReadySlides();
+    }
+
+    Future<void> fetchSportsHero() async {
+      try {
+        var fixtures = await FloxSportsService.instance
+            .queryCachedFixtures(dateBucket: 'live', sport: 'All Sports')
+            .timeout(const Duration(seconds: 4));
+        if (fixtures.isEmpty) {
+          fixtures = await FloxSportsService.instance
+              .queryCachedFixtures(dateBucket: 'today', sport: 'All Sports')
               .timeout(const Duration(seconds: 4));
-          if (fixtures.isEmpty) {
-            fixtures = await FloxSportsService.instance
-                .queryCachedFixtures(dateBucket: 'today', sport: 'All Sports')
-                .timeout(const Duration(seconds: 4));
-          }
-          var added = 0;
-          for (final f in fixtures.take(2)) {
-            final id = 'sports_${f.id}';
-            if (!seenIds.add(id)) continue;
-            final kickoffDt = f.kickoffMs > 0
-                ? DateTime.fromMillisecondsSinceEpoch(f.kickoffMs, isUtc: true)
-                    .toLocal()
-                : DateTime.now();
-            final badge = f.isLive
-                ? 'SPORTS • LIVE NOW'
-                : 'SPORTS • ${_formatDateBadge(kickoffDt.toIso8601String())}';
-            final scoreText =
-                (f.homeScore.isNotEmpty || f.awayScore.isNotEmpty)
-                    ? '${f.homeScore} - ${f.awayScore}'
-                    : f.periodClock;
-            slides.add(
-              _CinemetaItem(
-                id: id,
-                title: '${f.homeTeam} vs ${f.awayTeam}',
-                rating: f.isLive ? 'LIVE' : '',
-                maturity: f.sport.toUpperCase(),
-                year: f.league,
-                meta:
-                    '${f.league}${f.periodClock.isNotEmpty ? ' • ${f.periodClock}' : ''}',
-                synopsis: f.broadcastHint.isNotEmpty
-                    ? 'Broadcast: ${f.broadcastHint}${scoreText.isNotEmpty ? ' • $scoreText' : ''}'
-                    : '${f.league}${scoreText.isNotEmpty ? ' • $scoreText' : ''}',
-                backdropUrl:
-                    'https://image.tmdb.org/t/p/w1280/2u7zbn8EudG6kLlBzUYqP8RyFU4.jpg',
-                mediaType: 'sports',
-                heroBadge: badge,
-              ),
-            );
-            added++;
-          }
-          if (added > 0) publishReadySlides();
-        } catch (e) {
-          debugPrint('[HomeHero] Sports hero warning: $e');
         }
-      }
+        final activeFixtures =
+            fixtures.where((f) => !f.isFinal).toList(growable: false);
+        final liveOnly =
+            activeFixtures.where((f) => f.isLive).toList(growable: false);
+        final pool = liveOnly.isNotEmpty ? liveOnly : activeFixtures;
+        final shuffled = List<SportsFixture>.from(pool)
+          ..shuffle(Random(_heroSessionSeed + 991));
 
-      await Future.wait([
-        fetchTmdbHero('/3/movie/upcoming', 'movie', 'MOVIE • RELEASING'),
-        fetchTmdbHero('/3/tv/on_the_air', 'series', 'SERIES • NEW EPISODE'),
-        fetchSportsHero(),
-      ]);
-    } else {
-      debugPrint('[HomeHero] TMDB key empty; using Cinemeta/Sports hero only');
+        for (final f in shuffled.take(3)) {
+          final kickoffDt = f.kickoffMs > 0
+              ? DateTime.fromMillisecondsSinceEpoch(f.kickoffMs, isUtc: true)
+                  .toLocal()
+              : DateTime.now();
+          final badge = f.isLive
+              ? 'SPORTSHUB • LIVE NOW'
+              : 'SPORTSHUB • ${_formatDateBadge(kickoffDt.toIso8601String())}';
+          final scoreText =
+              (f.homeScore.isNotEmpty || f.awayScore.isNotEmpty)
+                  ? '${f.homeScore} - ${f.awayScore}'
+                  : '';
+          final statusLine = f.periodClock.isNotEmpty
+              ? f.periodClock
+              : (f.isLive ? 'LIVE IN PROGRESS' : f.sport.toUpperCase());
+          sportsBucket.add(
+            _CinemetaItem(
+              id: 'sports_${f.id}',
+              title: '${f.homeTeam} vs ${f.awayTeam}',
+              rating: f.isLive ? 'LIVE' : '',
+              maturity: f.sport.toUpperCase(),
+              year: f.league,
+              meta:
+                  '${f.league}${f.periodClock.isNotEmpty ? ' • ${f.periodClock}' : ''}',
+              synopsis: f.broadcastHint.isNotEmpty
+                  ? 'Broadcast: ${f.broadcastHint}${scoreText.isNotEmpty ? ' • Score: $scoreText' : ''}'
+                  : '${f.league}${scoreText.isNotEmpty ? ' • Score: $scoreText' : ' • Open SportsHub for live streams and stats.'}',
+              // No hardcoded movie backdrop — dedicated SportsHub backdrop renders.
+              backdropUrl: '',
+              posterUrl: '',
+              mediaType: 'sports',
+              heroBadge: badge,
+              categoryTag: 'sports',
+              homeBadgeUrl: f.homeBadge.trim(),
+              awayBadgeUrl: f.awayBadge.trim(),
+              sportsScore: scoreText,
+              sportsStatus: statusLine,
+            ),
+          );
+        }
+        if (sportsBucket.isNotEmpty) publishReadySlides();
+      } catch (e) {
+        debugPrint('[HomeHero] Sports hero warning: $e');
+      }
+    }
+
+    await Future.wait([
+      fetchPriorityContinueAndWatchlist(),
+      fetchSportsHero(),
+      fetchPrimeReserveVodIndianFallback(),
+      fetchTmdbBucket(
+        path: '/3/discover/movie',
+        query: {
+          'with_original_language': 'hi|te|ta|ml|kn',
+          'primary_release_date.gte': _isoDateOffsetDays(-210),
+          'primary_release_date.lte': _isoDateOffsetDays(14),
+          'sort_by': 'popularity.desc',
+          'vote_count.gte': '3',
+        },
+        mediaType: 'movie',
+        badgePrefix: 'INDIAN MOVIE',
+        categoryTag: 'indian_movie',
+        target: indianMoviesBucket,
+        maxItems: 5,
+        diversifyLanguage: true,
+      ),
+      fetchTmdbBucket(
+        path: '/3/discover/tv',
+        query: {
+          'with_origin_country': 'IN',
+          'with_original_language': 'hi|te|ta|ml|kn',
+          'air_date.gte': _isoDateOffsetDays(-180),
+          'sort_by': 'popularity.desc',
+        },
+        mediaType: 'series',
+        badgePrefix: 'INDIAN SERIES',
+        categoryTag: 'indian_series',
+        target: indianSeriesBucket,
+        maxItems: 4,
+        diversifyLanguage: true,
+      ),
+      fetchTmdbBucket(
+        path: '/3/discover/tv',
+        query: {
+          'with_origin_country': 'IN',
+          'with_genres': '10766|10764|10767',
+          'sort_by': 'popularity.desc',
+        },
+        mediaType: 'series',
+        badgePrefix: 'SOAP & REALITY',
+        categoryTag: 'indian_soap_reality',
+        target: indianSoapRealityBucket,
+        maxItems: 4,
+      ),
+      fetchTmdbBucket(
+        path: '/3/discover/movie',
+        query: {
+          'with_original_language': 'en',
+          'primary_release_date.gte': _isoDateOffsetDays(-210),
+          'primary_release_date.lte': _isoDateOffsetDays(14),
+          'sort_by': 'popularity.desc',
+          'vote_count.gte': '25',
+        },
+        mediaType: 'movie',
+        badgePrefix: 'NEW MOVIE',
+        categoryTag: 'english_movie',
+        target: englishMoviesBucket,
+        maxItems: 4,
+      ),
+      fetchTmdbBucket(
+        path: '/3/discover/tv',
+        query: {
+          'with_original_language': 'en',
+          'air_date.gte': _isoDateOffsetDays(-120),
+          'sort_by': 'popularity.desc',
+          'vote_count.gte': '15',
+        },
+        mediaType: 'series',
+        badgePrefix: 'NEW SERIES',
+        categoryTag: 'english_series',
+        target: englishSeriesBucket,
+        maxItems: 4,
+      ),
+    ]);
+
+    if (tmdbKey.isEmpty) {
+      debugPrint('[HomeHero] TMDB key empty; using cached VOD/Cinemeta/Sports hero');
     }
   }
 
@@ -1281,6 +2099,8 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     if (rowId == 'genres') {
       final node = isFirst ? _firstCatalogCardNode : _genresFirstNode;
       if (node.canRequestFocus) {
+        _heroZoneFocused = false;
+        _stopSharedInlineTrailer();
         requestNodeSafely(node, 0);
         return true;
       }
@@ -1317,72 +2137,147 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     comingSoonSeries = _filterForProfile(_rawComingSoonSeries);
 
     final combinedHeroes = <_CinemetaItem>[];
-    combinedHeroes.addAll(_dynamicHeroSlides);
-    if (popularMovies.isNotEmpty) {
-      final m = popularMovies.first;
-      combinedHeroes.add(
-        _CinemetaItem(
-          id: m.id,
-          title: m.title,
-          rating: m.rating,
-          maturity: m.maturity,
-          year: m.year,
-          meta: m.meta,
-          synopsis: m.synopsis,
-          posterUrl: m.posterUrl,
-          backdropUrl: m.backdropUrl,
-          mediaType: m.mediaType,
-          trailerYoutubeId: m.trailerYoutubeId,
-          isRestricted: m.isRestricted,
-          heroBadge: m.year.isNotEmpty
-              ? 'MOVIE • TRENDING ${m.year}'
-              : 'MOVIE • TRENDING NOW',
-        ),
-      );
+    final seenIds = <String>{};
+    final seenTitles = <String>{};
+
+    void appendHero(_CinemetaItem candidate) {
+      if (combinedHeroes.length >= _maxHeroSlides) return;
+      final sanitized = _sanitizeHeroSlide(candidate);
+      if (sanitized.isEmpty) return;
+      final item = sanitized.first;
+      final cleanId = item.id.trim().toLowerCase();
+      final cleanTitle = _normalizedHeroTitleKey(item.title);
+      if (cleanId.isEmpty || cleanTitle.isEmpty) return;
+      if (seenIds.contains(cleanId) || seenTitles.contains(cleanTitle)) return;
+      seenIds.add(cleanId);
+      seenTitles.add(cleanTitle);
+      combinedHeroes.add(item);
     }
-    if (popularSeries.isNotEmpty) {
-      final s = popularSeries.first;
-      combinedHeroes.add(
-        _CinemetaItem(
-          id: s.id,
-          title: s.title,
-          rating: s.rating,
-          maturity: s.maturity,
-          year: s.year,
-          meta: s.meta,
-          synopsis: s.synopsis,
-          posterUrl: s.posterUrl,
-          backdropUrl: s.backdropUrl,
-          mediaType: s.mediaType,
-          trailerYoutubeId: s.trailerYoutubeId,
-          isRestricted: s.isRestricted,
-          heroBadge: s.year.isNotEmpty
-              ? 'SERIES • NEW EPISODES ${s.year}'
-              : 'SERIES • TRENDING NOW',
-        ),
-      );
+
+    for (final s in _filterForProfile(_dynamicHeroSlides)) {
+      appendHero(s);
     }
-    if (newMovies.isNotEmpty) {
-      final m = newMovies.first;
-      combinedHeroes.add(
-        _CinemetaItem(
-          id: m.id,
-          title: m.title,
-          rating: m.rating,
-          maturity: m.maturity,
-          year: m.year,
-          meta: m.meta,
-          synopsis: m.synopsis,
-          posterUrl: m.posterUrl,
-          backdropUrl: m.backdropUrl,
-          mediaType: m.mediaType,
-          trailerYoutubeId: m.trailerYoutubeId,
-          isRestricted: m.isRestricted,
-          heroBadge: m.year.isNotEmpty
-              ? 'MOVIE • NEW RELEASE ${m.year}'
-              : 'MOVIE • NEW RELEASE',
+
+    // Only top up with recent Cinemeta / TMDB Soap & Show items when dynamic
+    // hero slides are still sparse so old filler titles never crowd the deck.
+    if (combinedHeroes.length < 8) {
+      final supplemental = <_CinemetaItem>[
+        ..._rotateHeroSlides(
+          freshGlobalMovies.take(4).toList(),
+          salt: 31,
+        ).map(
+          (m) => _CinemetaItem(
+            id: m.id,
+            title: m.title,
+            rating: m.rating,
+            maturity: m.maturity,
+            year: m.year,
+            meta: m.meta,
+            synopsis: m.synopsis,
+            posterUrl: m.posterUrl,
+            backdropUrl: m.backdropUrl,
+            mediaType: m.mediaType,
+            trailerYoutubeId: m.trailerYoutubeId,
+            isRestricted: m.isRestricted,
+            genres: m.genres,
+            heroBadge: m.year.isNotEmpty
+                ? 'NEW MOVIE • ${m.year}'
+                : 'NEW MOVIE',
+          ),
         ),
-      );
+        ..._rotateHeroSlides(
+          popularSoap.take(4).toList(),
+          salt: 32,
+        ).map(
+          (s) => _CinemetaItem(
+            id: s.id,
+            title: s.title,
+            rating: s.rating,
+            maturity: s.maturity,
+            year: s.year,
+            meta: s.meta,
+            synopsis: s.synopsis,
+            posterUrl: s.posterUrl,
+            backdropUrl: s.backdropUrl,
+            mediaType: s.mediaType,
+            trailerYoutubeId: s.trailerYoutubeId,
+            isRestricted: s.isRestricted,
+            genres: s.genres,
+            heroBadge: 'SOAP • TRENDING',
+          ),
+        ),
+        ..._rotateHeroSlides(
+          popularShows.take(4).toList(),
+          salt: 33,
+        ).map(
+          (s) => _CinemetaItem(
+            id: s.id,
+            title: s.title,
+            rating: s.rating,
+            maturity: s.maturity,
+            year: s.year,
+            meta: s.meta,
+            synopsis: s.synopsis,
+            posterUrl: s.posterUrl,
+            backdropUrl: s.backdropUrl,
+            mediaType: s.mediaType,
+            trailerYoutubeId: s.trailerYoutubeId,
+            isRestricted: s.isRestricted,
+            genres: s.genres,
+            heroBadge: 'SHOW • TRENDING',
+          ),
+        ),
+        ..._rotateHeroSlides(
+          newMovies.where((m) => _isRecentReleaseYear(m.year)).take(6).toList(),
+          salt: 34,
+        ).map(
+          (m) => _CinemetaItem(
+            id: m.id,
+            title: m.title,
+            rating: m.rating,
+            maturity: m.maturity,
+            year: m.year,
+            meta: m.meta,
+            synopsis: m.synopsis,
+            posterUrl: m.posterUrl,
+            backdropUrl: m.backdropUrl,
+            mediaType: m.mediaType,
+            trailerYoutubeId: m.trailerYoutubeId,
+            isRestricted: m.isRestricted,
+            genres: m.genres,
+            heroBadge: m.year.isNotEmpty
+                ? 'MOVIE • NEW RELEASE ${m.year}'
+                : 'MOVIE • NEW RELEASE',
+          ),
+        ),
+        ..._rotateHeroSlides(
+          newSeries.where((s) => _isRecentReleaseYear(s.year)).take(6).toList(),
+          salt: 35,
+        ).map(
+          (s) => _CinemetaItem(
+            id: s.id,
+            title: s.title,
+            rating: s.rating,
+            maturity: s.maturity,
+            year: s.year,
+            meta: s.meta,
+            synopsis: s.synopsis,
+            posterUrl: s.posterUrl,
+            backdropUrl: s.backdropUrl,
+            mediaType: s.mediaType,
+            trailerYoutubeId: s.trailerYoutubeId,
+            isRestricted: s.isRestricted,
+            genres: s.genres,
+            heroBadge: s.year.isNotEmpty
+                ? 'SERIES • NEW RELEASE ${s.year}'
+                : 'SERIES • NEW RELEASE',
+          ),
+        ),
+      ];
+      for (final s in supplemental) {
+        appendHero(s);
+        if (combinedHeroes.length >= _maxHeroSlides) break;
+      }
     }
 
     if (combinedHeroes.isNotEmpty) {
@@ -1769,6 +2664,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   }
 
   void openDetails(_CinemetaItem item) {
+    _stopSharedInlineTrailer();
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => FloxDetailsScreen(
@@ -1785,6 +2681,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   }
 
   void openStreamsSelector(_CinemetaItem item) {
+    _stopSharedInlineTrailer();
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => FloxDetailsScreen(
@@ -1802,6 +2699,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   }
 
   Future<void> launchHeroTrailer(_CinemetaItem item) async {
+    _stopSharedInlineTrailer();
     final ytId = await _resolveTrailerYoutubeId(item);
     if (!mounted) return;
     await FloxTrailerLauncher.play(
@@ -2627,6 +3525,251 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     }
   }
 
+  Widget _buildSportsHeroTeamBadge({
+    required String url,
+    required String fallbackName,
+    required Color accent,
+  }) {
+    final trimmed = fallbackName.trim();
+    final initials = trimmed
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .take(2)
+        .map((p) => p[0].toUpperCase())
+        .join();
+    Widget fallback() => Container(
+          width: 92,
+          height: 92,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: const Color(0xCC0D1B2A),
+            border: Border.all(
+              color: accent.withValues(alpha: 0.55),
+              width: 2.0,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            initials.isNotEmpty ? initials : 'VS',
+            style: TextStyle(
+              color: accent,
+              fontSize: 24,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 1.0,
+            ),
+          ),
+        );
+    if (url.trim().isEmpty) return fallback();
+    return Container(
+      width: 96,
+      height: 96,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: const Color(0xCC0A1624),
+        border: Border.all(
+          color: accent.withValues(alpha: 0.45),
+          width: 1.8,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: accent.withValues(alpha: 0.22),
+            blurRadius: 24,
+            spreadRadius: 2,
+          ),
+        ],
+      ),
+      child: Image.network(
+        url,
+        fit: BoxFit.contain,
+        errorBuilder: (_, _, _) => fallback(),
+      ),
+    );
+  }
+
+  Widget _buildSportsHeroBackdrop(
+    _CinemetaItem item, {
+    required Key key,
+  }) {
+    final isLive = item.rating.toUpperCase() == 'LIVE';
+    final accent = isLive ? const Color(0xFF00D4FF) : const Color(0xFF38BDF8);
+    final teams = item.title.split(' vs ');
+    final homeName = teams.isNotEmpty ? teams.first : item.title;
+    final awayName = teams.length > 1 ? teams.sublist(1).join(' vs ') : '';
+    final statusBadge = item.sportsStatus.isNotEmpty
+        ? item.sportsStatus
+        : (isLive ? 'LIVE NOW' : item.maturity);
+
+    return SizedBox.expand(
+      key: key,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: isLive
+                    ? const [
+                        Color(0xFF051829),
+                        Color(0xFF0A2E47),
+                        Color(0xFF061B2E),
+                      ]
+                    : const [
+                        Color(0xFF071322),
+                        Color(0xFF0E253D),
+                        Color(0xFF07101C),
+                      ],
+              ),
+            ),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: const Alignment(0.55, -0.1),
+                radius: 0.9,
+                colors: [
+                  (isLive ? const Color(0xFF00D4FF) : const Color(0xFF38BDF8))
+                      .withValues(alpha: 0.28),
+                  Colors.transparent,
+                ],
+              ),
+            ),
+          ),
+          if (isLive)
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: Alignment(0.82, -0.55),
+                  radius: 0.55,
+                  colors: [
+                    Color(0x40EF4444),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ),
+          Positioned.fill(
+            child: CustomPaint(
+              painter: _SportsBackdropStripesPainter(accent: accent),
+            ),
+          ),
+          Positioned(
+            right: 72,
+            top: 0,
+            bottom: 40,
+            child: IgnorePointer(
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isLive
+                            ? const Color(0xCCDC2626)
+                            : const Color(0xCC0D2236),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: isLive
+                              ? const Color(0xFFFCA5A5)
+                              : accent.withValues(alpha: 0.65),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            isLive
+                                ? Icons.circle
+                                : Icons.sports_score_rounded,
+                            size: isLive ? 8 : 13,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            statusBadge,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildSportsHeroTeamBadge(
+                          url: item.homeBadgeUrl,
+                          fallbackName: homeName,
+                          accent: accent,
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (item.sportsScore.isNotEmpty)
+                                Text(
+                                  item.sportsScore,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 30,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: 1.0,
+                                  ),
+                                )
+                              else
+                                Text(
+                                  'VS',
+                                  style: TextStyle(
+                                    color: accent,
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: 2.2,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (awayName.isNotEmpty)
+                          _buildSportsHeroTeamBadge(
+                            url: item.awayBadgeUrl,
+                            fallbackName: awayName,
+                            accent: accent,
+                          ),
+                      ],
+                    ),
+                    if (item.year.isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      Text(
+                        item.year.toUpperCase(),
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.72),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.6,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget buildHomeCanvas() {
     final hasHeroes = heroItems.isNotEmpty;
     final currentHero =
@@ -2647,66 +3790,49 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
             child: Stack(
               fit: StackFit.expand,
               children: [
+                // Full-bleed edge-to-edge hero backdrop (zero horizontal bars).
                 const DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topRight,
                       end: Alignment.bottomLeft,
-                      colors: [Color(0xFF0E1420), Color(0xFF070A10)],
+                      colors: [Color(0xFF101929), Color(0xFF070A10)],
                     ),
                   ),
                 ),
-                // Curved rounded-corner Hero Banner card with subtle border & scrim
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    24,
-                    topSafeInset + 56,
-                    24,
-                    16,
-                  ),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(22),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.14),
-                        width: 1.2,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.55),
-                          blurRadius: 28,
-                          offset: const Offset(0, 10),
+                if (currentHero != null)
+                  Positioned.fill(
+                    child: RepaintBoundary(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 280),
+                        switchInCurve: Curves.easeOut,
+                        switchOutCurve: Curves.easeIn,
+                        layoutBuilder: (currentChild, previousChildren) =>
+                            Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ...previousChildren,
+                            if (currentChild != null) currentChild,
+                          ],
                         ),
-                      ],
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(21),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          const DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topRight,
-                                end: Alignment.bottomLeft,
-                                colors: [Color(0xFF162032), Color(0xFF090B10)],
-                              ),
-                            ),
-                          ),
-                          if (currentHero != null)
-                            RepaintBoundary(
-                              child: AnimatedSwitcher(
-                                duration: const Duration(milliseconds: 300),
-                                switchInCurve: Curves.easeOut,
-                                switchOutCurve: Curves.easeIn,
+                        child: currentHero.mediaType == 'sports' &&
+                                currentHero.backdropUrl.trim().isEmpty
+                            ? _buildSportsHeroBackdrop(
+                                currentHero,
+                                key: ValueKey<String>(currentHero.id),
+                              )
+                            : SizedBox.expand(
+                                key: ValueKey<String>(currentHero.id),
                                 child: FloxPosterArtwork(
                                   key: ValueKey<String>(
-                                    '${currentHero.id}_${currentHero.backdropUrl}',
+                                    'hero_art_${currentHero.id}',
                                   ),
                                   primaryUrl: currentHero.backdropUrl,
                                   fallbackBackdropUrl: currentHero.posterUrl,
-                                  imdbId: RegExp(r'^tt\d+$', caseSensitive: false)
-                                          .hasMatch(currentHero.id.trim())
+                                  imdbId: RegExp(
+                                    r'^tt\d+$',
+                                    caseSensitive: false,
+                                  ).hasMatch(currentHero.id.trim())
                                       ? currentHero.id.trim()
                                       : '',
                                   title: currentHero.title,
@@ -2718,24 +3844,112 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                                   alignment: Alignment.center,
                                 ),
                               ),
-                            ),
-                          const DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.bottomCenter,
-                                end: Alignment.topCenter,
-                                stops: [0.0, 0.28, 0.52, 0.78, 1.0],
-                                colors: [
-                                  Color(0xF2080A0F),
-                                  Color(0xCC080A0F),
-                                  Color(0x66080A0F),
-                                  Colors.transparent,
-                                  Colors.transparent,
-                                ],
-                              ),
-                            ),
+                      ),
+                    ),
+                  ),
+                // Shared muted inline trailer overlay inside the full-bleed Hero.
+                if (currentHero != null && currentHero.mediaType != 'sports')
+                  Positioned.fill(
+                    child: ValueListenableBuilder<_InlineTrailerViewState>(
+                      valueListenable: _inlineTrailerNotifier,
+                      builder: (_, trailerState, _) {
+                        final isThisHero =
+                            trailerState.targetKey == 'hero:${currentHero.id}';
+                        final vc = trailerState.controller;
+                        final show = isThisHero &&
+                            vc != null &&
+                            trailerState.ready &&
+                            vc.value.isInitialized &&
+                            !vc.value.hasError &&
+                            vc.value.size.width > 0 &&
+                            vc.value.size.height > 0;
+                        return IgnorePointer(
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 350),
+                            switchInCurve: Curves.easeOut,
+                            switchOutCurve: Curves.easeIn,
+                            child: show
+                                ? SizedBox.expand(
+                                    key: ValueKey<String>(
+                                      'hero_vid_${currentHero.id}',
+                                    ),
+                                    child: FittedBox(
+                                      fit: BoxFit.cover,
+                                      clipBehavior: Clip.hardEdge,
+                                      child: SizedBox(
+                                        width: vc.value.size.width,
+                                        height: vc.value.size.height,
+                                        child: VideoPlayer(vc),
+                                      ),
+                                    ),
+                                  )
+                                : const SizedBox.shrink(
+                                    key: ValueKey<String>('hero_vid_empty'),
+                                  ),
                           ),
-                        ],
+                        );
+                      },
+                    ),
+                  ),
+                // Subtle top scrim strictly behind floating top navigation pills.
+                const Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  height: 110,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Color(0x6606090F),
+                            Colors.transparent,
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                // Bright artwork scrim: dark gradient ONLY behind bottom-left text/buttons.
+                const Positioned.fill(
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: RadialGradient(
+                          center: Alignment(-0.88, 0.92),
+                          radius: 1.05,
+                          stops: [0.0, 0.42, 0.72, 1.0],
+                          colors: [
+                            Color(0xDE070A10),
+                            Color(0x9E070A10),
+                            Color(0x38070A10),
+                            Colors.transparent,
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                // Thin bottom lip blend into the rows background below the hero.
+                const Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 92,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.bottomCenter,
+                          end: Alignment.topCenter,
+                          colors: [
+                            Color(0xE6070A10),
+                            Color(0x66070A10),
+                            Colors.transparent,
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -2929,7 +4143,11 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                                       onMoveUp: _moveUpToTopNav,
                                       onMoveDown: _moveDownFromHeroActions,
                                       onMoveLeft: _openMenuDrawer,
-                                      onFocused: _scrollHomeToTop,
+                                      onFocused: () {
+                                        _heroZoneFocused = true;
+                                        _scrollHomeToTop();
+                                        _scheduleActiveHeroTrailer();
+                                      },
                                       onTap: () {
                                         if (currentHero.mediaType == 'sports') {
                                           _selectMenuIndex(4);
@@ -2946,7 +4164,11 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                                         label: 'Streams',
                                         onMoveUp: _moveUpToTopNav,
                                         onMoveDown: _moveDownFromHeroActions,
-                                        onFocused: _scrollHomeToTop,
+                                        onFocused: () {
+                                          _heroZoneFocused = true;
+                                          _scrollHomeToTop();
+                                          _scheduleActiveHeroTrailer();
+                                        },
                                         onTap: () =>
                                             openStreamsSelector(currentHero),
                                       ),
@@ -2958,15 +4180,57 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                                         onMoveUp: _moveUpToTopNav,
                                         onMoveDown: _moveDownFromHeroActions,
                                         onMoveRight: () {
-                                          if (_homeSettingsPillNode
+                                          if (_heroMuteNode.context != null &&
+                                              _heroMuteNode.canRequestFocus) {
+                                            _heroMuteNode.requestFocus();
+                                          } else if (_homeSettingsPillNode
                                               .canRequestFocus) {
                                             _scrollHomeToTop();
                                             _homeSettingsPillNode.requestFocus();
                                           }
                                         },
-                                        onFocused: _scrollHomeToTop,
+                                        onFocused: () {
+                                          _heroZoneFocused = true;
+                                          _scrollHomeToTop();
+                                          _scheduleActiveHeroTrailer();
+                                        },
                                         onTap: () =>
                                             launchHeroTrailer(currentHero),
+                                      ),
+                                      ValueListenableBuilder<
+                                          _InlineTrailerViewState>(
+                                        valueListenable: _inlineTrailerNotifier,
+                                        builder: (_, trailerState, _) {
+                                          final active =
+                                              trailerState.targetKey ==
+                                                      'hero:${currentHero.id}' &&
+                                                  trailerState.ready &&
+                                                  trailerState.controller !=
+                                                      null;
+                                          if (!active) {
+                                            return const SizedBox.shrink();
+                                          }
+                                          return Padding(
+                                            padding: const EdgeInsets.only(
+                                              left: 10,
+                                            ),
+                                            child: _HeroMuteTogglePill(
+                                              focusNode: _heroMuteNode,
+                                              muted: trailerState.muted,
+                                              onMoveUp: _moveUpToTopNav,
+                                              onMoveDown:
+                                                  _moveDownFromHeroActions,
+                                              onMoveLeft: () {
+                                                if (_heroTrailerNode
+                                                    .canRequestFocus) {
+                                                  _heroTrailerNode
+                                                      .requestFocus();
+                                                }
+                                              },
+                                              onTap: _toggleSharedTrailerMute,
+                                            ),
+                                          );
+                                        },
                                       ),
                                     ],
                                   ],
@@ -3035,7 +4299,10 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                               final active =
                                   (heroIndex % heroItems.length) == i;
                               return GestureDetector(
-                                onTap: () => setState(() => heroIndex = i),
+                                onTap: () {
+                                  _pauseHeroAutoRotateBriefly();
+                                  _setHeroSlideIndex(i);
+                                },
                                 child: AnimatedContainer(
                                   duration: const Duration(milliseconds: 140),
                                   curve: Curves.easeOut,
@@ -3433,6 +4700,8 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
           onMoveUp: upCb,
           onMoveDown: downCb,
           onItemFocused: (idx) {
+            _heroZoneFocused = false;
+            _stopSharedInlineTrailer();
             _activeHomeRowIndex = visualIndex;
             _activeHomeItemIndex = idx;
           },
@@ -3525,6 +4794,8 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                     ),
                     channel: ch,
                     onFocused: () {
+                      _heroZoneFocused = false;
+                      _stopSharedInlineTrailer();
                       _activeHomeRowIndex = visualIndex;
                       _activeHomeItemIndex = index;
                       _lastColByRow[rowId] = index;
@@ -3539,6 +4810,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                             _focusHomeRowById(nextRowId, preferredCol: index)
                         : null,
                     onTap: () {
+                      _stopSharedInlineTrailer();
                       Navigator.of(context).push(
                         MaterialPageRoute(
                           builder: (_) => FloxPlayerScreen(
@@ -3607,6 +4879,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                 separatorBuilder: (ctx, idx) => const SizedBox(width: 16),
                 itemBuilder: (context, index) {
                   final item = items[index];
+                  final cardTargetKey = 'card:$rowId:$index:${item.id}';
                   return _HomePosterCard(
                     focusNode: _getRowCardNode(
                       rowId,
@@ -3614,8 +4887,18 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                       isVeryFirstRow: isFirstRow,
                     ),
                     item: item,
-                    resolveTrailerId: () => _resolveTrailerYoutubeId(item),
+                    trailerTargetKey: cardTargetKey,
+                    inlineTrailerListenable: _inlineTrailerNotifier,
+                    onRequestTrailer: () => _scheduleInlineTrailer(
+                      targetKey: cardTargetKey,
+                      item: item,
+                    ),
+                    onCancelTrailer: () => _stopSharedInlineTrailer(
+                      onlyIfTargetKey: cardTargetKey,
+                    ),
+                    onToggleTrailerMute: _toggleSharedTrailerMute,
                     onFocused: () {
+                      _heroZoneFocused = false;
                       _activeHomeRowIndex = visualIndex;
                       _activeHomeItemIndex = index;
                       _lastColByRow[rowId] = index;
@@ -4061,10 +5344,148 @@ class _HeroActionPillState extends State<_HeroActionPill> {
   }
 }
 
+class _SportsBackdropStripesPainter extends CustomPainter {
+  final Color accent;
+
+  const _SportsBackdropStripesPainter({required this.accent});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = accent.withValues(alpha: 0.06)
+      ..strokeWidth = 2.0
+      ..style = PaintingStyle.stroke;
+
+    for (double x = size.width * 0.25; x < size.width + size.height; x += 64) {
+      canvas.drawLine(
+        Offset(x, 0),
+        Offset(x - size.height * 0.55, size.height),
+        paint,
+      );
+    }
+
+    final circlePaint = Paint()
+      ..color = accent.withValues(alpha: 0.09)
+      ..strokeWidth = 1.6
+      ..style = PaintingStyle.stroke;
+    canvas.drawCircle(
+      Offset(size.width * 0.72, size.height * 0.45),
+      size.height * 0.34,
+      circlePaint,
+    );
+    canvas.drawCircle(
+      Offset(size.width * 0.72, size.height * 0.45),
+      size.height * 0.22,
+      circlePaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _SportsBackdropStripesPainter oldDelegate) =>
+      oldDelegate.accent != accent;
+}
+
+class _HeroMuteTogglePill extends StatefulWidget {
+  final FocusNode focusNode;
+  final bool muted;
+  final VoidCallback onTap;
+  final VoidCallback? onMoveUp;
+  final VoidCallback? onMoveDown;
+  final VoidCallback? onMoveLeft;
+
+  const _HeroMuteTogglePill({
+    required this.focusNode,
+    required this.muted,
+    required this.onTap,
+    this.onMoveUp,
+    this.onMoveDown,
+    this.onMoveLeft,
+  });
+
+  @override
+  State<_HeroMuteTogglePill> createState() => _HeroMuteTogglePillState();
+}
+
+class _HeroMuteTogglePillState extends State<_HeroMuteTogglePill> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: widget.muted ? 'Unmute trailer' : 'Mute trailer',
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _focused = true),
+        onExit: (_) => setState(() => _focused = widget.focusNode.hasFocus),
+        child: Focus(
+          focusNode: widget.focusNode,
+          onFocusChange: (f) {
+            if (_focused != f) setState(() => _focused = f);
+          },
+          onKeyEvent: (_, event) {
+            if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+              return KeyEventResult.ignored;
+            }
+            final key = event.logicalKey;
+            if (key == LogicalKeyboardKey.arrowUp && widget.onMoveUp != null) {
+              widget.onMoveUp!();
+              return KeyEventResult.handled;
+            }
+            if (key == LogicalKeyboardKey.arrowDown &&
+                widget.onMoveDown != null) {
+              widget.onMoveDown!();
+              return KeyEventResult.handled;
+            }
+            if (key == LogicalKeyboardKey.arrowLeft &&
+                widget.onMoveLeft != null) {
+              widget.onMoveLeft!();
+              return KeyEventResult.handled;
+            }
+            if (event is KeyDownEvent && isTvSelectKey(key)) {
+              widget.onTap();
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: GestureDetector(
+            onTap: widget.onTap,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 110),
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: _focused
+                    ? kFloxTvFocusFill
+                    : const Color(0xCC0D1524),
+                border: Border.all(
+                  color: _focused ? kFloxTvAccent : Colors.white24,
+                  width: _focused ? 2.0 : 1.0,
+                ),
+                boxShadow: _focused ? kFloxTvDoubleRingShadows : null,
+              ),
+              child: Icon(
+                widget.muted
+                    ? Icons.volume_off_rounded
+                    : Icons.volume_up_rounded,
+                size: 18,
+                color: _focused ? kFloxTvInvertedText : Colors.white,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _HomePosterCard extends StatefulWidget {
   final FocusNode? focusNode;
   final _CinemetaItem item;
-  final Future<String?> Function() resolveTrailerId;
+  final String trailerTargetKey;
+  final ValueListenable<_InlineTrailerViewState> inlineTrailerListenable;
+  final VoidCallback onRequestTrailer;
+  final VoidCallback onCancelTrailer;
+  final VoidCallback onToggleTrailerMute;
   final VoidCallback? onFocused;
   final VoidCallback? onMoveLeftFromEdge;
   final VoidCallback? onMoveUp;
@@ -4074,7 +5495,11 @@ class _HomePosterCard extends StatefulWidget {
   const _HomePosterCard({
     this.focusNode,
     required this.item,
-    required this.resolveTrailerId,
+    required this.trailerTargetKey,
+    required this.inlineTrailerListenable,
+    required this.onRequestTrailer,
+    required this.onCancelTrailer,
+    required this.onToggleTrailerMute,
     this.onFocused,
     this.onMoveLeftFromEdge,
     this.onMoveUp,
@@ -4087,6 +5512,7 @@ class _HomePosterCard extends StatefulWidget {
 }
 
 class _HomePosterCardState extends State<_HomePosterCard> {
+  static const double _fixedCardWidth = 148.0;
   static const List<String> _months = [
     'Jan',
     'Feb',
@@ -4121,22 +5547,11 @@ class _HomePosterCardState extends State<_HomePosterCard> {
   }
 
   bool isFocused = false;
-  bool _trailerExpanded = false;
-  bool _muted = true;
-  VideoPlayerController? _videoController;
-  Timer? _hoverTimer;
   Timer? _longPressTimer;
   bool _longPressTriggered = false;
 
-  void _disposeTrailerController() {
-    final c = _videoController;
-    _videoController = null;
-    if (c != null) {
-      unawaited(c.dispose());
-    }
-  }
-
   void _openPosterActions() {
+    widget.onCancelTrailer();
     unawaited(
       showFloxPosterActionModal(
         context: context,
@@ -4176,15 +5591,8 @@ class _HomePosterCardState extends State<_HomePosterCard> {
 
   void _setActiveState(bool active) {
     if (isFocused == active) return;
-    _hoverTimer?.cancel();
-    if (!active) {
-      _disposeTrailerController();
-    }
     setState(() {
       isFocused = active;
-      if (!active) {
-        _trailerExpanded = false;
-      }
     });
 
     if (active) {
@@ -4198,69 +5606,22 @@ class _HomePosterCardState extends State<_HomePosterCard> {
           curve: Curves.easeOut,
         );
       });
-      _hoverTimer = Timer(const Duration(milliseconds: 1400), () async {
-        if (!mounted || !isFocused) return;
-        setState(() {
-          _trailerExpanded = true;
-        });
-
-        if (kIsWeb) return;
-        final ytId = await widget.resolveTrailerId().timeout(
-              const Duration(milliseconds: 700),
-              onTimeout: () => null,
-            );
-        if (!mounted || !isFocused || ytId == null || ytId.isEmpty) return;
-
-        final streamUrl = await FloxTrailerService.instance
-            .resolveDirectStreamUrl(
-              ytId,
-              timeout: const Duration(milliseconds: 1400),
-            );
-        if (!mounted || !isFocused || streamUrl == null || streamUrl.isEmpty) {
-          return;
-        }
-        try {
-          final vc = VideoPlayerController.networkUrl(
-            Uri.parse(streamUrl),
-            httpHeaders: const {
-              'User-Agent':
-                  'Mozilla/5.0 (Linux; Android 11; AFTMM) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
-            },
-          );
-          await vc.initialize().timeout(const Duration(milliseconds: 1200));
-          if (!mounted || !isFocused) {
-            unawaited(vc.dispose());
-            return;
-          }
-          await vc.setLooping(true);
-          await vc.setVolume(_muted ? 0.0 : 1.0);
-          await vc.play();
-          if (!mounted || !isFocused) {
-            unawaited(vc.dispose());
-            return;
-          }
-          setState(() {
-            _videoController = vc;
-          });
-        } catch (_) {}
-      });
+      widget.onRequestTrailer();
+    } else {
+      widget.onCancelTrailer();
     }
   }
 
   @override
   void dispose() {
-    _hoverTimer?.cancel();
     _longPressTimer?.cancel();
-    _disposeTrailerController();
+    widget.onCancelTrailer();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    const accent = Color(0xFF38BDF8);
-    const mint = Color(0xFF34D399);
     final active = isFocused;
-    final cardWidth = _trailerExpanded ? 396.0 : 148.0;
     final normPoster = FloxPosterArtwork.normalizeImageUrl(
       widget.item.posterUrl,
     );
@@ -4268,9 +5629,7 @@ class _HomePosterCardState extends State<_HomePosterCard> {
       widget.item.backdropUrl,
       isBackdrop: true,
     );
-    final primaryImageUrl = _trailerExpanded && normBackdrop.isNotEmpty
-        ? normBackdrop
-        : (normPoster.isNotEmpty ? normPoster : normBackdrop);
+    final primaryImageUrl = normPoster.isNotEmpty ? normPoster : normBackdrop;
     final genreLine = widget.item.displayGenres;
 
     return MouseRegion(
@@ -4309,6 +5668,15 @@ class _HomePosterCardState extends State<_HomePosterCard> {
               widget.onMoveDown!();
               return KeyEventResult.handled;
             }
+            if (event is KeyDownEvent &&
+                (event.logicalKey == LogicalKeyboardKey.audioVolumeMute ||
+                    event.logicalKey == LogicalKeyboardKey.keyM)) {
+              final st = widget.inlineTrailerListenable.value;
+              if (st.targetKey == widget.trailerTargetKey && st.ready) {
+                widget.onToggleTrailerMute();
+                return KeyEventResult.handled;
+              }
+            }
             if (event is KeyDownEvent && isPosterContextMenuKey(event)) {
               _openPosterActions();
               return KeyEventResult.handled;
@@ -4329,27 +5697,29 @@ class _HomePosterCardState extends State<_HomePosterCard> {
           onSecondaryTapDown: (_) => _openPosterActions(),
           child: RepaintBoundary(
             child: AnimatedScale(
-              scale: active ? (_trailerExpanded ? 1.03 : 1.06) : 1.0,
-              duration: const Duration(milliseconds: 80),
+              scale: active ? 1.04 : 1.0,
+              duration: const Duration(milliseconds: 90),
               curve: Curves.easeOut,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOut,
-                width: cardWidth,
-                padding: EdgeInsets.all(active ? 2.2 : 1.0),
+              child: Container(
+                width: _fixedCardWidth,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(13),
-                  gradient: active
-                      ? const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [accent, mint, Color(0xFF818CF8)],
-                        )
+                  border: Border.all(
+                    color: active ? kFloxTvAccent : Colors.white12,
+                    width: active ? 3.5 : 1.0,
+                  ),
+                  boxShadow: active
+                      ? const [
+                          BoxShadow(
+                            color: Color(0x8800D4FF),
+                            blurRadius: 18,
+                            spreadRadius: 1,
+                          ),
+                        ]
                       : null,
-                  color: active ? null : Colors.white12,
                 ),
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(active ? 9.5 : 12),
                   child: Container(
                     color: const Color(0xFF141824),
                     child: Stack(
@@ -4367,272 +5737,287 @@ class _HomePosterCardState extends State<_HomePosterCard> {
                               ? 'Series'
                               : 'Movie',
                           year: widget.item.year,
-                          cacheWidth: _trailerExpanded ? 500 : 342,
+                          cacheWidth: 342,
                           alignment: Alignment.topCenter,
                         ),
-                      if (_trailerExpanded && _videoController != null)
+                        // Shared inline trailer layer constrained to fixed card bounds.
                         Positioned.fill(
-                          child: ValueListenableBuilder<VideoPlayerValue>(
-                            valueListenable: _videoController!,
-                            builder: (_, value, _) {
-                              final ready = value.isInitialized &&
-                                  !value.hasError &&
-                                  value.size.width > 0 &&
-                                  value.size.height > 0 &&
-                                  (value.isPlaying ||
-                                      value.position > Duration.zero);
-                              if (value.hasError) {
-                                return const SizedBox.shrink();
-                              }
-                              return AnimatedOpacity(
-                                opacity: ready ? 1.0 : 0.0,
-                                duration: const Duration(milliseconds: 220),
+                          child: ValueListenableBuilder<_InlineTrailerViewState>(
+                            valueListenable: widget.inlineTrailerListenable,
+                            builder: (_, trailerState, _) {
+                              final isThisCard = trailerState.targetKey ==
+                                  widget.trailerTargetKey;
+                              final vc = trailerState.controller;
+                              final ready = isThisCard &&
+                                  vc != null &&
+                                  trailerState.ready &&
+                                  vc.value.isInitialized &&
+                                  !vc.value.hasError &&
+                                  vc.value.size.width > 0 &&
+                                  vc.value.size.height > 0;
+                              return AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 260),
+                                switchInCurve: Curves.easeOut,
+                                switchOutCurve: Curves.easeIn,
                                 child: ready
-                                    ? FittedBox(
-                                        fit: BoxFit.cover,
-                                        clipBehavior: Clip.hardEdge,
-                                        child: SizedBox(
-                                          width: value.size.width,
-                                          height: value.size.height,
-                                          child: VideoPlayer(_videoController!),
+                                    ? SizedBox.expand(
+                                        key: ValueKey<String>(
+                                          'card_vid_${widget.trailerTargetKey}',
+                                        ),
+                                        child: FittedBox(
+                                          fit: BoxFit.cover,
+                                          clipBehavior: Clip.hardEdge,
+                                          child: SizedBox(
+                                            width: vc.value.size.width,
+                                            height: vc.value.size.height,
+                                            child: VideoPlayer(vc),
+                                          ),
                                         ),
                                       )
-                                    : const SizedBox.shrink(),
+                                    : const SizedBox.shrink(
+                                        key: ValueKey<String>('card_vid_empty'),
+                                      ),
                               );
                             },
                           ),
                         ),
-                      Container(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            stops: active
-                                ? const [0.0, 0.48, 1.0]
-                                : const [0.0, 0.72, 1.0],
-                            colors: [
-                              active
-                                  ? Colors.black.withValues(alpha: 0.30)
-                                  : Colors.transparent,
-                              Colors.transparent,
-                              Colors.black.withValues(
-                                alpha: active ? 0.94 : 0.72,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        top: 7,
-                        right: 7,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (_trailerExpanded && _videoController != null) ...[
-                              GestureDetector(
-                                onTap: () {
-                                  setState(() => _muted = !_muted);
-                                  unawaited(
-                                    _videoController?.setVolume(
-                                      _muted ? 0.0 : 1.0,
-                                    ),
-                                  );
-                                },
-                                child: Container(
-                                  padding: const EdgeInsets.all(4),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xCC090B10),
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: Colors.white24,
-                                    ),
-                                  ),
-                                  child: Icon(
-                                    _muted
-                                        ? Icons.volume_off_rounded
-                                        : Icons.volume_up_rounded,
-                                    color: Colors.white,
-                                    size: 13,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 5),
-                            ],
-                            FloxPosterMaturityOverlay(
-                              mediaId: widget.item.id,
-                              isTv: widget.item.mediaType == 'series',
-                              fallbackRating: widget.item.maturity,
-                            ),
-                          ],
-                        ),
-                      ),
-                      Positioned(
-                        top: 32,
-                        right: 7,
-                        child: FloxPosterOverflowButton(
-                          onTap: _openPosterActions,
-                        ),
-                      ),
-                      if (widget.item.isComingSoon &&
-                          widget.item.releaseDate.isNotEmpty)
-                        Positioned(
-                          top: 7,
-                          left: 7,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xE60F172A),
-                              borderRadius: BorderRadius.circular(5),
-                              border: Border.all(
-                                color: accent.withValues(alpha: 0.7),
-                              ),
-                            ),
-                            child: Text(
-                              _comingSoonBadgeLabel(widget.item.releaseDate),
-                              style: TextStyle(
-                                color: accent,
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                          ),
-                        )
-                      else if (active &&
-                          widget.item.rating.isNotEmpty &&
-                          widget.item.rating != '0.0')
-                        Positioned(
-                          top: 7,
-                          left: 7,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xE6090B10),
-                              borderRadius: BorderRadius.circular(5),
-                              border: Border.all(
-                                color: const Color(0xFFFBBF24)
-                                    .withValues(alpha: 0.6),
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(
-                                  Icons.star_rounded,
-                                  color: Color(0xFFFBBF24),
-                                  size: 10,
-                                ),
-                                const SizedBox(width: 2),
-                                Text(
-                                  widget.item.rating,
-                                  style: const TextStyle(
-                                    color: Color(0xFFFDE68A),
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w800,
-                                  ),
+                        Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              stops: active
+                                  ? const [0.0, 0.52, 1.0]
+                                  : const [0.0, 0.72, 1.0],
+                              colors: [
+                                active
+                                    ? Colors.black.withValues(alpha: 0.22)
+                                    : Colors.transparent,
+                                Colors.transparent,
+                                Colors.black.withValues(
+                                  alpha: active ? 0.90 : 0.70,
                                 ),
                               ],
                             ),
                           ),
                         ),
-                      Positioned(
-                        left: 8,
-                        right: 8,
-                        bottom: 8,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              widget.item.title,
-                              maxLines: active ? 2 : 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: FloxTypography.subtitleSize,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white,
-                                height: 1.2,
+                        Positioned(
+                          top: 7,
+                          right: 7,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ValueListenableBuilder<_InlineTrailerViewState>(
+                                valueListenable: widget.inlineTrailerListenable,
+                                builder: (_, trailerState, _) {
+                                  final showMute = trailerState.targetKey ==
+                                          widget.trailerTargetKey &&
+                                      trailerState.ready &&
+                                      trailerState.controller != null;
+                                  if (!showMute) return const SizedBox.shrink();
+                                  return Padding(
+                                    padding: const EdgeInsets.only(right: 5),
+                                    child: GestureDetector(
+                                      onTap: widget.onToggleTrailerMute,
+                                      child: Container(
+                                        padding: const EdgeInsets.all(4),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xCC06121E),
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: kFloxTvAccent
+                                                .withValues(alpha: 0.75),
+                                          ),
+                                        ),
+                                        child: Icon(
+                                          trailerState.muted
+                                              ? Icons.volume_off_rounded
+                                              : Icons.volume_up_rounded,
+                                          color: kFloxTvAccent,
+                                          size: 13,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
                               ),
-                            ),
-                            if (widget.item.isComingSoon &&
-                                widget.item.releaseDate.isNotEmpty) ...[
-                              const SizedBox(height: 3),
-                              Text(
-                                'Releases ${_formatComingSoonDate(widget.item.releaseDate)}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: accent.withValues(alpha: 0.92),
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ] else if (genreLine.isNotEmpty) ...[
-                              const SizedBox(height: 3),
-                              Text(
-                                genreLine,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: accent.withValues(alpha: 0.92),
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
+                              FloxPosterMaturityOverlay(
+                                mediaId: widget.item.id,
+                                isTv: widget.item.mediaType == 'series',
+                                fallbackRating: widget.item.maturity,
                               ),
                             ],
-                            if (active) ...[
-                              const SizedBox(height: 4),
-                              Row(
+                          ),
+                        ),
+                        Positioned(
+                          top: 32,
+                          right: 7,
+                          child: FloxPosterOverflowButton(
+                            onTap: _openPosterActions,
+                          ),
+                        ),
+                        if (widget.item.isComingSoon &&
+                            widget.item.releaseDate.isNotEmpty)
+                          Positioned(
+                            top: 7,
+                            left: 7,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xE60F172A),
+                                borderRadius: BorderRadius.circular(5),
+                                border: Border.all(
+                                  color: kFloxTvAccent.withValues(alpha: 0.75),
+                                ),
+                              ),
+                              child: Text(
+                                _comingSoonBadgeLabel(widget.item.releaseDate),
+                                style: const TextStyle(
+                                  color: kFloxTvAccent,
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          )
+                        else if (active &&
+                            widget.item.rating.isNotEmpty &&
+                            widget.item.rating != '0.0')
+                          Positioned(
+                            top: 7,
+                            left: 7,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xE6090B10),
+                                borderRadius: BorderRadius.circular(5),
+                                border: Border.all(
+                                  color: const Color(0xFFFBBF24)
+                                      .withValues(alpha: 0.6),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  if (widget.item.year.isNotEmpty) ...[
-                                    Text(
-                                      widget.item.year,
-                                      style: const TextStyle(
-                                        color: Colors.white70,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                  ],
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 4,
-                                      vertical: 1,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white.withValues(
-                                        alpha: 0.14,
-                                      ),
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: Text(
-                                      widget.item.maturity,
-                                      style: const TextStyle(
-                                        color: Color(0xFFFDE68A),
-                                        fontSize: 9,
-                                        fontWeight: FontWeight.w800,
-                                      ),
+                                  const Icon(
+                                    Icons.star_rounded,
+                                    color: Color(0xFFFBBF24),
+                                    size: 10,
+                                  ),
+                                  const SizedBox(width: 2),
+                                  Text(
+                                    widget.item.rating,
+                                    style: const TextStyle(
+                                      color: Color(0xFFFDE68A),
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
                                     ),
                                   ),
                                 ],
                               ),
+                            ),
+                          ),
+                        Positioned(
+                          left: 8,
+                          right: 8,
+                          bottom: 8,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                widget.item.title,
+                                maxLines: active ? 2 : 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: FloxTypography.subtitleSize,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                  height: 1.2,
+                                ),
+                              ),
+                              if (widget.item.isComingSoon &&
+                                  widget.item.releaseDate.isNotEmpty) ...[
+                                const SizedBox(height: 3),
+                                Text(
+                                  'Releases ${_formatComingSoonDate(widget.item.releaseDate)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color:
+                                        kFloxTvAccent.withValues(alpha: 0.92),
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ] else if (genreLine.isNotEmpty) ...[
+                                const SizedBox(height: 3),
+                                Text(
+                                  genreLine,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color:
+                                        kFloxTvAccent.withValues(alpha: 0.92),
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                              if (active) ...[
+                                const SizedBox(height: 4),
+                                Row(
+                                  children: [
+                                    if (widget.item.year.isNotEmpty) ...[
+                                      Text(
+                                        widget.item.year,
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                    ],
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                        vertical: 1,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withValues(
+                                          alpha: 0.14,
+                                        ),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        widget.item.maturity,
+                                        style: const TextStyle(
+                                          color: Color(0xFFFDE68A),
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
         ),
       ),
     );

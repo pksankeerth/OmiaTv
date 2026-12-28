@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.87',
+      title: 'Diverse Rotating Hero Banner, Full-Bleed Framing & Fixed-Size Inline Trailers',
+      changes: [
+        'Replaced the repetitive hero carousel with a launch-rotated, blended deck (up to 12 slides) mixing new Indian movies (Hindi, Telugu, Tamil, Malayalam, Kannada), Indian series, daily soaps & reality shows, new English movies/series, and live SportsHub events, while prioritizing Continue Watching and Watchlist items near the front',
+        'Made the hero banner edge-to-edge full-bleed (BoxFit.cover, zero left/right bars) with a bright bottom-left-only scrim, unique ValueKey(slide.id) transitions, and dedicated SportsHub gradient/team-crest backdrops (removing the hardcoded movie backdrop)',
+        'Upgraded inline trailer autoplay to one shared muted VideoPlayerController across Home with a ~1.7s focus dwell debounce, fixed 148px poster card bounds (no pop-out expansion), crisp #00D4FF cyan focus border, smooth opacity fade, compact mute/unmute icon, and immediate stop/dispose on menu open, tab switch, or navigation',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.86',
       title: 'Strict 1-Press Back Navigation & Non-Focusable Auto-Hide Toasts',
       changes: [
