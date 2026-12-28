@@ -200,14 +200,13 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       );
     }
 
-    final hindiOrBollywoodRx =
-        RegExp(r'^(?:HINDI|BOLLYWOOD)\b', caseSensitive: false);
-    final hindiWordRx =
-        RegExp(r'\b(?:HINDI|BOLLYWOOD)\b', caseSensitive: false);
+    final hindiTokenRx = RegExp(
+      r'(?:^|[^a-z0-9])(?:HINDI|BOLLYWOOD)(?:$|[^a-z0-9])',
+      caseSensitive: false,
+    );
     if (upperPref == 'HINDI' ||
         upperPref == 'BOLLYWOOD' ||
-        hindiOrBollywoodRx.hasMatch(clean) ||
-        (hasDelimiter && hindiWordRx.hasMatch(sub))) {
+        hindiTokenRx.hasMatch(clean)) {
       return (
         prefix: 'HINDI',
         subLabel: hasDelimiter && upperPref == 'HINDI' ? sub : clean,
@@ -469,12 +468,37 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           'Downloading Movies & Series: ${_groups.length} categories, ${_movieTotalCount + _seriesTotalCount} items...';
     });
     try {
-      final res = await FloxIptvDatabase.instance
+      _carouselItemsCache.clear();
+      var res = await FloxIptvDatabase.instance
           .harvestAllProvidersVodInBackground(force: true);
+      var vodCount = res.vodCount;
+      var seriesCount = res.seriesCount;
+      if (vodCount == 0 && seriesCount == 0) {
+        final fallback =
+            await FloxIptvIngestionService.syncAllConfiguredProviders(
+          force: true,
+          includeEpg: false,
+        );
+        if (fallback.vodCount > 0 || fallback.seriesCount > 0) {
+          vodCount = fallback.vodCount;
+          seriesCount = fallback.seriesCount;
+        }
+      }
       if (!mounted) return;
+      final now = DateTime.now();
+      if (vodCount > 0 || seriesCount > 0 || res.error == null) {
+        FloxIptvIngestionStore.markVodRefreshed(
+          vod: vodCount,
+          series: seriesCount,
+          timestamp: now,
+        );
+      }
       setState(() {
+        if (vodCount > 0 || seriesCount > 0 || res.error == null) {
+          _lastSyncedAt = now;
+        }
         _syncProgressText =
-            'Synced ${res.vodCount} Movies & ${res.seriesCount} Series from ${res.providerCount} provider(s)';
+            'Synced $vodCount Movies & $seriesCount Series from ${res.providerCount} provider(s)';
       });
       await _loadInitial();
     } catch (_) {

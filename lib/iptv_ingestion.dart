@@ -1194,6 +1194,36 @@ class FloxIptvIngestionStore {
     }
   }
 
+  static void markVodRefreshed({
+    required int vod,
+    required int series,
+    DateTime? timestamp,
+  }) {
+    final now = timestamp ?? DateTime.now();
+    lastUpdatedAt = now;
+    if (vod > 0) vodCount = vod;
+    if (series > 0) seriesCount = series;
+    final nowIso = now.toIso8601String();
+    for (final src in FloxSettingsStore.iptvSources) {
+      if (src.isEnabled && (src.movieCount > 0 || src.seriesCount > 0)) {
+        src.lastUpdatedAt = nowIso;
+      }
+    }
+    _emitCounts();
+    unawaited(
+      _persistCountsToPrefs(
+        FloxProfileStorage.activeProfileId,
+        live: liveCount,
+        vod: vodCount,
+        series: seriesCount,
+        programs: epgProgramCount,
+        latencyMs: lastLatencyMs,
+        updatedAtIso: nowIso,
+      ),
+    );
+    unawaited(FloxProfileStorage.saveConnections());
+  }
+
   static void clear() {
     snapshotRevision++;
     entries = [];
