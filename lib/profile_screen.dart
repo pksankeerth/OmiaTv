@@ -1001,9 +1001,16 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
         const SnackBar(
           duration: Duration(seconds: 2),
           backgroundColor: Color(0xFF1E293B),
-          content: Text(
-            'Select a profile to continue • Exit from Menu → Exit App',
-            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+          content: ExcludeFocus(
+            child: IgnorePointer(
+              child: Text(
+                'Select a profile to continue • Exit from Menu → Exit App',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
           ),
         ),
       );

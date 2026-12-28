@@ -524,14 +524,18 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
             borderRadius: BorderRadius.circular(10),
             side: BorderSide(color: _accentCyan.withValues(alpha: 0.35)),
           ),
-          content: Text(
-            message,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
+          content: ExcludeFocus(
+            child: IgnorePointer(
+              child: Text(
+                message,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
           ),
         ),
@@ -2463,8 +2467,13 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                                           ..hideCurrentSnackBar()
                                           ..showSnackBar(
                                             const SnackBar(
-                                              content: Text(
-                                                  'No subtitle tracks available'),
+                                              content: ExcludeFocus(
+                                                child: IgnorePointer(
+                                                  child: Text(
+                                                    'No subtitle tracks available',
+                                                  ),
+                                                ),
+                                              ),
                                               duration: Duration(seconds: 2),
                                             ),
                                           );

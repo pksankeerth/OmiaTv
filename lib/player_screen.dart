@@ -3127,31 +3127,33 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                         top: 18,
                         left: 0,
                         right: 0,
-                        child: IgnorePointer(
-                          child: Center(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 16, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: const Color(0xEB141923),
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(color: _accentCyan, width: 1.2),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.subtitles_rounded,
-                                      size: 16, color: _accentCyan),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    msg,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 13,
+                        child: ExcludeFocus(
+                          child: IgnorePointer(
+                            child: Center(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xEB141923),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(color: _accentCyan, width: 1.2),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.subtitles_rounded,
+                                        size: 16, color: _accentCyan),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      msg,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),

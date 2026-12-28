@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.86',
+      title: 'Strict 1-Press Back Navigation & Non-Focusable Auto-Hide Toasts',
+      changes: [
+        'Removed legacy multi-press Back streak remnants and the 400ms trailing-key exit debounce guard; SystemNavigator.pop() stays exclusively inside the explicit Menu → Exit App handler',
+        'Enforced strict 1-press = 1-step Back navigation so pressing Back on the root screen opens the Menu Drawer immediately instead of requiring two presses, while pressing Back inside the Exit App confirmation dialog closes it on the first press',
+        'Wrapped auto-hide status toasts, silent sync pills, and snackbar notifications with ExcludeFocus + IgnorePointer so they never steal D-pad focus or intercept Back',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.85',
       title: 'Fix: Offline/Unavailable D-Pad Focus & Single-Line Telemetry Pills',
       changes: [

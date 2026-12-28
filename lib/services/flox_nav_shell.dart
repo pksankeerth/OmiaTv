@@ -55,8 +55,8 @@ const List<FloxMenuEntry> kFloxMenuEntries = [
   FloxMenuEntry(label: 'Settings', icon: Icons.settings_rounded),
 ];
 
-/// Global navigation, 1x/2x/3x Back state machine, anywhere-in-app Left Menu
-/// Drawer with focus memory, and 26px bottom hint bar controller.
+/// Global navigation, strict 1-press = 1-step Back handler, anywhere-in-app
+/// Left Menu Drawer with focus memory, and 26px bottom hint bar controller.
 class FloxNavShell extends ChangeNotifier {
   FloxNavShell._();
   static final FloxNavShell instance = FloxNavShell._();
@@ -90,19 +90,9 @@ class FloxNavShell extends ChangeNotifier {
   final ValueNotifier<int> hintPulseNotifier = ValueNotifier<int>(0);
   final ValueNotifier<int> hintHideNotifier = ValueNotifier<int>(0);
 
-  bool Function()? _activeIsAtFirstItem;
-  VoidCallback? _activeFocusFirstItem;
-
   FocusNode? _savedFocusNode;
   bool _isExitDialogOpen = false;
   bool get isExitDialogOpen => _isExitDialogOpen;
-  DateTime? _exitDialogOpenedAt;
-  bool get isExitDialogWithinDebounce {
-    final openedAt = _exitDialogOpenedAt;
-    if (openedAt == null) return false;
-    return DateTime.now().difference(openedAt) <
-        const Duration(milliseconds: 400);
-  }
   bool _isExitingApp = false;
   bool get isExitingApp => _isExitingApp;
 
@@ -178,19 +168,9 @@ class FloxNavShell extends ChangeNotifier {
   void registerTopLevelFocusAnchor({
     required bool Function() isAtFirstItem,
     required VoidCallback focusFirstItem,
-  }) {
-    _activeIsAtFirstItem = isAtFirstItem;
-    _activeFocusFirstItem = focusFirstItem;
-  }
+  }) {}
 
-  void clearTopLevelFocusAnchor(VoidCallback focusFirstItem) {
-    if (_activeFocusFirstItem == focusFirstItem) {
-      _activeIsAtFirstItem = null;
-      _activeFocusFirstItem = null;
-    }
-  }
-
-  void resetBackStreak() {}
+  void clearTopLevelFocusAnchor(VoidCallback focusFirstItem) {}
 
   /// Pops any pushed sub-routes (e.g. stale Movie Details or Settings screens)
   /// back to the root `FloxHomeScreen` shell route.
@@ -209,7 +189,6 @@ class FloxNavShell extends ChangeNotifier {
     }
     _isMenuOpen = false;
     _savedFocusNode = null;
-    resetBackStreak();
 
     // Clear any stale pushed sub-routes (e.g. DetailsScreen, SettingsScreen,
     // SportsMatchDetail) so switching from Settings -> IPTV never reveals a
@@ -234,7 +213,6 @@ class FloxNavShell extends ChangeNotifier {
     }
     _isMenuOpen = false;
     _savedFocusNode = null;
-    resetBackStreak();
 
     if (nav != null && nav.canPop()) {
       nav.popUntil((route) => route.isFirst);
@@ -328,10 +306,11 @@ class FloxNavShell extends ChangeNotifier {
     });
   }
 
-  /// Strict Back handler: always returns to the immediate previous layer or
-  /// opens the Menu Drawer; never exits the app on Back.
+  /// Strict 1-press = 1-step Back handler: closes any active overlay, input,
+  /// or drawer first, otherwise opens the Menu Drawer immediately; never exits
+  /// the app on Back.
   void handleTopLevelBack(BuildContext context) {
-    if (_isExitDialogOpen || _isExitingApp || isExitDialogWithinDebounce) {
+    if (_isExitDialogOpen || _isExitingApp) {
       return;
     }
     if (FloxTvBackCoordinator.dispatchTopHandler()) {
@@ -347,22 +326,13 @@ class FloxNavShell extends ChangeNotifier {
       return;
     }
 
-    // Top-level screen (menu closed):
-    // Back jumps to 1st item on screen, or opens the Menu Drawer if already on 1st item.
-    final atFirst = _activeIsAtFirstItem?.call() ?? false;
-    if (atFirst) {
-      openMenuDrawer(context, fromBackKey: true);
-    } else if (_activeFocusFirstItem != null) {
-      _activeFocusFirstItem!.call();
-    } else {
-      openMenuDrawer(context, fromBackKey: true);
-    }
+    // Root/top-level screen (menu closed): 1 Back press opens the Menu Drawer.
+    openMenuDrawer(context, fromBackKey: true);
   }
 
   Future<void> showExitConfirmation(BuildContext context) async {
     if (_isExitDialogOpen || _isExitingApp) return;
     _isExitDialogOpen = true;
-    _exitDialogOpenedAt = DateTime.now();
     notifyListeners();
     final navCtx = navigatorKey?.currentContext ?? context;
     final previousFocus = FocusManager.instance.primaryFocus;
@@ -374,8 +344,6 @@ class FloxNavShell extends ChangeNotifier {
           canPop: false,
           onPopInvokedWithResult: (didPop, _) {
             if (didPop) return;
-            if (isExitDialogWithinDebounce) return;
-            resetBackStreak();
             if (Navigator.of(dialogCtx).canPop()) {
               Navigator.of(dialogCtx).pop();
             }
@@ -388,14 +356,13 @@ class FloxNavShell extends ChangeNotifier {
                 canRequestFocus: false,
                 onKeyEvent: (_, event) {
                   if (isTvBackKey(event.logicalKey)) {
-                    if (event is KeyDownEvent && !isExitDialogWithinDebounce) {
-                      resetBackStreak();
+                    if (event is KeyDownEvent) {
                       if (Navigator.of(dialogCtx).canPop()) {
                         Navigator.of(dialogCtx).pop();
                       }
                     }
-                    // Consume all Back key events (KeyDown/KeyRepeat/KeyUp)
-                    // so trailing KeyUpEvent from the 3rd Back press never leaks.
+                    // Consume all Back key events so closing this dialog never
+                    // leaks through to close the Menu Drawer underneath.
                     return KeyEventResult.handled;
                   }
                   return KeyEventResult.ignored;
@@ -466,7 +433,6 @@ class FloxNavShell extends ChangeNotifier {
                       idleFillColor: const Color(0xFF151C2C),
                       focusFillColor: kFloxTvFocusFill,
                       onTap: () {
-                        resetBackStreak();
                         Navigator.of(dialogCtx).pop();
                       },
                       child: const Text(
@@ -486,8 +452,6 @@ class FloxNavShell extends ChangeNotifier {
       );
     } finally {
       _isExitDialogOpen = false;
-      _exitDialogOpenedAt = null;
-      resetBackStreak();
       notifyListeners();
       if (!_isExitingApp) {
         restoreFloxFocusNode(previousFocus);
@@ -500,8 +464,6 @@ class FloxNavShell extends ChangeNotifier {
   Future<void> exitApplication() async {
     _isExitingApp = true;
     _isExitDialogOpen = false;
-    _exitDialogOpenedAt = null;
-    resetBackStreak();
     if (_isMenuOpen) {
       closeMenuDrawer(restoreFocus: false);
     }
@@ -788,7 +750,7 @@ class _FloxBottomHintBarState extends State<FloxBottomHintBar> {
               'Back: Previous Screen  •  ☰: Menu  •  OK: Select';
         } else {
           hintText =
-              'Back: First Item / Menu  •  OK: Select  •  Exit: Menu → Exit App';
+              'Back: Menu  •  OK: Select  •  Exit: Menu → Exit App';
         }
 
         return ExcludeFocus(

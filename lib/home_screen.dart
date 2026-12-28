@@ -1815,8 +1815,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
 
   void _handleRootBackRequest() {
     if (FloxNavShell.instance.isExitingApp ||
-        FloxNavShell.instance.isExitDialogOpen ||
-        FloxNavShell.instance.isExitDialogWithinDebounce) {
+        FloxNavShell.instance.isExitDialogOpen) {
       return;
     }
     final now = DateTime.now();
@@ -1828,12 +1827,10 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     _lastBackHandledAt = now;
 
     if (FloxTvBackCoordinator.dispatchTopHandler()) {
-      FloxNavShell.instance.resetBackStreak();
       return;
     }
 
     if (FloxTvBackCoordinator.tryDismissActiveTextInput(context)) {
-      FloxNavShell.instance.resetBackStreak();
       return;
     }
 
@@ -1841,8 +1838,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   }
 
   bool _handleRemoteBackKey(KeyEvent event) {
-    if (FloxNavShell.instance.isExitDialogOpen ||
-        FloxNavShell.instance.isExitDialogWithinDebounce) {
+    if (FloxNavShell.instance.isExitDialogOpen) {
       return isTvBackKey(event.logicalKey);
     }
     if (event is! KeyDownEvent) return false;
@@ -2423,45 +2419,48 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                           ? progress.phaseLabel
                           : 'Indexing VOD & Series…';
                       return ExcludeFocus(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 7,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xCC0D1528),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: const Color(0xFF00D4FF)
-                                  .withValues(alpha: 0.35),
+                        child: IgnorePointer(
+                          ignoring: true,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
                             ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const SizedBox(
-                                width: 12,
-                                height: 12,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 1.8,
-                                  color: Color(0xFF00D4FF),
-                                ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xCC0D1528),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: const Color(0xFF00D4FF)
+                                    .withValues(alpha: 0.35),
                               ),
-                              const SizedBox(width: 8),
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 220),
-                                child: Text(
-                                  phase,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const SizedBox(
+                                  width: 12,
+                                  height: 12,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 1.8,
+                                    color: Color(0xFF00D4FF),
                                   ),
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: 8),
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 220),
+                                  child: Text(
+                                    phase,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       );

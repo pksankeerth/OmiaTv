@@ -621,7 +621,11 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
       SnackBar(
         backgroundColor: isError ? const Color(0xFF7F1D1D) : _pillBg,
         duration: const Duration(seconds: 4),
-        content: Text(message),
+        content: ExcludeFocus(
+          child: IgnorePointer(
+            child: Text(message),
+          ),
+        ),
       ),
     );
   }

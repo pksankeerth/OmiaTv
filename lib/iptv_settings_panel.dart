@@ -177,10 +177,18 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
+          duration: const Duration(seconds: 3),
           backgroundColor: isError ? const Color(0xFF7F1D1D) : _focusFill,
-          content: Text(
-            msg,
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+          content: ExcludeFocus(
+            child: IgnorePointer(
+              child: Text(
+                msg,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
           ),
         ),
       );
