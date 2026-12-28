@@ -71,6 +71,11 @@ class FloxFirebaseVaultService extends ChangeNotifier {
       }
       _isInitialized = Firebase.apps.isNotEmpty;
       if (_isInitialized) {
+        try {
+          FirebaseFirestore.instance.settings = const Settings(
+            persistenceEnabled: true,
+          );
+        } catch (_) {}
         final user = currentUser;
         _statusMessage = user != null
             ? 'Signed in as ${user.email ?? user.uid}'
@@ -123,10 +128,12 @@ class FloxFirebaseVaultService extends ChangeNotifier {
     try {
       return await doc
           .get(const GetOptions(source: Source.server))
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 5));
     } catch (e) {
       debugPrint('FloxFirebaseVaultService server fetch fallback (${doc.path}): $e');
-      return await doc.get().timeout(const Duration(seconds: 15));
+      return await doc
+          .get(const GetOptions(source: Source.cache))
+          .timeout(const Duration(seconds: 2));
     }
   }
 

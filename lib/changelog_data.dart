@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.69',
+      title: 'Perf: Local-First Persistence & Non-Blocking Startup',
+      changes: [
+        'Hydrated saved profiles, active connections, playlist configurations, and settings from local storage on startup before any network or Firebase call',
+        'Enabled Firestore local persistence with bounded offline-first cache fallback so slow or offline networks never block startup',
+        'Eliminated the blocking playlist preparation spinner when selecting a profile, opening Home immediately and running playlist/EPG syncs in the background after the first frame',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.68',
       title: 'Fix: Refresh Catalog Sync, Last Synced Timestamp & All Hindi VOD Categories',
       changes: [

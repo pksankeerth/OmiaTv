@@ -16,7 +16,6 @@ import 'services/parental_control_service.dart';
 import 'settings_screen.dart';
 import 'settings_theme_store.dart';
 import 'tv_focus.dart';
-import 'widgets/initial_sync_screen.dart';
 
 enum _AvatarCategory {
   characters('Characters'),
@@ -1090,7 +1089,7 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
     return result == true;
   }
 
-  Future<FloxProfileSyncGateResult> _prepareProfileInBackground(
+  Future<void> _syncProfileInBackground(
     FloxProfile profile,
     bool allowAdult,
   ) async {
@@ -1098,7 +1097,7 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
       await FloxProfileStorage.loadForProfile(profile.id)
           .timeout(const Duration(seconds: 4));
     } catch (e) {
-      debugPrint('loadForProfile bounded warning: $e');
+      debugPrint('loadForProfile background warning: $e');
     }
     try {
       await FloxProfileStorage.setAdultUnlocked(profile.id, allowAdult)
@@ -1109,95 +1108,33 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
     unawaited(FloxIptvIngestionStore.loadCachedIntoStoreIfNeeded(profile.id));
 
     final gate = FloxIptvDatabase.instance.evaluatePostProfileSyncGate();
-    switch (gate.mode) {
-      case 'no_playlist':
-        return (
-          mode: FloxInitialSyncMode.noPlaylist,
-          onlySourceIds: null,
-          playlistLabel: 'Add a playlist in Settings to start watching Live TV',
-        );
-      case 'up_to_date':
-        return (
-          mode: FloxInitialSyncMode.upToDate,
-          onlySourceIds: null,
-          playlistLabel: gate.targetSources.length == 1
-              ? gate.targetSources.first.name
-              : '${gate.targetSources.length} playlists cached',
-        );
-      default:
-        // If cached local SQLite data already exists, open straight into Home
-        // and refresh stale playlists/EPG silently in the background.
-        bool hasCachedData = FloxIptvIngestionStore.effectiveLiveCount > 0 ||
-            FloxIptvIngestionStore.effectiveVodCount > 0 ||
-            FloxIptvIngestionStore.effectiveSeriesCount > 0;
-        if (!hasCachedData) {
-          try {
-            final counts = await FloxIptvDatabase.instance
-                .getCounts()
-                .timeout(const Duration(seconds: 2));
-            hasCachedData =
-                counts.live > 0 || counts.movies > 0 || counts.series > 0;
-          } catch (_) {}
-        }
-        if (hasCachedData) {
-          unawaited(
-            FloxIptvDatabase.instance.syncConfiguredSources(
-              includeEpg: true,
-              force: false,
-              onlySourceIds: [for (final p in gate.targetSources) p.id],
-              silentBackground: true,
-            ),
-          );
-          return (
-            mode: FloxInitialSyncMode.upToDate,
-            onlySourceIds: null,
-            playlistLabel: gate.targetSources.length == 1
-                ? '${gate.targetSources.first.name} • Updating in background'
-                : '${gate.targetSources.length} playlists cached • Updating in background',
-          );
-        }
-        return (
-          mode: FloxInitialSyncMode.needsSync,
+    if (gate.mode == 'no_playlist' || gate.mode == 'up_to_date') {
+      return;
+    }
+    if (gate.targetSources.isNotEmpty) {
+      unawaited(
+        FloxIptvDatabase.instance.syncConfiguredSources(
+          includeEpg: true,
+          force: false,
           onlySourceIds: [for (final p in gate.targetSources) p.id],
-          playlistLabel: gate.targetSources.length == 1
-              ? 'Syncing "${gate.targetSources.first.name}"'
-              : 'Syncing ${gate.targetSources.length} playlists',
-        );
+          silentBackground: true,
+        ),
+      );
     }
   }
 
-  void _navigateToProfileSyncGate(FloxProfile profile, bool allowAdult) {
+  void _navigateToProfileHome(FloxProfile profile, bool allowAdult) {
     FloxProfileStorage.setActiveProfileInMemory(
       profile,
       allowAdult: allowAdult,
     );
+    ParentalControlService.instance.setAdultUnlocked(allowAdult);
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
-        builder: (syncCtx) => FloxInitialSyncScreen(
-          playlistLabel: 'Welcome, ${profile.name}',
-          onPrepareProfile: () =>
-              _prepareProfileInBackground(profile, allowAdult),
-          onDone: () {
-            Navigator.of(syncCtx).pushReplacement(
-              MaterialPageRoute(builder: (_) => const FloxHomeScreen()),
-            );
-          },
-          onConfigurePlaylist: () {
-            final nav = Navigator.of(syncCtx);
-            nav.pushReplacement(
-              MaterialPageRoute(builder: (_) => const FloxHomeScreen()),
-            );
-            unawaited(
-              nav.push(
-                MaterialPageRoute(
-                  builder: (_) => const FloxIptvPlaylistsScreen(),
-                ),
-              ),
-            );
-          },
-        ),
-      ),
+      MaterialPageRoute(builder: (_) => const FloxHomeScreen()),
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_syncProfileInBackground(profile, allowAdult));
+    });
   }
 
   void _openProfile(FloxProfile profile) {
@@ -1229,7 +1166,7 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
           }
           setState(() => isOpening = true);
           final allowAdult = profile.role != ProfileRole.kid;
-          _navigateToProfileSyncGate(profile, allowAdult);
+          _navigateToProfileHome(profile, allowAdult);
         }),
       );
       return;
@@ -1240,8 +1177,8 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
       isOpening = true;
       _pressedProfileId = profile.id;
     });
-    // Navigate immediately on the tap frame — zero awaits before pushReplacement.
-    _navigateToProfileSyncGate(profile, false);
+    // Navigate immediately on the tap frame — zero awaits or blocking sync spinners.
+    _navigateToProfileHome(profile, false);
   }
 
   Future<void> _openThreeColumnEditor({FloxProfile? existing, int? index}) async {

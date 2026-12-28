@@ -22,6 +22,14 @@ Future<void> _startupBootstrap() async {
   try {
     await FloxProfileStorage.loadProfiles(allowEmpty: true, forceReload: false)
         .timeout(const Duration(seconds: 2));
+    final activeProfile = await FloxProfileStorage.getActiveProfile()
+        .timeout(const Duration(seconds: 1));
+    if (activeProfile != null) {
+      await FloxProfileStorage.loadForProfile(
+        activeProfile.id,
+        forceReload: false,
+      ).timeout(const Duration(seconds: 2));
+    }
   } catch (e, st) {
     debugPrint('Profile bootstrap warning: $e\n$st');
   }
@@ -430,13 +438,13 @@ class _FloxSplashScreenState extends State<FloxSplashScreen>
       Future.any([
         Future.wait([
           _bootstrapFuture,
-          Future<void>.delayed(const Duration(milliseconds: 450)),
+          Future<void>.delayed(const Duration(milliseconds: 250)),
         ]),
-        Future<void>.delayed(const Duration(milliseconds: 850)),
+        Future<void>.delayed(const Duration(milliseconds: 600)),
       ]).then((_) => _goToProfiles());
     });
 
-    _navTimer = Timer(const Duration(milliseconds: 1000), _goToProfiles);
+    _navTimer = Timer(const Duration(milliseconds: 750), _goToProfiles);
   }
 
   void _goToProfiles() {
