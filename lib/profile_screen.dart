@@ -10,7 +10,6 @@ import 'flox_typography.dart';
 import 'flox_version_service.dart';
 import 'home_screen.dart';
 import 'iptv_ingestion.dart';
-import 'iptv_service.dart';
 import 'profile_storage.dart';
 import 'services/parental_control_service.dart';
 import 'settings_screen.dart';
