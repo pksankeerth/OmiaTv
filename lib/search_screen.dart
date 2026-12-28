@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'addons_screen.dart';
 import 'details_screen.dart';
+import 'flox_services_rail.dart';
 import 'flox_typography.dart';
 import 'iptv_ingestion.dart';
 import 'iptv_service.dart';
@@ -95,6 +96,24 @@ class _StremioSearchCatalog {
   });
 }
 
+class _SearchSortOption {
+  final String id;
+  final String label;
+  final String movieSortBy;
+  final String tvSortBy;
+  final bool isTrending;
+  final int minVoteCount;
+
+  const _SearchSortOption({
+    required this.id,
+    required this.label,
+    required this.movieSortBy,
+    required this.tvSortBy,
+    this.isTrending = false,
+    this.minVoteCount = 0,
+  });
+}
+
 class FloxSearchScreen extends StatefulWidget {
   final String? initialProviderName;
   final List<int>? initialProviderIds;
@@ -168,12 +187,66 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     (bucket: FloxSearchBucket.addons, label: 'Add-ons'),
   ];
 
+  static const List<_SearchSortOption> _sortOptions = [
+    _SearchSortOption(
+      id: 'popularity',
+      label: 'Popularity',
+      movieSortBy: 'popularity.desc',
+      tvSortBy: 'popularity.desc',
+    ),
+    _SearchSortOption(
+      id: 'latest',
+      label: 'Latest Release',
+      movieSortBy: 'primary_release_date.desc',
+      tvSortBy: 'first_air_date.desc',
+    ),
+    _SearchSortOption(
+      id: 'top_rated',
+      label: 'Top Rated',
+      movieSortBy: 'vote_average.desc',
+      tvSortBy: 'vote_average.desc',
+      minVoteCount: 50,
+    ),
+    _SearchSortOption(
+      id: 'trending',
+      label: 'Trending',
+      movieSortBy: 'popularity.desc',
+      tvSortBy: 'popularity.desc',
+      isTrending: true,
+    ),
+    _SearchSortOption(
+      id: 'classic',
+      label: 'Classic / Older',
+      movieSortBy: 'primary_release_date.asc',
+      tvSortBy: 'first_air_date.asc',
+    ),
+  ];
+
+  static const Set<String> _excludedOttIds = <String>{
+    'shahid',
+    'osn',
+    'starzplay',
+    'showmax',
+    'tod',
+    'jawwy',
+    'watch_it',
+  };
+
+  List<FloxStreamingServiceSpec> get _ottProviders =>
+      FloxWatchProviderCatalog.services
+          .where((s) => !_excludedOttIds.contains(s.id.toLowerCase()))
+          .toList(growable: false);
+
   String _query = '';
   bool _isNumericKeyboard = false;
   FloxSearchBucket _selectedBucket = FloxSearchBucket.all;
   FloxGenreOption _selectedGenre = FloxGenres.all;
+  FloxStreamingServiceSpec? _selectedProvider;
+  FloxLanguageFilterOption _selectedLanguage = FloxDiscoverFilters.allLanguages;
   FloxYearFilterOption _selectedYear = FloxDiscoverFilters.allYears;
   FloxRatingFilterOption _selectedMinScore = FloxDiscoverFilters.allRatings;
+  FloxCountryOption _selectedCountry = FloxCountryCatalog.allCountries;
+  _SearchSortOption _selectedSort = _sortOptions.first;
   bool _hasActiveBrowseMode = false;
   bool _isDisposed = false;
   final Set<String> _discoverMatchedKeys = <String>{};
@@ -208,12 +281,52 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
   final TextEditingController _searchController = TextEditingController();
   late final FocusNode _searchBarFocus = widget.externalEntryFocusNode ??
       FocusNode(debugLabel: 'search_bar_pill');
-  final FocusNode _keyboardAnchorFocus =
-      FocusNode(debugLabel: 'search_kb_first_key');
-  final FocusNode _resultsAnchorFocus =
-      FocusNode(debugLabel: 'search_results_first_tab');
+  final FocusNode _clearBtnFocus = FocusNode(debugLabel: 'search_top_clear');
+  final FocusNode _searchGoBtnFocus = FocusNode(debugLabel: 'search_top_go');
+  final FocusNode _actionSpaceFocus = FocusNode(debugLabel: 'search_act_space');
+  final FocusNode _actionBackspaceFocus =
+      FocusNode(debugLabel: 'search_act_backspace');
+  final FocusNode _actionClearFocus = FocusNode(debugLabel: 'search_act_clear');
+  final FocusNode _actionModeFocus = FocusNode(debugLabel: 'search_act_mode');
+  final List<FocusNode> _keyboardNodes = List<FocusNode>.generate(
+    36,
+    (i) => FocusNode(debugLabel: 'search_kb_$i'),
+  );
+  final List<FocusNode> _sourceTabNodes = List<FocusNode>.generate(
+    _sourceTabs.length,
+    (i) => FocusNode(debugLabel: 'search_src_$i'),
+  );
+  final FocusNode _filterGenreFocus =
+      FocusNode(debugLabel: 'search_filter_genre');
+  final FocusNode _filterOttFocus = FocusNode(debugLabel: 'search_filter_ott');
+  final FocusNode _filterLangFocus =
+      FocusNode(debugLabel: 'search_filter_lang');
+  final FocusNode _filterYearFocus =
+      FocusNode(debugLabel: 'search_filter_year');
+  final FocusNode _filterScoreFocus =
+      FocusNode(debugLabel: 'search_filter_score');
+  final FocusNode _filterMaturityFocus =
+      FocusNode(debugLabel: 'search_filter_maturity');
+  final FocusNode _filterCountryFocus =
+      FocusNode(debugLabel: 'search_filter_country');
+  final FocusNode _filterSortFocus =
+      FocusNode(debugLabel: 'search_filter_sort');
+  final FocusNode _filterClearFocus =
+      FocusNode(debugLabel: 'search_filter_clear');
+  final FocusNode _filterTextFocus =
+      FocusNode(debugLabel: 'search_filter_text');
+  final FocusNode _clearRecentBtnFocus =
+      FocusNode(debugLabel: 'search_clear_recent');
+  final FocusNode _recentFirstFocus =
+      FocusNode(debugLabel: 'search_recent_first');
+  final FocusNode _browseTrendingBtnFocus =
+      FocusNode(debugLabel: 'search_browse_trending');
   final FocusNode _trendingFirstFocus =
       FocusNode(debugLabel: 'search_trending_first');
+  final FocusNode _firstResultPosterFocus =
+      FocusNode(debugLabel: 'search_first_poster');
+
+  FocusNode get _keyboardAnchorFocus => _keyboardNodes.first;
 
   @override
   void initState() {
@@ -318,26 +431,131 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     if (widget.externalEntryFocusNode == null) {
       _searchBarFocus.dispose();
     }
-    _keyboardAnchorFocus.dispose();
-    _resultsAnchorFocus.dispose();
+    _clearBtnFocus.dispose();
+    _searchGoBtnFocus.dispose();
+    _actionSpaceFocus.dispose();
+    _actionBackspaceFocus.dispose();
+    _actionClearFocus.dispose();
+    _actionModeFocus.dispose();
+    for (final node in _keyboardNodes) {
+      node.dispose();
+    }
+    for (final node in _sourceTabNodes) {
+      node.dispose();
+    }
+    _filterGenreFocus.dispose();
+    _filterOttFocus.dispose();
+    _filterLangFocus.dispose();
+    _filterYearFocus.dispose();
+    _filterScoreFocus.dispose();
+    _filterMaturityFocus.dispose();
+    _filterCountryFocus.dispose();
+    _filterSortFocus.dispose();
+    _filterClearFocus.dispose();
+    _filterTextFocus.dispose();
+    _clearRecentBtnFocus.dispose();
+    _recentFirstFocus.dispose();
+    _browseTrendingBtnFocus.dispose();
     _trendingFirstFocus.dispose();
+    _firstResultPosterFocus.dispose();
     super.dispose();
+  }
+
+  bool _safeFocus(FocusNode? node) {
+    final ok = safeRequestFocus(
+      node,
+      isMounted: () => !_isDisposed && mounted,
+    );
+    if (ok && node?.context != null) {
+      safeEnsureVisible(node!.context, alignment: 0.35, duration: Duration.zero);
+    }
+    return ok;
+  }
+
+  void _safeFocusFirst(List<FocusNode> candidates, {FocusNode? fallback}) {
+    for (final node in candidates) {
+      if (_safeFocus(node)) return;
+    }
+    if (fallback != null) {
+      _safeFocus(fallback);
+    }
   }
 
   void _focusFirstItem() {
     if (_isDisposed || !mounted) return;
-    if (_searchBarFocus.canRequestFocus && _searchBarFocus.context != null) {
-      _searchBarFocus.requestFocus();
-    } else if (_keyboardAnchorFocus.canRequestFocus &&
-        _keyboardAnchorFocus.context != null) {
-      _keyboardAnchorFocus.requestFocus();
+    _safeFocusFirst([_searchBarFocus, _keyboardAnchorFocus]);
+  }
+
+  void _focusFirstBodyControl() {
+    if (_query.trim().isEmpty && !_hasActiveBrowseMode) {
+      _safeFocusFirst(
+        [
+          if (_recentSearches.isNotEmpty) _recentFirstFocus,
+          _browseTrendingBtnFocus,
+          _trendingFirstFocus,
+        ],
+        fallback: _filterGenreFocus,
+      );
+      return;
     }
+    _safeFocusFirst(
+      [_firstResultPosterFocus],
+      fallback: _filterGenreFocus,
+    );
+  }
+
+  List<FocusNode> get _visibleFilterNodes => [
+        _filterGenreFocus,
+        _filterOttFocus,
+        _filterLangFocus,
+        _filterYearFocus,
+        _filterScoreFocus,
+        _filterMaturityFocus,
+        _filterCountryFocus,
+        _filterSortFocus,
+        if (_hasNonDefaultFilters) _filterClearFocus,
+        _filterTextFocus,
+      ];
+
+  void _moveFilterFocus(FocusNode current, int delta) {
+    final nodes = _visibleFilterNodes;
+    final idx = nodes.indexOf(current);
+    if (idx < 0) return;
+    final nextIdx = idx + delta;
+    if (nextIdx < 0) {
+      _safeFocusFirst([_searchGoBtnFocus, _clearBtnFocus, _searchBarFocus]);
+      return;
+    }
+    if (nextIdx >= nodes.length) {
+      _safeFocus(current);
+      return;
+    }
+    _safeFocus(nodes[nextIdx]);
+  }
+
+  void _moveUpToActiveSourceTab() {
+    final idx = _sourceTabs.indexWhere((t) => t.bucket == _selectedBucket);
+    final node = (idx >= 0 && idx < _sourceTabNodes.length)
+        ? _sourceTabNodes[idx]
+        : _sourceTabNodes.first;
+    _safeFocusFirst([node, _sourceTabNodes.first], fallback: _searchBarFocus);
+  }
+
+  void _focusSearchRightTarget() {
+    _safeFocusFirst(
+      [_clearBtnFocus, _searchGoBtnFocus, _sourceTabNodes.first],
+      fallback: _searchBarFocus,
+    );
   }
 
   bool get _hasNonDefaultFilters =>
       !_selectedGenre.isAll ||
+      _selectedProvider != null ||
+      !_selectedLanguage.isAll ||
       !_selectedYear.isAll ||
-      !_selectedMinScore.isAll;
+      !_selectedMinScore.isAll ||
+      _selectedCountry.code != 'ALL' ||
+      _selectedSort.id != 'popularity';
 
   bool _handleSearchBack() {
     if (_isDisposed || !mounted) return false;
@@ -392,17 +610,10 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
       await prefs.remove(_recentPrefsKey);
     } catch (_) {}
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (_trendingFirstFocus.context != null &&
-          _trendingFirstFocus.canRequestFocus) {
-        _trendingFirstFocus.requestFocus();
-      } else if (_resultsAnchorFocus.context != null &&
-          _resultsAnchorFocus.canRequestFocus) {
-        _resultsAnchorFocus.requestFocus();
-      } else if (_keyboardAnchorFocus.context != null &&
-          _keyboardAnchorFocus.canRequestFocus) {
-        _keyboardAnchorFocus.requestFocus();
-      }
+      if (_isDisposed || !mounted) return;
+      _safeFocusFirst(
+        [_searchBarFocus, _browseTrendingBtnFocus, _trendingFirstFocus],
+      );
     });
   }
 
@@ -524,15 +735,19 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
         _hasActiveBrowseMode = true;
       });
       _triggerDiscoverBrowse();
-      return;
+    } else {
+      setState(() {
+        _query = '';
+        _hasActiveBrowseMode = false;
+        _isSearchingNetwork = false;
+        for (final list in _resultsByBucket.values) {
+          list.clear();
+        }
+      });
     }
-    setState(() {
-      _query = '';
-      _hasActiveBrowseMode = false;
-      _isSearchingNetwork = false;
-      for (final list in _resultsByBucket.values) {
-        list.clear();
-      }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_isDisposed || !mounted) return;
+      _safeFocus(_searchBarFocus);
     });
   }
 
@@ -543,8 +758,14 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     setState(() {
       _selectedBucket = FloxSearchBucket.all;
       _selectedGenre = FloxGenres.all;
+      _selectedProvider = null;
+      _scopedProviderName = null;
+      _scopedProviderIds = const [];
+      _selectedLanguage = FloxDiscoverFilters.allLanguages;
       _selectedYear = FloxDiscoverFilters.allYears;
       _selectedMinScore = FloxDiscoverFilters.allRatings;
+      _selectedCountry = FloxCountryCatalog.allCountries;
+      _selectedSort = _sortOptions.first;
       if (_query.trim().isEmpty) {
         _hasActiveBrowseMode = false;
         _isSearchingNetwork = false;
@@ -552,6 +773,13 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
           list.clear();
         }
       }
+    });
+    if (_query.trim().isNotEmpty) {
+      _triggerFederatedSearch(_query);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_isDisposed || !mounted) return;
+      _safeFocusFirst([_filterGenreFocus, _searchBarFocus]);
     });
   }
 
@@ -640,6 +868,13 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     final genreLabel = _selectedGenre.isAll ? 'All' : _selectedGenre.label;
     final yearStr =
         _selectedYear.exactYear != null ? '${_selectedYear.exactYear}' : 'All';
+    final langLabel =
+        _selectedLanguage.isAll ? 'All' : _selectedLanguage.label;
+    final vodSort = switch (_selectedSort.id) {
+      'top_rated' => 'rating_desc',
+      'latest' => 'year_desc',
+      _ => 'recent',
+    };
     final minVote = _selectedMinScore.minVoteAverage ?? 0.0;
     final localVodMatchedKeys = <String>{};
 
@@ -650,6 +885,8 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
         genre: genreLabel,
         year: yearStr,
         minRating: minVote,
+        language: langLabel,
+        sortBy: vodSort,
         limit: 24,
       );
       final localSeries = await db.queryVodItems(
@@ -657,6 +894,8 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
         genre: genreLabel,
         year: yearStr,
         minRating: minVote,
+        language: langLabel,
+        sortBy: vodSort,
         limit: 24,
       );
       if (_isDisposed || !mounted || seq != _searchSeq) return;
@@ -728,54 +967,100 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     final parental = ParentalControlService.instance;
 
     Future<void> fetchDiscover(bool isTv) async {
+      final useTrendingEndpoint = _selectedSort.isTrending &&
+          _selectedGenre.isAll &&
+          _selectedProvider == null &&
+          _selectedCountry.code == 'ALL' &&
+          _selectedLanguage.isAll &&
+          _selectedYear.isAll &&
+          _selectedMinScore.isAll;
       final params = <String, String>{
         'language': 'en-US',
-        'sort_by': 'popularity.desc',
         'page': '1',
-        'include_adult':
-            parental.isAdultUnlocked && _selectedGenre.includeAdult
-                ? 'true'
-                : 'false',
+        if (!useTrendingEndpoint)
+          'sort_by':
+              isTv ? _selectedSort.tvSortBy : _selectedSort.movieSortBy,
+        if (!useTrendingEndpoint)
+          'include_adult':
+              parental.isAdultUnlocked && _selectedGenre.includeAdult
+                  ? 'true'
+                  : 'false',
       };
-      final genreQuery = isTv
-          ? (_selectedBucket == FloxSearchBucket.soap
-              ? FloxMediaTaxonomy.soapGenreId
-              : _selectedBucket == FloxSearchBucket.shows
-                  ? FloxMediaTaxonomy.showsGenreQuery
-                  : _selectedGenre.tvGenreQuery)
-          : _selectedGenre.movieGenreQuery;
-      if (genreQuery.isNotEmpty) {
-        params['with_genres'] = genreQuery;
+      if (!useTrendingEndpoint && _selectedSort.minVoteCount > 0) {
+        params['vote_count.gte'] = '${_selectedSort.minVoteCount}';
       }
-      if (_selectedYear.exactYear != null) {
-        params[isTv ? 'first_air_date_year' : 'primary_release_year'] =
-            '${_selectedYear.exactYear}';
-      } else {
-        if (dateRange.gte != null && dateRange.gte!.isNotEmpty) {
-          params[isTv ? 'first_air_date.gte' : 'primary_release_date.gte'] =
-              dateRange.gte!;
+      if (!useTrendingEndpoint) {
+        final genreQuery = isTv
+            ? (_selectedBucket == FloxSearchBucket.soap
+                ? FloxMediaTaxonomy.soapGenreId
+                : _selectedBucket == FloxSearchBucket.shows
+                    ? FloxMediaTaxonomy.showsGenreQuery
+                    : _selectedGenre.tvGenreQuery)
+            : _selectedGenre.movieGenreQuery;
+        if (genreQuery.isNotEmpty) {
+          params['with_genres'] = genreQuery;
         }
-        if (dateRange.lte != null && dateRange.lte!.isNotEmpty) {
-          params[isTv ? 'first_air_date.lte' : 'primary_release_date.lte'] =
-              dateRange.lte!;
+        if (isTv &&
+            _selectedBucket == FloxSearchBucket.series &&
+            _selectedGenre.id != 'reality') {
+          params['without_genres'] = FloxMediaTaxonomy.unscriptedExcludedGenres;
         }
-      }
-      if (_selectedMinScore.minVoteAverage != null) {
-        params['vote_average.gte'] =
-            _selectedMinScore.minVoteAverage!.toStringAsFixed(1);
-        params['vote_count.gte'] = '15';
-      } else if (_selectedMinScore.isUnrated) {
-        params['vote_count.lte'] = '0';
+        final activeProvider = _selectedProvider;
+        if (activeProvider != null) {
+          final settingsRegion =
+              FloxSettingsStore.watchRegion.trim().toUpperCase();
+          final watchRegion =
+              activeProvider.supportedRegions.contains(settingsRegion)
+                  ? settingsRegion
+                  : activeProvider.defaultRegion;
+          final provQuery = activeProvider.providerQueryForRegion(watchRegion);
+          if (provQuery.isNotEmpty) {
+            params['with_watch_providers'] = provQuery;
+            params['watch_region'] = watchRegion;
+          }
+        }
+        if (_selectedCountry.code != 'ALL') {
+          params['with_origin_country'] = _selectedCountry.code;
+        }
+        if (!_selectedLanguage.isAll) {
+          params['with_original_language'] = _selectedLanguage.code;
+        }
+        if (_selectedYear.exactYear != null) {
+          params[isTv ? 'first_air_date_year' : 'primary_release_year'] =
+              '${_selectedYear.exactYear}';
+        } else {
+          if (dateRange.gte != null && dateRange.gte!.isNotEmpty) {
+            params[isTv ? 'first_air_date.gte' : 'primary_release_date.gte'] =
+                dateRange.gte!;
+          }
+          if (dateRange.lte != null && dateRange.lte!.isNotEmpty) {
+            params[isTv ? 'first_air_date.lte' : 'primary_release_date.lte'] =
+                dateRange.lte!;
+          }
+        }
+        if (_selectedMinScore.minVoteAverage != null) {
+          params['vote_average.gte'] =
+              _selectedMinScore.minVoteAverage!.toStringAsFixed(1);
+          params['vote_count.gte'] = params['vote_count.gte'] ?? '15';
+        } else if (_selectedMinScore.isUnrated) {
+          params.remove('vote_count.gte');
+          params.remove('vote_average.gte');
+          params['vote_count.lte'] = '0';
+          params['vote_average.lte'] = '0';
+        }
       }
 
       final enforced = parental.enforceTmdbDiscoverParams(
         params,
-        isDiscoverEndpoint: true,
+        isDiscoverEndpoint: !useTrendingEndpoint,
         isTv: isTv,
       );
+      final endpoint = useTrendingEndpoint
+          ? (isTv ? '/3/trending/tv/week' : '/3/trending/movie/week')
+          : (isTv ? '/3/discover/tv' : '/3/discover/movie');
       try {
         final req = FloxIptvIngestionService.buildTmdbRequest(
-          isTv ? '/3/discover/tv' : '/3/discover/movie',
+          endpoint,
           queryParameters: enforced,
           apiKeyOrToken: apiKey,
         );
@@ -1663,7 +1948,10 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     final hasGenre = !_selectedGenre.isAll;
     final hasYear = !_selectedYear.isAll;
     final hasScore = !_selectedMinScore.isAll;
-    if (!hasGenre && !hasYear && !hasScore) return raw;
+    final needSort = _selectedSort.id == 'top_rated' ||
+        _selectedSort.id == 'latest' ||
+        _selectedSort.id == 'classic';
+    if (!hasGenre && !hasYear && !hasScore && !needSort) return raw;
 
     final aliases =
         hasGenre ? FloxGenres.matchAliasesFor(_selectedGenre.label) : const <String>[];
@@ -1675,12 +1963,12 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
         ? int.tryParse(dateRange.lte!.substring(0, 4))
         : null;
 
-    return raw.where((item) {
+    final filtered = raw.where((item) {
       if (hasGenre && !_discoverMatchedKeys.contains(item.dedupeKey)) {
         final hay = '${item.meta} ${item.synopsis} ${item.title}'.toLowerCase();
         if (!aliases.any(hay.contains)) return false;
       }
-      if (hasYear) {
+      if (hasYear && !_discoverMatchedKeys.contains(item.dedupeKey)) {
         final yStr = item.year.trim();
         final y = yStr.length >= 4 ? int.tryParse(yStr.substring(0, 4)) : null;
         if (y == null) return false;
@@ -1690,7 +1978,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
         if (gteYear != null && y < gteYear) return false;
         if (lteYear != null && y > lteYear) return false;
       }
-      if (hasScore) {
+      if (hasScore && !_discoverMatchedKeys.contains(item.dedupeKey)) {
         final parsed = double.tryParse(item.rating.trim());
         if (_selectedMinScore.isUnrated) {
           if (parsed != null && parsed > 0) return false;
@@ -1701,7 +1989,30 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
         }
       }
       return true;
-    }).toList(growable: false);
+    }).toList();
+
+    if (needSort && filtered.length > 1) {
+      int yearOf(FloxFederatedSearchItem e) {
+        final y = e.year.trim();
+        return y.length >= 4 ? (int.tryParse(y.substring(0, 4)) ?? 0) : 0;
+      }
+
+      double scoreOf(FloxFederatedSearchItem e) =>
+          double.tryParse(e.rating.trim()) ?? 0.0;
+
+      if (_selectedSort.id == 'top_rated') {
+        filtered.sort((a, b) => scoreOf(b).compareTo(scoreOf(a)));
+      } else if (_selectedSort.id == 'latest') {
+        filtered.sort((a, b) => yearOf(b).compareTo(yearOf(a)));
+      } else if (_selectedSort.id == 'classic') {
+        filtered.sort((a, b) {
+          final ya = yearOf(a) == 0 ? 9999 : yearOf(a);
+          final yb = yearOf(b) == 0 ? 9999 : yearOf(b);
+          return ya.compareTo(yb);
+        });
+      }
+    }
+    return filtered;
   }
 
   int _countForBucket(FloxSearchBucket bucket) {
@@ -1715,6 +2026,22 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     return _itemsForBucket(bucket).length;
   }
 
+  void _afterFilterChanged(FocusNode returnFocus) {
+    if (_query.trim().isEmpty) {
+      if (_hasNonDefaultFilters) {
+        _triggerDiscoverBrowse();
+      } else if (_hasActiveBrowseMode) {
+        _clearAllFilters();
+      }
+    } else if (_selectedProvider != null) {
+      _triggerFederatedSearch(_query);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_isDisposed || !mounted) return;
+      _safeFocus(returnFocus);
+    });
+  }
+
   Future<void> _openGenrePicker() async {
     final visible = FloxGenres.visibleForProfile(
       isKid: ParentalControlService.instance.isKidProfile,
@@ -1726,6 +2053,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
       currentValue: _selectedGenre,
       equals: (a, b) => a.id == b.id,
       columns: 2,
+      returnFocusNode: _filterGenreFocus,
       options: [
         for (final g in visible)
           FloxFilterBoxOption<FloxGenreOption>(
@@ -1752,13 +2080,79 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
         if (!ok || _isDisposed || !mounted) return;
       }
       setState(() => _selectedGenre = chosen);
-      if (_query.trim().isEmpty) {
-        if (_hasNonDefaultFilters) {
-          _triggerDiscoverBrowse();
-        } else if (_hasActiveBrowseMode) {
-          _clearAllFilters();
-        }
-      }
+      _afterFilterChanged(_filterGenreFocus);
+    }
+  }
+
+  Future<void> _openOttPicker() async {
+    const allKey = '__all_providers__';
+    final providers = _ottProviders;
+    final chosen = await showFloxFilterBoxDialog<String>(
+      context: context,
+      title: 'Filter by OTT Platform',
+      currentValue: _selectedProvider?.id ?? allKey,
+      equals: (a, b) => a == b,
+      columns: 2,
+      returnFocusNode: _filterOttFocus,
+      options: [
+        const FloxFilterBoxOption<String>(
+          value: allKey,
+          label: 'All Providers',
+        ),
+        for (final svc in providers)
+          FloxFilterBoxOption<String>(
+            value: svc.id,
+            label: svc.name,
+          ),
+      ],
+    );
+    if (chosen == null || _isDisposed || !mounted) return;
+    if (chosen == allKey) {
+      if (_selectedProvider == null && _scopedProviderName == null) return;
+      setState(() {
+        _selectedProvider = null;
+        _scopedProviderName = null;
+        _scopedProviderIds = const [];
+      });
+    } else {
+      final svc = providers.where((s) => s.id == chosen).firstOrNull;
+      if (svc == null || _selectedProvider?.id == svc.id) return;
+      final settingsRegion = FloxSettingsStore.watchRegion.trim().toUpperCase();
+      final watchRegion = svc.supportedRegions.contains(settingsRegion)
+          ? settingsRegion
+          : svc.defaultRegion;
+      setState(() {
+        _selectedProvider = svc;
+        _scopedProviderName = svc.name;
+        _scopedProviderIds = svc.providerIdsForRegion(watchRegion);
+        _scopedProviderRegion = watchRegion;
+      });
+    }
+    _afterFilterChanged(_filterOttFocus);
+  }
+
+  Future<void> _openLanguagePicker() async {
+    final chosen = await showFloxFilterBoxDialog<FloxLanguageFilterOption>(
+      context: context,
+      title: 'Filter by Language',
+      currentValue: _selectedLanguage,
+      equals: (a, b) => a.code == b.code,
+      columns: 2,
+      returnFocusNode: _filterLangFocus,
+      options: [
+        for (final lang in FloxDiscoverFilters.languages)
+          FloxFilterBoxOption<FloxLanguageFilterOption>(
+            value: lang,
+            label: lang.label,
+          ),
+      ],
+    );
+    if (chosen != null &&
+        chosen.code != _selectedLanguage.code &&
+        !_isDisposed &&
+        mounted) {
+      setState(() => _selectedLanguage = chosen);
+      _afterFilterChanged(_filterLangFocus);
     }
   }
 
@@ -1769,6 +2163,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
       currentValue: _selectedYear,
       equals: (a, b) => a.id == b.id,
       columns: 2,
+      returnFocusNode: _filterYearFocus,
       options: [
         for (final y in FloxDiscoverFilters.years)
           FloxFilterBoxOption<FloxYearFilterOption>(
@@ -1782,13 +2177,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
         !_isDisposed &&
         mounted) {
       setState(() => _selectedYear = chosen);
-      if (_query.trim().isEmpty) {
-        if (_hasNonDefaultFilters) {
-          _triggerDiscoverBrowse();
-        } else if (_hasActiveBrowseMode) {
-          _clearAllFilters();
-        }
-      }
+      _afterFilterChanged(_filterYearFocus);
     }
   }
 
@@ -1799,6 +2188,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
       currentValue: _selectedMinScore,
       equals: (a, b) => a.id == b.id,
       columns: 2,
+      returnFocusNode: _filterScoreFocus,
       options: [
         for (final r in FloxDiscoverFilters.ratings)
           FloxFilterBoxOption<FloxRatingFilterOption>(
@@ -1812,13 +2202,64 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
         !_isDisposed &&
         mounted) {
       setState(() => _selectedMinScore = chosen);
-      if (_query.trim().isEmpty) {
-        if (_hasNonDefaultFilters) {
-          _triggerDiscoverBrowse();
-        } else if (_hasActiveBrowseMode) {
-          _clearAllFilters();
-        }
-      }
+      _afterFilterChanged(_filterScoreFocus);
+    }
+  }
+
+  Future<void> _openCountryPicker() async {
+    final chosen = await showFloxFilterBoxDialog<FloxCountryOption>(
+      context: context,
+      title: 'Filter by Country',
+      currentValue: _selectedCountry,
+      equals: (a, b) => a.code == b.code,
+      columns: 2,
+      returnFocusNode: _filterCountryFocus,
+      options: [
+        FloxFilterBoxOption<FloxCountryOption>(
+          value: FloxCountryCatalog.allCountries,
+          label: FloxCountryCatalog.allCountries.name,
+          subtitle: 'Global',
+        ),
+        for (final group in FloxCountryCatalog.continentGroups)
+          for (final country in group.countries)
+            FloxFilterBoxOption<FloxCountryOption>(
+              value: country,
+              label: '${country.name} (${country.code})',
+              subtitle: group.continent,
+            ),
+      ],
+    );
+    if (chosen != null &&
+        chosen.code != _selectedCountry.code &&
+        !_isDisposed &&
+        mounted) {
+      setState(() => _selectedCountry = chosen);
+      _afterFilterChanged(_filterCountryFocus);
+    }
+  }
+
+  Future<void> _openSortPicker() async {
+    final chosen = await showFloxFilterBoxDialog<_SearchSortOption>(
+      context: context,
+      title: 'Sort Results',
+      currentValue: _selectedSort,
+      equals: (a, b) => a.id == b.id,
+      columns: 1,
+      returnFocusNode: _filterSortFocus,
+      options: [
+        for (final sort in _sortOptions)
+          FloxFilterBoxOption<_SearchSortOption>(
+            value: sort,
+            label: sort.label,
+          ),
+      ],
+    );
+    if (chosen != null &&
+        chosen.id != _selectedSort.id &&
+        !_isDisposed &&
+        mounted) {
+      setState(() => _selectedSort = chosen);
+      _afterFilterChanged(_filterSortFocus);
     }
   }
 
@@ -1865,28 +2306,79 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          // Standardized On-Demand Search Bar
-                          FloxSearchBar(
-                            controller: _searchController,
-                            focusNode: _searchBarFocus,
-                            hintText: 'Search movies, series, IPTV...',
-                            showLoading: _isSearchingNetwork,
-                            accentColor: _accentCyan,
-                            fillColor: const Color(0xFF141B2B),
-                            onChanged: _setQuery,
-                            onSubmitted: _setQuery,
-                            onClear: _clearQuery,
-                            onMoveUp: widget.onMoveUpToExploreTab,
-                            onMoveDown: () {
-                              if (_keyboardAnchorFocus.canRequestFocus) {
-                                _keyboardAnchorFocus.requestFocus();
-                              }
-                            },
-                            onMoveRight: () {
-                              if (_resultsAnchorFocus.canRequestFocus) {
-                                _resultsAnchorFocus.requestFocus();
-                              }
-                            },
+                          // Standardized On-Demand Search Bar + Explicit Clear/Search Buttons
+                          Row(
+                            children: [
+                              Expanded(
+                                child: FloxSearchBar(
+                                  controller: _searchController,
+                                  focusNode: _searchBarFocus,
+                                  hintText: 'Search movies, series, IPTV...',
+                                  showLoading: _isSearchingNetwork,
+                                  accentColor: _accentCyan,
+                                  fillColor: const Color(0xFF141B2B),
+                                  onChanged: _setQuery,
+                                  onSubmitted: _setQuery,
+                                  onClear: _clearQuery,
+                                  onMoveUp: widget.onMoveUpToExploreTab ??
+                                      () => _safeFocus(_searchBarFocus),
+                                  onMoveDown: () => _safeFocusFirst(
+                                    [_actionSpaceFocus, _keyboardAnchorFocus],
+                                    fallback: _searchBarFocus,
+                                  ),
+                                  onMoveRight: _focusSearchRightTarget,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              _SearchPillButton(
+                                focusNode: _clearBtnFocus,
+                                icon: Icons.close_rounded,
+                                label: 'Clear',
+                                compact: true,
+                                selected: false,
+                                onArrowLeft: () => _safeFocus(_searchBarFocus),
+                                onArrowRight: () => _safeFocusFirst(
+                                  [_searchGoBtnFocus, _sourceTabNodes.first],
+                                  fallback: _clearBtnFocus,
+                                ),
+                                onArrowDown: () => _safeFocusFirst(
+                                  [_actionClearFocus, _keyboardAnchorFocus],
+                                  fallback: _searchBarFocus,
+                                ),
+                                onArrowUp: () =>
+                                    _safeFocus(_clearBtnFocus),
+                                onTap: _clearQuery,
+                              ),
+                              const SizedBox(width: 6),
+                              _SearchPillButton(
+                                focusNode: _searchGoBtnFocus,
+                                icon: Icons.search_rounded,
+                                label: 'Go',
+                                compact: true,
+                                selected: _query.trim().isNotEmpty,
+                                onArrowLeft: () => _safeFocusFirst(
+                                  [_clearBtnFocus, _searchBarFocus],
+                                  fallback: _searchGoBtnFocus,
+                                ),
+                                onArrowRight: () => _safeFocusFirst(
+                                  [_sourceTabNodes.first, _filterGenreFocus],
+                                  fallback: _searchGoBtnFocus,
+                                ),
+                                onArrowDown: () => _safeFocusFirst(
+                                  [_actionModeFocus, _keyboardAnchorFocus],
+                                  fallback: _searchBarFocus,
+                                ),
+                                onArrowUp: () =>
+                                    _safeFocus(_searchGoBtnFocus),
+                                onTap: () {
+                                  if (_query.trim().isNotEmpty) {
+                                    _triggerFederatedSearch(_query);
+                                  } else {
+                                    _triggerDiscoverBrowse();
+                                  }
+                                },
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 10),
 
@@ -1895,37 +2387,70 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                             children: [
                               Expanded(
                                 child: _SearchKeyTile(
+                                  focusNode: _actionSpaceFocus,
                                   label: 'Space',
                                   compact: true,
+                                  onArrowUp: () =>
+                                      _safeFocus(_searchBarFocus),
+                                  onArrowDown: () =>
+                                      _safeFocus(_keyboardNodes[0]),
+                                  onArrowLeft: () =>
+                                      _safeFocus(_actionSpaceFocus),
+                                  onArrowRight: () =>
+                                      _safeFocus(_actionBackspaceFocus),
                                   onTap: () => _appendChar(' '),
                                 ),
                               ),
                               const SizedBox(width: 6),
                               Expanded(
                                 child: _SearchKeyTile(
+                                  focusNode: _actionBackspaceFocus,
                                   label: '⌫',
                                   compact: true,
+                                  onArrowUp: () =>
+                                      _safeFocus(_searchBarFocus),
+                                  onArrowDown: () =>
+                                      _safeFocus(_keyboardNodes[1]),
+                                  onArrowLeft: () =>
+                                      _safeFocus(_actionSpaceFocus),
+                                  onArrowRight: () =>
+                                      _safeFocus(_actionClearFocus),
                                   onTap: _backspace,
                                 ),
                               ),
                               const SizedBox(width: 6),
                               Expanded(
                                 child: _SearchKeyTile(
+                                  focusNode: _actionClearFocus,
                                   label: 'Clear',
                                   compact: true,
+                                  onArrowUp: () =>
+                                      _safeFocus(_clearBtnFocus),
+                                  onArrowDown: () =>
+                                      _safeFocus(_keyboardNodes[3]),
+                                  onArrowLeft: () =>
+                                      _safeFocus(_actionBackspaceFocus),
+                                  onArrowRight: () =>
+                                      _safeFocus(_actionModeFocus),
                                   onTap: _clearQuery,
                                 ),
                               ),
                               const SizedBox(width: 6),
                               Expanded(
                                 child: _SearchKeyTile(
+                                  focusNode: _actionModeFocus,
                                   label: _isNumericKeyboard ? 'ABC' : '123',
                                   compact: true,
-                                  onArrowRight: () {
-                                    if (_resultsAnchorFocus.canRequestFocus) {
-                                      _resultsAnchorFocus.requestFocus();
-                                    }
-                                  },
+                                  onArrowUp: () =>
+                                      _safeFocus(_searchGoBtnFocus),
+                                  onArrowDown: () =>
+                                      _safeFocus(_keyboardNodes[5]),
+                                  onArrowLeft: () =>
+                                      _safeFocus(_actionClearFocus),
+                                  onArrowRight: () => _safeFocusFirst(
+                                    [_sourceTabNodes.first, _filterGenreFocus],
+                                    fallback: _actionModeFocus,
+                                  ),
                                   onTap: () => setState(
                                     () => _isNumericKeyboard =
                                         !_isNumericKeyboard,
@@ -1950,19 +2475,44 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                               itemCount: keys.length,
                               itemBuilder: (context, idx) {
                                 final ch = keys[idx];
-                                final isRightEdge = (idx % 6) == 5;
+                                final row = idx ~/ 6;
+                                final col = idx % 6;
+                                final isRightEdge = col == 5;
+                                final isLeftEdge = col == 0;
                                 return _SearchKeyTile(
-                                  focusNode:
-                                      idx == 0 ? _keyboardAnchorFocus : null,
+                                  focusNode: _keyboardNodes[idx],
                                   label: ch,
-                                  onArrowRight: isRightEdge
+                                  onArrowUp: row == 0
                                       ? () {
-                                          if (_resultsAnchorFocus
-                                              .canRequestFocus) {
-                                            _resultsAnchorFocus.requestFocus();
-                                          }
+                                          final upTarget = col <= 1
+                                              ? _actionSpaceFocus
+                                              : col == 2
+                                                  ? _actionBackspaceFocus
+                                                  : col <= 4
+                                                      ? _actionClearFocus
+                                                      : _actionModeFocus;
+                                          _safeFocus(upTarget);
                                         }
-                                      : null,
+                                      : () =>
+                                          _safeFocus(_keyboardNodes[idx - 6]),
+                                  onArrowDown: row == 5
+                                      ? () => _safeFocus(_keyboardNodes[idx])
+                                      : () =>
+                                          _safeFocus(_keyboardNodes[idx + 6]),
+                                  onArrowLeft: isLeftEdge
+                                      ? () => _safeFocus(_keyboardNodes[idx])
+                                      : () =>
+                                          _safeFocus(_keyboardNodes[idx - 1]),
+                                  onArrowRight: isRightEdge
+                                      ? () => _safeFocusFirst(
+                                            [
+                                              _filterGenreFocus,
+                                              _sourceTabNodes.first,
+                                            ],
+                                            fallback: _keyboardNodes[idx],
+                                          )
+                                      : () =>
+                                          _safeFocus(_keyboardNodes[idx + 1]),
                                   onTap: () => _appendChar(ch.toLowerCase()),
                                 );
                               },
@@ -2065,8 +2615,9 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              // Row 1: Type / Source Pills (standardized 36px height)
                               SizedBox(
-                                height: 38,
+                                height: 36,
                                 child: ListView.separated(
                                   scrollDirection: Axis.horizontal,
                                   itemCount: _sourceTabs.length,
@@ -2081,20 +2632,33 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                                         ? '${tab.label} ($count)'
                                         : tab.label;
                                     return _SearchPillButton(
-                                      focusNode: idx == 0
-                                          ? _resultsAnchorFocus
-                                          : null,
+                                      focusNode: _sourceTabNodes[idx],
                                       label: label,
+                                      compact: true,
                                       selected: _selectedBucket == tab.bucket,
                                       onArrowLeft: idx == 0
-                                          ? () {
-                                              if (_keyboardAnchorFocus
-                                                  .canRequestFocus) {
-                                                _keyboardAnchorFocus
-                                                    .requestFocus();
-                                              }
-                                            }
-                                          : null,
+                                          ? () => _safeFocusFirst(
+                                                [
+                                                  _searchGoBtnFocus,
+                                                  _clearBtnFocus,
+                                                  _searchBarFocus,
+                                                ],
+                                                fallback: _sourceTabNodes[idx],
+                                              )
+                                          : () => _safeFocus(
+                                                _sourceTabNodes[idx - 1],
+                                              ),
+                                      onArrowRight: idx == _sourceTabs.length - 1
+                                          ? () => _safeFocus(
+                                                _sourceTabNodes[idx],
+                                              )
+                                          : () => _safeFocus(
+                                                _sourceTabNodes[idx + 1],
+                                              ),
+                                      onArrowUp: () =>
+                                          _safeFocus(_sourceTabNodes[idx]),
+                                      onArrowDown: () =>
+                                          _safeFocus(_filterGenreFocus),
                                       onTap: () {
                                         setState(
                                           () => _selectedBucket = tab.bucket,
@@ -2110,70 +2674,191 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                                 ),
                               ),
                               const SizedBox(height: 8),
+                              // Row 2: Complete Standardized Discover Filter Bar
                               SizedBox(
                                 height: 36,
                                 child: ListView(
                                   scrollDirection: Axis.horizontal,
                                   children: [
                                     _SearchPillButton(
+                                      focusNode: _filterGenreFocus,
                                       icon: Icons.category_rounded,
                                       label: _selectedGenre.isAll
                                           ? 'Genre: All'
-                                          : _selectedGenre.label,
+                                          : 'Genre: ${_selectedGenre.label}',
                                       compact: true,
                                       selected: !_selectedGenre.isAll,
-                                      onArrowLeft: () {
-                                        if (_keyboardAnchorFocus
-                                            .canRequestFocus) {
-                                          _keyboardAnchorFocus.requestFocus();
-                                        }
-                                      },
+                                      onArrowUp: _moveUpToActiveSourceTab,
+                                      onArrowDown: _focusFirstBodyControl,
+                                      onArrowLeft: () =>
+                                          _moveFilterFocus(_filterGenreFocus, -1),
+                                      onArrowRight: () =>
+                                          _moveFilterFocus(_filterGenreFocus, 1),
                                       onTap: _openGenrePicker,
                                     ),
                                     const SizedBox(width: 8),
                                     _SearchPillButton(
+                                      focusNode: _filterOttFocus,
+                                      icon: Icons.live_tv_rounded,
+                                      label: _selectedProvider == null
+                                          ? 'OTT: All'
+                                          : 'OTT: ${_selectedProvider!.name}',
+                                      compact: true,
+                                      selected: _selectedProvider != null,
+                                      onArrowUp: _moveUpToActiveSourceTab,
+                                      onArrowDown: _focusFirstBodyControl,
+                                      onArrowLeft: () =>
+                                          _moveFilterFocus(_filterOttFocus, -1),
+                                      onArrowRight: () =>
+                                          _moveFilterFocus(_filterOttFocus, 1),
+                                      onTap: _openOttPicker,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _SearchPillButton(
+                                      focusNode: _filterLangFocus,
+                                      icon: Icons.translate_rounded,
+                                      label: _selectedLanguage.isAll
+                                          ? 'Lang: All'
+                                          : 'Lang: ${_selectedLanguage.label}',
+                                      compact: true,
+                                      selected: !_selectedLanguage.isAll,
+                                      onArrowUp: _moveUpToActiveSourceTab,
+                                      onArrowDown: _focusFirstBodyControl,
+                                      onArrowLeft: () =>
+                                          _moveFilterFocus(_filterLangFocus, -1),
+                                      onArrowRight: () =>
+                                          _moveFilterFocus(_filterLangFocus, 1),
+                                      onTap: _openLanguagePicker,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _SearchPillButton(
+                                      focusNode: _filterYearFocus,
                                       icon: Icons.calendar_today_rounded,
                                       label: _selectedYear.isAll
                                           ? 'Year: All'
-                                          : _selectedYear.label,
+                                          : 'Year: ${_selectedYear.label}',
                                       compact: true,
                                       selected: !_selectedYear.isAll,
+                                      onArrowUp: _moveUpToActiveSourceTab,
+                                      onArrowDown: _focusFirstBodyControl,
+                                      onArrowLeft: () =>
+                                          _moveFilterFocus(_filterYearFocus, -1),
+                                      onArrowRight: () =>
+                                          _moveFilterFocus(_filterYearFocus, 1),
                                       onTap: _openYearPicker,
                                     ),
                                     const SizedBox(width: 8),
                                     _SearchPillButton(
+                                      focusNode: _filterScoreFocus,
                                       icon: Icons.star_rounded,
                                       label: _selectedMinScore.isAll
                                           ? 'Rating: All'
-                                          : _selectedMinScore.label,
+                                          : 'Rating: ${_selectedMinScore.label}',
                                       compact: true,
                                       selected: !_selectedMinScore.isAll,
+                                      onArrowUp: _moveUpToActiveSourceTab,
+                                      onArrowDown: _focusFirstBodyControl,
+                                      onArrowLeft: () =>
+                                          _moveFilterFocus(_filterScoreFocus, -1),
+                                      onArrowRight: () =>
+                                          _moveFilterFocus(_filterScoreFocus, 1),
                                       onTap: _openScorePicker,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _SearchPillButton(
+                                      focusNode: _filterMaturityFocus,
+                                      icon: FloxRatingsFilterChip
+                                              .isMatureTierLocked()
+                                          ? Icons.lock_outline_rounded
+                                          : Icons.shield_outlined,
+                                      label:
+                                          FloxRatingsFilterChip.currentLabel(),
+                                      compact: true,
+                                      selected: ParentalControlService.instance
+                                          .effectiveMaxRating.isNotEmpty,
+                                      onArrowUp: _moveUpToActiveSourceTab,
+                                      onArrowDown: _focusFirstBodyControl,
+                                      onArrowLeft: () => _moveFilterFocus(
+                                          _filterMaturityFocus, -1),
+                                      onArrowRight: () => _moveFilterFocus(
+                                          _filterMaturityFocus, 1),
+                                      onTap: () => unawaited(
+                                        FloxRatingsFilterChip.openPicker(
+                                          context,
+                                          returnFocusNode: _filterMaturityFocus,
+                                          onChanged: () {
+                                            if (_isDisposed || !mounted) return;
+                                            if (_query.trim().isNotEmpty) {
+                                              _triggerFederatedSearch(_query);
+                                            } else if (_hasActiveBrowseMode) {
+                                              _triggerDiscoverBrowse();
+                                            }
+                                          },
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _SearchPillButton(
+                                      focusNode: _filterCountryFocus,
+                                      icon: Icons.public_rounded,
+                                      label: _selectedCountry.code == 'ALL'
+                                          ? 'Country: All'
+                                          : 'Country: ${_selectedCountry.name}',
+                                      compact: true,
+                                      selected: _selectedCountry.code != 'ALL',
+                                      onArrowUp: _moveUpToActiveSourceTab,
+                                      onArrowDown: _focusFirstBodyControl,
+                                      onArrowLeft: () => _moveFilterFocus(
+                                          _filterCountryFocus, -1),
+                                      onArrowRight: () => _moveFilterFocus(
+                                          _filterCountryFocus, 1),
+                                      onTap: _openCountryPicker,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _SearchPillButton(
+                                      focusNode: _filterSortFocus,
+                                      icon: Icons.sort_rounded,
+                                      label: 'Sort: ${_selectedSort.label}',
+                                      compact: true,
+                                      selected:
+                                          _selectedSort.id != 'popularity',
+                                      onArrowUp: _moveUpToActiveSourceTab,
+                                      onArrowDown: _focusFirstBodyControl,
+                                      onArrowLeft: () =>
+                                          _moveFilterFocus(_filterSortFocus, -1),
+                                      onArrowRight: () =>
+                                          _moveFilterFocus(_filterSortFocus, 1),
+                                      onTap: _openSortPicker,
                                     ),
                                     if (_hasNonDefaultFilters) ...[
                                       const SizedBox(width: 8),
                                       _SearchPillButton(
+                                        focusNode: _filterClearFocus,
                                         icon: Icons.clear_all_rounded,
                                         label: 'Clear Filters',
                                         compact: true,
                                         selected: false,
+                                        onArrowUp: _moveUpToActiveSourceTab,
+                                        onArrowDown: _focusFirstBodyControl,
+                                        onArrowLeft: () => _moveFilterFocus(
+                                            _filterClearFocus, -1),
+                                        onArrowRight: () => _moveFilterFocus(
+                                            _filterClearFocus, 1),
                                         onTap: _clearAllFilters,
                                       ),
                                     ],
                                     const SizedBox(width: 8),
-                                    FloxRatingsFilterChip(
-                                      height: 34,
-                                      onChanged: () {
-                                        if (_isDisposed || !mounted) return;
-                                        if (_query.trim().isNotEmpty) {
-                                          _triggerFederatedSearch(_query);
-                                        } else if (_hasActiveBrowseMode) {
-                                          _triggerDiscoverBrowse();
-                                        }
-                                      },
+                                    FloxFontSizeFilterChip(
+                                      focusNode: _filterTextFocus,
+                                      height: 36,
+                                      borderRadius: BorderRadius.circular(10),
+                                      onMoveUp: _moveUpToActiveSourceTab,
+                                      onMoveDown: _focusFirstBodyControl,
+                                      onMoveLeft: () => _moveFilterFocus(
+                                          _filterTextFocus, -1),
+                                      onMoveRight: () =>
+                                          _safeFocus(_filterTextFocus),
                                     ),
-                                    const SizedBox(width: 8),
-                                    const FloxFontSizeFilterChip(height: 34),
                                   ],
                                 ),
                               ),
@@ -2221,10 +2906,16 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                 ),
                 const SizedBox(width: 12),
                 _SearchPillButton(
+                  focusNode: _clearRecentBtnFocus,
                   icon: Icons.delete_sweep_rounded,
                   label: 'Clear',
                   compact: true,
                   selected: false,
+                  onArrowUp: () => _safeFocus(_filterGenreFocus),
+                  onArrowDown: () => _safeFocusFirst(
+                    [_recentFirstFocus, _browseTrendingBtnFocus],
+                    fallback: _searchBarFocus,
+                  ),
                   onTap: _clearRecentSearches,
                 ),
               ],
@@ -2236,11 +2927,14 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
               children: [
                 for (int i = 0; i < _recentSearches.length; i++)
                   _SearchPillButton(
+                    focusNode: i == 0 ? _recentFirstFocus : null,
                     icon: Icons.history_rounded,
                     label: _recentSearches[i],
                     selected: false,
                     onArrowLeft: i == 0
-                        ? () => _keyboardAnchorFocus.requestFocus()
+                        ? () => _safeFocusFirst(
+                              [_keyboardNodes[5], _searchBarFocus],
+                            )
                         : null,
                     onTap: () => _setQuery(_recentSearches[i]),
                   ),
@@ -2260,10 +2954,22 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
               ),
               const SizedBox(width: 12),
               _SearchPillButton(
+                focusNode: _browseTrendingBtnFocus,
                 icon: Icons.explore_rounded,
                 label: 'Browse Trending',
                 compact: true,
                 selected: false,
+                onArrowUp: () => _safeFocusFirst(
+                  [
+                    if (_recentSearches.isNotEmpty) _recentFirstFocus,
+                    _filterGenreFocus,
+                  ],
+                  fallback: _searchBarFocus,
+                ),
+                onArrowDown: () => _safeFocus(_trendingFirstFocus),
+                onArrowLeft: () => _safeFocusFirst(
+                  [_keyboardNodes[5], _searchBarFocus],
+                ),
                 onTap: _triggerDiscoverBrowse,
               ),
             ],
@@ -2279,8 +2985,13 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                   icon: Icons.trending_up_rounded,
                   label: _trendingSearches[i],
                   selected: false,
+                  onArrowUp: () => _safeFocusFirst(
+                    [_browseTrendingBtnFocus, _filterGenreFocus],
+                  ),
                   onArrowLeft: i == 0
-                      ? () => _keyboardAnchorFocus.requestFocus()
+                      ? () => _safeFocusFirst(
+                            [_keyboardNodes[5], _searchBarFocus],
+                          )
                       : null,
                   onTap: () => _setQuery(_trendingSearches[i]),
                 ),
@@ -2372,9 +3083,16 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                       }
                       final item = items[cardIdx];
                       return _SearchResultPosterCard(
+                        focusNode:
+                            (idx == 0 && cardIdx == 0) ? _firstResultPosterFocus : null,
                         item: item,
+                        onArrowUp: idx == 0
+                            ? () => _safeFocus(_filterGenreFocus)
+                            : null,
                         onArrowLeft: cardIdx == 0
-                            ? () => _keyboardAnchorFocus.requestFocus()
+                            ? () => _safeFocusFirst(
+                                  [_keyboardNodes[5], _searchBarFocus],
+                                )
                             : null,
                         onTap: () => _openItem(item),
                       );
@@ -2433,9 +3151,11 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
           );
         }
         return _SearchResultPosterCard(
+          focusNode: idx == 0 ? _firstResultPosterFocus : null,
           item: items[idx],
+          onArrowUp: idx == 0 ? () => _safeFocus(_filterGenreFocus) : null,
           onArrowLeft: idx == 0
-              ? () => _keyboardAnchorFocus.requestFocus()
+              ? () => _safeFocusFirst([_keyboardNodes[5], _searchBarFocus])
               : null,
           onTap: () => _openItem(items[idx]),
         );
@@ -2448,6 +3168,9 @@ class _SearchKeyTile extends StatefulWidget {
   final FocusNode? focusNode;
   final String label;
   final bool compact;
+  final VoidCallback? onArrowUp;
+  final VoidCallback? onArrowDown;
+  final VoidCallback? onArrowLeft;
   final VoidCallback? onArrowRight;
   final VoidCallback onTap;
 
@@ -2455,6 +3178,9 @@ class _SearchKeyTile extends StatefulWidget {
     this.focusNode,
     required this.label,
     this.compact = false,
+    this.onArrowUp,
+    this.onArrowDown,
+    this.onArrowLeft,
     this.onArrowRight,
     required this.onTap,
   });
@@ -2477,12 +3203,32 @@ class _SearchKeyTileState extends State<_SearchKeyTile> {
     return RepaintBoundary(
       child: FloxTvFocusable(
         focusNode: widget.focusNode,
-        onFocusChange: (f) => _focused.value = f,
+        onFocusChange: (f) {
+          _focused.value = f;
+          if (f) {
+            safeEnsureVisible(context, alignment: 0.35, duration: Duration.zero);
+          }
+        },
         onKeyEvent: (_, event) {
+          if (event is! KeyDownEvent) return KeyEventResult.ignored;
+          final key = event.logicalKey;
+          final onArrowUp = widget.onArrowUp;
+          if (key == LogicalKeyboardKey.arrowUp && onArrowUp != null) {
+            onArrowUp();
+            return KeyEventResult.handled;
+          }
+          final onArrowDown = widget.onArrowDown;
+          if (key == LogicalKeyboardKey.arrowDown && onArrowDown != null) {
+            onArrowDown();
+            return KeyEventResult.handled;
+          }
+          final onArrowLeft = widget.onArrowLeft;
+          if (key == LogicalKeyboardKey.arrowLeft && onArrowLeft != null) {
+            onArrowLeft();
+            return KeyEventResult.handled;
+          }
           final onArrowRight = widget.onArrowRight;
-          if (event is KeyDownEvent &&
-              event.logicalKey == LogicalKeyboardKey.arrowRight &&
-              onArrowRight != null) {
+          if (key == LogicalKeyboardKey.arrowRight && onArrowRight != null) {
             onArrowRight();
             return KeyEventResult.handled;
           }
@@ -2547,7 +3293,10 @@ class _SearchPillButton extends StatefulWidget {
   final String label;
   final bool selected;
   final bool compact;
+  final VoidCallback? onArrowUp;
+  final VoidCallback? onArrowDown;
   final VoidCallback? onArrowLeft;
+  final VoidCallback? onArrowRight;
   final VoidCallback onTap;
 
   const _SearchPillButton({
@@ -2556,7 +3305,10 @@ class _SearchPillButton extends StatefulWidget {
     required this.label,
     required this.selected,
     this.compact = false,
+    this.onArrowUp,
+    this.onArrowDown,
     this.onArrowLeft,
+    this.onArrowRight,
     required this.onTap,
   });
 
@@ -2578,13 +3330,33 @@ class _SearchPillButtonState extends State<_SearchPillButton> {
     return RepaintBoundary(
       child: FloxTvFocusable(
         focusNode: widget.focusNode,
-        onFocusChange: (f) => _focused.value = f,
+        onFocusChange: (f) {
+          _focused.value = f;
+          if (f) {
+            safeEnsureVisible(context, alignment: 0.35, duration: Duration.zero);
+          }
+        },
         onKeyEvent: (_, event) {
+          if (event is! KeyDownEvent) return KeyEventResult.ignored;
+          final key = event.logicalKey;
+          final onArrowUp = widget.onArrowUp;
+          if (key == LogicalKeyboardKey.arrowUp && onArrowUp != null) {
+            onArrowUp();
+            return KeyEventResult.handled;
+          }
+          final onArrowDown = widget.onArrowDown;
+          if (key == LogicalKeyboardKey.arrowDown && onArrowDown != null) {
+            onArrowDown();
+            return KeyEventResult.handled;
+          }
           final onArrowLeft = widget.onArrowLeft;
-          if (event is KeyDownEvent &&
-              event.logicalKey == LogicalKeyboardKey.arrowLeft &&
-              onArrowLeft != null) {
+          if (key == LogicalKeyboardKey.arrowLeft && onArrowLeft != null) {
             onArrowLeft();
+            return KeyEventResult.handled;
+          }
+          final onArrowRight = widget.onArrowRight;
+          if (key == LogicalKeyboardKey.arrowRight && onArrowRight != null) {
+            onArrowRight();
             return KeyEventResult.handled;
           }
           return KeyEventResult.ignored;
@@ -2596,6 +3368,8 @@ class _SearchPillButtonState extends State<_SearchPillButton> {
             duration: const Duration(milliseconds: 95),
             scale: focused ? 1.05 : 1.0,
             child: Container(
+              height: widget.compact ? 36 : null,
+              alignment: Alignment.center,
               padding: EdgeInsets.symmetric(
                 horizontal: widget.compact ? 11 : 14,
                 vertical: widget.compact ? 5 : 7,
@@ -2662,12 +3436,16 @@ class _SearchPillButtonState extends State<_SearchPillButton> {
 }
 
 class _SearchResultPosterCard extends StatefulWidget {
+  final FocusNode? focusNode;
   final FloxFederatedSearchItem item;
+  final VoidCallback? onArrowUp;
   final VoidCallback? onArrowLeft;
   final VoidCallback onTap;
 
   const _SearchResultPosterCard({
+    this.focusNode,
     required this.item,
+    this.onArrowUp,
     this.onArrowLeft,
     required this.onTap,
   });
@@ -2817,15 +3595,28 @@ class _SearchResultPosterCardState extends State<_SearchResultPosterCard> {
           onLongPress: _openPosterActions,
           onSecondaryTapDown: (_) => _openPosterActions(),
           child: FloxTvFocusable(
+            focusNode: widget.focusNode,
             onFocusChange: (f) {
               if (!f) {
                 _longPressTimer?.cancel();
                 _longPressTriggered = false;
+              } else {
+                safeEnsureVisible(
+                  context,
+                  alignment: 0.35,
+                  duration: Duration.zero,
+                );
               }
               _focused.value = f;
             },
             onKeyEvent: (_, event) {
               if (event is KeyDownEvent) {
+                final onArrowUp = widget.onArrowUp;
+                if (event.logicalKey == LogicalKeyboardKey.arrowUp &&
+                    onArrowUp != null) {
+                  onArrowUp();
+                  return KeyEventResult.handled;
+                }
                 final onArrowLeft = widget.onArrowLeft;
                 if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
                     onArrowLeft != null) {

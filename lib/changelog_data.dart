@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.77',
+      title: 'Fix: Standardized Search Filters, D-Pad Cursor & Clear Focus',
+      changes: [
+        'Ported the complete standardized Discover filter bar into Search (Type, Genre, OTT, Language, Year, Rating/Score, Maturity, Country, Sort, Clear Filters, and Text size) with uniform 36px pills and #00D4FF / #06121E focus styling',
+        'Replaced fragile implicit D-pad focus traversal across Search with explicit mounted-safe FocusNode wiring across Search input, Clear/Go buttons, keyboard action row, 6x6 keyboard grid, Type tabs, Filter pills, Trending/Browse controls, and result posters using safeRequestFocus and safeEnsureVisible',
+        'Fixed the Clear button and Clear Recent action to always restore focus directly back to the Search input instead of jumping down to Browse Trending',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.76',
       title: 'Unified Search + Filters & Auto-Hiding Bottom Hint Bar',
       changes: [

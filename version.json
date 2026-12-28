@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.76",
-  "build_number": "209",
-  "buildNumber": 209,
+  "version": "1.7.77",
+  "build_number": "210",
+  "buildNumber": 210,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.76+209/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.77+210/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.76+209: Unified Discover into a single lightweight Search + Filters screen (Type, Genre, Year, Rating) with deferred non-blocking fetches, retired the duplicate Discover tab route, and ensured the bottom navigation hint bar auto-hides after 4s and stays hidden during playback."
+  "notes": "v1.7.77+210: Standardized Search with the full Discover filter set (Genre, OTT, Language, Year, Rating/Score, Maturity, Country, Sort), replaced implicit D-pad traversal with explicit mounted-safe FocusNode wiring to prevent lost cursors, and fixed Clear focus restoration back to the Search input."
 }
