@@ -2446,7 +2446,6 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
 
 class _SearchKeyTile extends StatefulWidget {
   final FocusNode? focusNode;
-  final bool autofocus;
   final String label;
   final bool compact;
   final VoidCallback? onArrowRight;
@@ -2454,7 +2453,6 @@ class _SearchKeyTile extends StatefulWidget {
 
   const _SearchKeyTile({
     this.focusNode,
-    this.autofocus = false,
     required this.label,
     this.compact = false,
     this.onArrowRight,
@@ -2479,7 +2477,6 @@ class _SearchKeyTileState extends State<_SearchKeyTile> {
     return RepaintBoundary(
       child: FloxTvFocusable(
         focusNode: widget.focusNode,
-        autofocus: widget.autofocus,
         onFocusChange: (f) => _focused.value = f,
         onKeyEvent: (_, event) {
           final onArrowRight = widget.onArrowRight;
