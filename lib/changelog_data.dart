@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.82',
+      title: 'SportsHub Multi-Provider Grouping & Diverse Multiview',
+      changes: [
+        'Grouped duplicate matched SportsHub feeds under their cleaned channel display name (cleanChannelDisplayName) with provider/feed counts and sorted feeds by the user-pinned primary playlist sortOrder (isPrimary first)',
+        'Highlighted pinned primary vs backup provider badges in SportsHub match details and the Multiview channel picker so providers are immediately distinguishable',
+        'Updated SportsHub Multiview launch and the Multiview channel picker to prefer distinct saved providers/usernames for additional panes when available, helping avoid single-connection limits while keeping Live TV active-only lazy loading intact',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.81',
       title: 'Fix: Lazy Live TV Counts, Fullscreen Back Focus & Menu Exit',
       changes: [

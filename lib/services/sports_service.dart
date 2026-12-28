@@ -7,6 +7,7 @@ import '../flox_media_engine.dart';
 import '../iptv_ingestion.dart';
 import '../iptv_service.dart';
 import '../profile_storage.dart';
+import 'settings_store.dart';
 import 'sports_channel_matcher.dart';
 import 'sports_stream_verifier.dart';
 import 'verified_sports_match_store.dart';
@@ -734,6 +735,71 @@ class FloxSportsService {
   FloxSportsService._();
 
   static final FloxSportsService instance = FloxSportsService._();
+
+  /// Builds a lowercase `sourceName` → priority index map matching the user's
+  /// pinned/primary playlist `sortOrder` (`isPrimary` first, then `sortOrder`).
+  static Map<String, int> providerPriorityRankMap() {
+    final ordered = FloxSettingsStore.sortedIptvSources(
+      sortMode: 'Custom / Pinned',
+      enabledOnly: true,
+    );
+    final ranks = <String, int>{};
+    for (int i = 0; i < ordered.length; i++) {
+      final nameKey = ordered[i].name.trim().toLowerCase();
+      if (nameKey.isNotEmpty && !ranks.containsKey(nameKey)) {
+        ranks[nameKey] = i;
+      }
+      final sanKey =
+          SportsChannelMatcher.sanitizeProviderLabel(ordered[i].name)
+              .trim()
+              .toLowerCase();
+      if (sanKey.isNotEmpty && !ranks.containsKey(sanKey)) {
+        ranks[sanKey] = i;
+      }
+    }
+    return ranks;
+  }
+
+  /// Returns the user-pinned priority rank for [rawProvider] (lower is higher
+  /// priority; unknown providers sort last).
+  static int providerPriorityRank(
+    String rawProvider, {
+    Map<String, int>? rankMap,
+  }) {
+    final map = rankMap ?? providerPriorityRankMap();
+    final key = rawProvider.trim().toLowerCase();
+    if (map.containsKey(key)) return map[key]!;
+    final sanKey =
+        SportsChannelMatcher.sanitizeProviderLabel(rawProvider)
+            .trim()
+            .toLowerCase();
+    if (map.containsKey(sanKey)) return map[sanKey]!;
+    return 9999;
+  }
+
+  /// Returns `true` if [rawProvider] matches a playlist pinned as `isPrimary`.
+  static bool isPrimaryProvider(String rawProvider) {
+    final key = rawProvider.trim().toLowerCase();
+    if (key.isEmpty) return false;
+    final sanKey =
+        SportsChannelMatcher.sanitizeProviderLabel(rawProvider)
+            .trim()
+            .toLowerCase();
+    for (final s in FloxSettingsStore.iptvSources) {
+      if (!s.isPrimary) continue;
+      final nameLower = s.name.trim().toLowerCase();
+      final sanLower = SportsChannelMatcher.sanitizeProviderLabel(s.name)
+          .trim()
+          .toLowerCase();
+      if (nameLower == key ||
+          nameLower == sanKey ||
+          sanLower == key ||
+          sanLower == sanKey) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   final ValueNotifier<({int sportsChannels, int liveEvents})>
       sportsHubCountsNotifier =
@@ -1874,9 +1940,11 @@ class FloxSportsService {
     }
 
     // 5. Two-tier sorting:
-    //    Tier 1 (Verified Live): user-pinned first -> ResolutionRank (4K > 1080p > 720p > SD)
-    //      -> Bitrate (highest first) -> Latency (lowest ms first) -> score
+    //    Tier 1 (Verified Live): user-pinned match first -> user pinned/primary
+    //      provider sortOrder (isPrimary first) -> ResolutionRank
+    //      (4K > 1080p > 720p > SD) -> Bitrate -> Latency -> tier -> score
     //    Tier 2 (Offline / Unavailable): failed probes, unreachable, stale event dates
+    final providerRanks = providerPriorityRankMap();
     verified.sort((a, b) {
       final liveCmp =
           (b.isVerifiedLiveTier ? 1 : 0).compareTo(a.isVerifiedLiveTier ? 1 : 0);
@@ -1885,6 +1953,12 @@ class FloxSportsService {
       final pinCmp =
           (b.isVerifiedMatch ? 1 : 0).compareTo(a.isVerifiedMatch ? 1 : 0);
       if (pinCmp != 0) return pinCmp;
+
+      final aProv = a.providerName.isNotEmpty ? a.providerName : a.channel.sourceName;
+      final bProv = b.providerName.isNotEmpty ? b.providerName : b.channel.sourceName;
+      final provCmp = providerPriorityRank(aProv, rankMap: providerRanks)
+          .compareTo(providerPriorityRank(bProv, rankMap: providerRanks));
+      if (provCmp != 0) return provCmp;
 
       final resCmp = b.resolutionRank.compareTo(a.resolutionRank);
       if (resCmp != 0) return resCmp;

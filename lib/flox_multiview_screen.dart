@@ -12,6 +12,7 @@ import 'iptv_ingestion.dart';
 import 'iptv_service.dart';
 import 'player_screen.dart';
 import 'services/flox_nav_shell.dart';
+import 'services/sports_service.dart';
 import 'tv_focus.dart';
 
 enum _MultiviewLayout { split2, split3, grid4 }
@@ -45,14 +46,49 @@ class FloxMultiviewScreen extends StatefulWidget {
     return RegExp(r'\b(4K|UHD|2160P?)\b').hasMatch(probe);
   }
 
+  /// Returns a stable provider/account key so Multiview can avoid putting two
+  /// panes on the same single-connection account when alternatives exist.
+  static String providerAccountKeyFor(IptvChannelEntry ch) {
+    if (ch.xtreamBaseUrl.trim().isNotEmpty &&
+        ch.xtreamUsername.trim().isNotEmpty) {
+      return '${ch.xtreamBaseUrl.trim().toLowerCase()}|${ch.xtreamUsername.trim().toLowerCase()}';
+    }
+    if (ch.sourceName.trim().isNotEmpty) {
+      return 'source:${ch.sourceName.trim().toLowerCase()}';
+    }
+    final uri = Uri.tryParse(ch.streamUrl.trim());
+    if (uri != null && uri.host.isNotEmpty) {
+      return 'host:${uri.host.toLowerCase()}';
+    }
+    return '';
+  }
+
   /// Scores and picks the best HD/FHD (`1080p`/`720p`) channel over `4K`/`UHD`.
+  /// When [excludeProviderKeys] is provided and distinct-provider candidates
+  /// exist, prefers an unused provider to help avoid single-connection limits.
+  /// When [providerRankMap] is provided, breaks ties (and prefers higher-priority
+  /// pinned/primary providers) using the user's saved playlist `sortOrder`.
   static IptvChannelEntry? pickPreferredHdChannel(
-    List<IptvChannelEntry> candidates,
-  ) {
+    List<IptvChannelEntry> candidates, {
+    Set<String> excludeProviderKeys = const {},
+    Map<String, int> providerRankMap = const {},
+  }) {
     if (candidates.isEmpty) return null;
+    List<IptvChannelEntry> pool = candidates;
+    if (excludeProviderKeys.isNotEmpty) {
+      final distinct = candidates.where((ch) {
+        final key = providerAccountKeyFor(ch);
+        return key.isEmpty || !excludeProviderKeys.contains(key);
+      }).toList(growable: false);
+      if (distinct.isNotEmpty) {
+        pool = distinct;
+      }
+    }
+
     IptvChannelEntry? best;
     int bestScore = -999999;
-    for (final ch in candidates) {
+    int bestRank = 999999;
+    for (final ch in pool) {
       final upper = '${ch.name} ${ch.group}'.toUpperCase();
       int score = 0;
       if (isUhdOr4kChannel(ch)) {
@@ -65,12 +101,29 @@ class FloxMultiviewScreen extends StatefulWidget {
       if (upper.contains('RAW') || upper.contains('HEVC')) {
         score -= 5;
       }
-      if (score > bestScore) {
+      final rank = providerRankMap.isNotEmpty
+          ? FloxSportsService.providerPriorityRank(
+              ch.sourceName,
+              rankMap: providerRankMap,
+            )
+          : 9999;
+      if (rank < bestRank || (rank == bestRank && score > bestScore)) {
+        // Prefer pinned/primary provider when both are non-4K; avoid 4K when HD exists.
+        if (best != null && isUhdOr4kChannel(ch) && !isUhdOr4kChannel(best)) {
+          continue;
+        }
+        bestRank = rank;
+        bestScore = score;
+        best = ch;
+      } else if (best != null &&
+          isUhdOr4kChannel(best) &&
+          !isUhdOr4kChannel(ch)) {
+        bestRank = rank;
         bestScore = score;
         best = ch;
       }
     }
-    return best ?? candidates.first;
+    return best ?? pool.first;
   }
 
   @override
@@ -285,20 +338,8 @@ class _FloxMultiviewScreenState extends State<FloxMultiviewScreen> {
     } catch (_) {}
   }
 
-  String _providerAccountKey(IptvChannelEntry ch) {
-    if (ch.xtreamBaseUrl.trim().isNotEmpty &&
-        ch.xtreamUsername.trim().isNotEmpty) {
-      return '${ch.xtreamBaseUrl.trim().toLowerCase()}|${ch.xtreamUsername.trim().toLowerCase()}';
-    }
-    if (ch.sourceName.trim().isNotEmpty) {
-      return 'source:${ch.sourceName.trim().toLowerCase()}';
-    }
-    final uri = Uri.tryParse(ch.streamUrl.trim());
-    if (uri != null && uri.host.isNotEmpty) {
-      return 'host:${uri.host.toLowerCase()}';
-    }
-    return '';
-  }
+  String _providerAccountKey(IptvChannelEntry ch) =>
+      FloxMultiviewScreen.providerAccountKeyFor(ch);
 
   int? _lookupKnownMaxConnections(IptvChannelEntry ch) {
     final key = _providerAccountKey(ch);
@@ -821,6 +862,43 @@ class _FloxMultiviewScreenState extends State<FloxMultiviewScreen> {
           offset: 0,
         );
         results = page.channels;
+      }
+
+      // Prefer distinct providers not already playing in other visible panes,
+      // then respect the user's pinned/primary playlist sortOrder.
+      final activeKeys = <String>{};
+      final targetPane = _pickerTargetPane;
+      for (int i = 0; i < _visiblePaneCount; i++) {
+        if (i == targetPane) continue;
+        final paneCh = _panes[i].channel;
+        if (paneCh == null) continue;
+        final k = _providerAccountKey(paneCh);
+        if (k.isNotEmpty) activeKeys.add(k);
+      }
+      if (results.length > 1) {
+        final rankMap = FloxSportsService.providerPriorityRankMap();
+        final indexed = [
+          for (int i = 0; i < results.length; i++) (ch: results[i], idx: i),
+        ];
+        indexed.sort((a, b) {
+          final aKey = _providerAccountKey(a.ch);
+          final bKey = _providerAccountKey(b.ch);
+          final aInUse = aKey.isNotEmpty && activeKeys.contains(aKey);
+          final bInUse = bKey.isNotEmpty && activeKeys.contains(bKey);
+          if (aInUse != bInUse) return aInUse ? 1 : -1;
+          final rankCmp = FloxSportsService.providerPriorityRank(
+            a.ch.sourceName,
+            rankMap: rankMap,
+          ).compareTo(
+            FloxSportsService.providerPriorityRank(
+              b.ch.sourceName,
+              rankMap: rankMap,
+            ),
+          );
+          if (rankCmp != 0) return rankCmp;
+          return a.idx.compareTo(b.idx);
+        });
+        results = [for (final item in indexed) item.ch];
       }
     } catch (_) {}
 
@@ -1601,6 +1679,22 @@ class _FloxMultiviewScreenState extends State<FloxMultiviewScreen> {
                             padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
                             itemBuilder: (context, idx) {
                               final ch = _pickerResults[idx];
+                              final provLabel = ch.sourceName.trim();
+                              final provKey = _providerAccountKey(ch);
+                              final provInUse = provKey.isNotEmpty &&
+                                  Iterable<int>.generate(_visiblePaneCount).any(
+                                    (i) =>
+                                        i != target &&
+                                        _panes[i].channel != null &&
+                                        _providerAccountKey(
+                                              _panes[i].channel!,
+                                            ) ==
+                                            provKey,
+                                  );
+                              final isPrimary =
+                                  FloxSportsService.isPrimaryProvider(
+                                provLabel,
+                              );
                               return Padding(
                                 padding: const EdgeInsets.only(bottom: 6),
                                 child: FloxTvFocusable(
@@ -1647,6 +1741,40 @@ class _FloxMultiviewScreenState extends State<FloxMultiviewScreen> {
                                           ],
                                         ),
                                       ),
+                                      if (provLabel.isNotEmpty)
+                                        Container(
+                                          margin:
+                                              const EdgeInsets.only(right: 6),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: provInUse
+                                                ? _amberWarn
+                                                    .withValues(alpha: 0.16)
+                                                : (isPrimary
+                                                    ? _accentCyan
+                                                        .withValues(alpha: 0.20)
+                                                    : Colors.white.withValues(
+                                                        alpha: 0.10,
+                                                      )),
+                                            borderRadius:
+                                                BorderRadius.circular(4),
+                                          ),
+                                          child: Text(
+                                            provLabel,
+                                            style: TextStyle(
+                                              color: provInUse
+                                                  ? _amberWarn
+                                                  : (isPrimary
+                                                      ? _accentCyan
+                                                      : Colors.white70),
+                                              fontWeight: FontWeight.w800,
+                                              fontSize: 10,
+                                            ),
+                                          ),
+                                        ),
                                       if (FloxMultiviewScreen.isUhdOr4kChannel(
                                         ch,
                                       ))

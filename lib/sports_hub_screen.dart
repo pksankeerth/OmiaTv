@@ -442,6 +442,9 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
     IptvChannelEntry? primary;
     IptvChannelEntry? secondary;
     final seenIds = <String>{};
+    final rankMap = FloxSportsService.providerPriorityRankMap();
+    final fixturePools = <List<IptvChannelEntry>>[];
+    final allCandidates = <IptvChannelEntry>[];
 
     try {
       final batches = await Future.wait(
@@ -457,18 +460,52 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
       ).timeout(const Duration(seconds: 4), onTimeout: () => const []);
 
       for (final verified in batches) {
-        final candidates = verified
-            .map((v) => v.channel)
-            .where((c) => !seenIds.contains(c.id))
-            .toList(growable: false);
-        final picked = FloxMultiviewScreen.pickPreferredHdChannel(candidates);
-        if (picked != null) {
-          seenIds.add(picked.id);
-          if (primary == null) {
-            primary = picked;
-          } else {
-            secondary = picked;
-            break;
+        final candidates = <IptvChannelEntry>[];
+        for (final v in verified) {
+          if (seenIds.add(v.channel.id)) {
+            candidates.add(v.channel);
+            allCandidates.add(v.channel);
+          }
+        }
+        if (candidates.isNotEmpty) {
+          fixturePools.add(candidates);
+        }
+      }
+
+      if (fixturePools.isNotEmpty) {
+        // Pane 1: prefer HD feed from the user's highest-priority (primary) provider.
+        primary = FloxMultiviewScreen.pickPreferredHdChannel(
+          fixturePools.first,
+          providerRankMap: rankMap,
+        );
+        final usedProviders = <String>{
+          if (primary != null &&
+              FloxMultiviewScreen.providerAccountKeyFor(primary).isNotEmpty)
+            FloxMultiviewScreen.providerAccountKeyFor(primary),
+        };
+
+        // Pane 2: prefer a distinct saved provider/username (first from another
+        // live fixture, then from the full pool) to avoid single-connection limits.
+        final otherFixturePool = <IptvChannelEntry>[
+          for (int i = 1; i < fixturePools.length; i++) ...fixturePools[i],
+        ];
+        if (otherFixturePool.isNotEmpty) {
+          secondary = FloxMultiviewScreen.pickPreferredHdChannel(
+            otherFixturePool,
+            excludeProviderKeys: usedProviders,
+            providerRankMap: rankMap,
+          );
+        } else {
+          final primaryId = primary?.id;
+          final remaining = allCandidates
+              .where((c) => primaryId == null || c.id != primaryId)
+              .toList(growable: false);
+          if (remaining.isNotEmpty) {
+            secondary = FloxMultiviewScreen.pickPreferredHdChannel(
+              remaining,
+              excludeProviderKeys: usedProviders,
+              providerRankMap: rankMap,
+            );
           }
         }
       }

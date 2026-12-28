@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.81",
-  "build_number": "214",
-  "buildNumber": 214,
+  "version": "1.7.82",
+  "build_number": "215",
+  "buildNumber": 215,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.81+214/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.82+215/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.81+214: Fixed misleading Live TV: 0 counts for lazy Xtream categories, fixed fullscreen Live TV Back focus restoration, enforced Back never exits the app, and added an explicit Exit App item at the bottom of the main Menu."
+  "notes": "v1.7.82+215: Grouped SportsHub duplicate feeds under cleaned channel names sorted by pinned/primary provider priority, highlighted provider badges, and preferred distinct saved providers in SportsHub Multiview panes."
 }

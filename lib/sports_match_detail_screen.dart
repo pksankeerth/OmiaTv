@@ -1207,6 +1207,151 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
       }
     }
 
+    final rankMap = FloxSportsService.providerPriorityRankMap();
+
+    int compareEntries(
+      ({int index, VerifiedIptvChannel item}) a,
+      ({int index, VerifiedIptvChannel item}) b,
+    ) {
+      final ai = a.item;
+      final bi = b.item;
+      final pinCmp =
+          (bi.isVerifiedMatch ? 1 : 0).compareTo(ai.isVerifiedMatch ? 1 : 0);
+      if (pinCmp != 0) return pinCmp;
+      final aProv =
+          ai.providerName.isNotEmpty ? ai.providerName : ai.channel.sourceName;
+      final bProv =
+          bi.providerName.isNotEmpty ? bi.providerName : bi.channel.sourceName;
+      final provCmp =
+          FloxSportsService.providerPriorityRank(aProv, rankMap: rankMap)
+              .compareTo(
+        FloxSportsService.providerPriorityRank(bProv, rankMap: rankMap),
+      );
+      if (provCmp != 0) return provCmp;
+      final resCmp = bi.resolutionRank.compareTo(ai.resolutionRank);
+      if (resCmp != 0) return resCmp;
+      final bitCmp = bi.bitrateBps.compareTo(ai.bitrateBps);
+      if (bitCmp != 0) return bitCmp;
+      if (ai.latencyMs > 0 && bi.latencyMs > 0) {
+        final latCmp = ai.latencyMs.compareTo(bi.latencyMs);
+        if (latCmp != 0) return latCmp;
+      } else if (ai.latencyMs > 0 || bi.latencyMs > 0) {
+        return ai.latencyMs > 0 ? -1 : 1;
+      }
+      return bi.score.compareTo(ai.score);
+    }
+
+    List<Widget> buildGroupedSection(
+      List<({int index, VerifiedIptvChannel item})> items, {
+      required bool allowFirstRowFocus,
+      required bool dimmed,
+    }) {
+      final grouped = <String,
+          ({
+            String label,
+            List<({int index, VerifiedIptvChannel item})> entries,
+          })>{};
+      for (final entry in items) {
+        final ch = entry.item.channel;
+        final cleaned = cleanChannelDisplayName(
+          ch.name,
+          group: ch.group,
+          sourceName: ch.sourceName,
+        );
+        final label = cleaned.isNotEmpty ? cleaned : ch.name.trim();
+        final key = label.toLowerCase();
+        final bucket = grouped.putIfAbsent(
+          key,
+          () => (
+            label: label,
+            entries: <({int index, VerifiedIptvChannel item})>[],
+          ),
+        );
+        bucket.entries.add(entry);
+      }
+
+      final groups = grouped.values.toList();
+      for (final g in groups) {
+        g.entries.sort(compareEntries);
+      }
+      groups.sort((ga, gb) => compareEntries(ga.entries.first, gb.entries.first));
+
+      final sectionWidgets = <Widget>[];
+      bool placedFirstRow = false;
+      for (final g in groups) {
+        if (g.entries.length > 1) {
+          final distinctProviders = <String>{
+            for (final e in g.entries) e.item.displayProvider.toLowerCase(),
+          }.length;
+          sectionWidgets.add(
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 5),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.layers_rounded,
+                    size: 13,
+                    color: _accentCyan,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      g.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _accentCyan.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: Text(
+                      distinctProviders > 1
+                          ? '$distinctProviders providers • ${g.entries.length} feeds'
+                          : '${g.entries.length} feeds',
+                      style: const TextStyle(
+                        color: _accentCyan,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+        for (final entry in g.entries) {
+          final isFirst = allowFirstRowFocus && !placedFirstRow;
+          placedFirstRow = true;
+          final row = _buildChannelRowItem(
+            entry.index,
+            entry.item,
+            isFirstRow: isFirst,
+            displayTitle: g.label,
+          );
+          sectionWidgets.add(
+            Padding(
+              padding: const EdgeInsets.only(bottom: 7),
+              child: dimmed ? Opacity(opacity: 0.62, child: row) : row,
+            ),
+          );
+        }
+      }
+      return sectionWidgets;
+    }
+
     final children = <Widget>[];
     if (liveItems.isEmpty) {
       children.add(
@@ -1225,15 +1370,13 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
         ),
       );
     } else {
-      for (int i = 0; i < liveItems.length; i++) {
-        final entry = liveItems[i];
-        children.add(
-          Padding(
-            padding: const EdgeInsets.only(bottom: 7),
-            child: _buildChannelRowItem(entry.index, entry.item, isFirstRow: i == 0),
-          ),
-        );
-      }
+      children.addAll(
+        buildGroupedSection(
+          liveItems,
+          allowFirstRowFocus: true,
+          dimmed: false,
+        ),
+      );
     }
 
     if (offlineItems.isNotEmpty) {
@@ -1299,17 +1442,13 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
         ),
       );
       if (_showOfflineChannels) {
-        for (final entry in offlineItems) {
-          children.add(
-            Padding(
-              padding: const EdgeInsets.only(bottom: 7),
-              child: Opacity(
-                opacity: 0.62,
-                child: _buildChannelRowItem(entry.index, entry.item, isFirstRow: false),
-              ),
-            ),
-          );
-        }
+        children.addAll(
+          buildGroupedSection(
+            offlineItems,
+            allowFirstRowFocus: false,
+            dimmed: true,
+          ),
+        );
       }
     }
 
@@ -1320,8 +1459,19 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
     int idx,
     VerifiedIptvChannel item, {
     required bool isFirstRow,
+    String? displayTitle,
   }) {
     final ch = item.channel;
+    final resolvedTitle = (displayTitle != null && displayTitle.isNotEmpty)
+        ? displayTitle
+        : cleanChannelDisplayName(
+            ch.name,
+            group: ch.group,
+            sourceName: ch.sourceName,
+          );
+    final isPrimary = FloxSportsService.isPrimaryProvider(
+      item.providerName.isNotEmpty ? item.providerName : ch.sourceName,
+    );
     final isPreviewing = _activePreviewChannel != null &&
         (_activePreviewChannel!.channel.id == ch.id ||
             (_activePreviewChannel!.channel.streamUrl.isNotEmpty &&
@@ -1377,7 +1527,7 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        ch.name,
+                        resolvedTitle.isNotEmpty ? resolvedTitle : ch.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -1431,9 +1581,15 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
                               fgColor: Colors.white.withValues(alpha: 0.90),
                             ),
                           _statusPill(
+                            icon: isPrimary ? Icons.push_pin_rounded : null,
                             label: item.displayProvider,
-                            bgColor: Colors.white.withValues(alpha: 0.10),
-                            fgColor: Colors.white.withValues(alpha: 0.85),
+                            bgColor: isPrimary
+                                ? _accentCyan.withValues(alpha: 0.22)
+                                : const Color(0xFF38BDF8)
+                                    .withValues(alpha: 0.14),
+                            fgColor: isPrimary
+                                ? _accentCyan
+                                : Colors.white.withValues(alpha: 0.90),
                           ),
                           if (item.latencyMs > 0)
                             _statusPill(
@@ -1619,7 +1775,7 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
                   Expanded(
                     child: Text(
                       active != null
-                          ? active.channel.name
+                          ? '${cleanChannelDisplayName(active.channel.name, group: active.channel.group, sourceName: active.channel.sourceName)}  •  ${active.displayProvider}'
                           : 'LIVE STREAM PREVIEW',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
