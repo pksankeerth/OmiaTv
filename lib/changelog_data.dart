@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.73',
+      title: 'Fix: Unblock Fire TV D-Pad Focus Trap on Add-ons Screen',
+      changes: [
+        'Replaced fragile NumericFocusOrder and nested card FocusTraversalGroup wrappers in Add-ons with explicit directional D-pad FocusNode routing across the top filter bar, category chips, metadata card, addon cards, Installed ON/OFF pills, and Remove buttons (skipping category pills automatically when hidden)',
+        'Always land initial focus on the MANAGE filter pill when opening Add-ons without blocking on FocusManager.instance.primaryFocus == null, and restore focus to the card action pill after removing an addon',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.72',
       title: 'Perf: Faster Movie Details D-Pad & Non-Blocking Discover Tab',
       changes: [

@@ -24,6 +24,29 @@ enum _AddonTypeTab {
   metadata,
 }
 
+enum _AddonCardColumn {
+  info,
+  action,
+  remove,
+}
+
+class _AddonCardFocusNodes {
+  final FocusNode info;
+  final FocusNode action;
+  final FocusNode remove;
+
+  _AddonCardFocusNodes(String key)
+      : info = FocusNode(debugLabel: 'addon_info_$key'),
+        action = FocusNode(debugLabel: 'addon_action_$key'),
+        remove = FocusNode(debugLabel: 'addon_remove_$key');
+
+  void dispose() {
+    info.dispose();
+    action.dispose();
+    remove.dispose();
+  }
+}
+
 class FloxAddonsManagerPane extends StatefulWidget {
   const FloxAddonsManagerPane({super.key});
 
@@ -63,6 +86,22 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
   bool _usingFallbackCatalog = false;
 
   final FocusNode _manageFocusNode = FocusNode(debugLabel: 'addons_manage_pill');
+  final FocusNode _sourceFocusNode = FocusNode(debugLabel: 'addons_source_pill');
+  final FocusNode _typeFocusNode = FocusNode(debugLabel: 'addons_type_pill');
+  final FocusNode _installAllFocusNode =
+      FocusNode(debugLabel: 'addons_install_all_btn');
+  final FocusNode _addAddonFocusNode =
+      FocusNode(debugLabel: 'addons_add_custom_btn');
+  final FocusNode _overflowFocusNode =
+      FocusNode(debugLabel: 'addons_overflow_btn');
+  final FocusNode _metadataFocusNode =
+      FocusNode(debugLabel: 'addons_metadata_card');
+  final FocusNode _loadMoreFocusNode =
+      FocusNode(debugLabel: 'addons_load_more_btn');
+  final List<FocusNode> _categoryChipNodes = <FocusNode>[];
+  final Map<String, _AddonCardFocusNodes> _cardFocusNodes =
+      <String, _AddonCardFocusNodes>{};
+  final ScrollController _listScrollController = ScrollController();
 
   @override
   void initState() {
@@ -75,22 +114,277 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
     unawaited(_ensureCommunityCatalogLoaded());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (_manageFocusNode.canRequestFocus &&
-          _manageFocusNode.context != null &&
-          FocusManager.instance.primaryFocus == null) {
-        _manageFocusNode.requestFocus();
-      }
+      safeRequestFocus(_manageFocusNode, isMounted: () => mounted);
     });
   }
 
   @override
   void dispose() {
     _manageFocusNode.dispose();
+    _sourceFocusNode.dispose();
+    _typeFocusNode.dispose();
+    _installAllFocusNode.dispose();
+    _addAddonFocusNode.dispose();
+    _overflowFocusNode.dispose();
+    _metadataFocusNode.dispose();
+    _loadMoreFocusNode.dispose();
+    for (final node in _categoryChipNodes) {
+      node.dispose();
+    }
+    _categoryChipNodes.clear();
+    for (final group in _cardFocusNodes.values) {
+      group.dispose();
+    }
+    _cardFocusNodes.clear();
+    _listScrollController.dispose();
     AddonsRegistry.revision.removeListener(_onRegistryChanged);
     FloxExtendedSettingsStore.revision.removeListener(_onRegistryChanged);
     ParentalControlService.instance.isAdultUnlockedNotifier
         .removeListener(_onParentalChanged);
     super.dispose();
+  }
+
+  String _cardFocusKey(FloxExtensionItem item) =>
+      '${item.id}|${_canonicalUrl(item.url)}';
+
+  _AddonCardFocusNodes _nodesForCard(FloxExtensionItem item) {
+    final key = _cardFocusKey(item);
+    return _cardFocusNodes.putIfAbsent(key, () => _AddonCardFocusNodes(key));
+  }
+
+  FocusNode _categoryChipNodeAt(int idx) {
+    while (_categoryChipNodes.length <= idx) {
+      _categoryChipNodes.add(
+        FocusNode(debugLabel: 'addons_cat_chip_${_categoryChipNodes.length}'),
+      );
+    }
+    return _categoryChipNodes[idx];
+  }
+
+  bool _isNodeAttached(FocusNode? node) {
+    if (node == null || !node.canRequestFocus) return false;
+    final ctx = node.context;
+    return ctx != null && ctx.mounted;
+  }
+
+  bool _moveFocusTo(FocusNode? node, {double alignment = 0.2}) {
+    if (!_isNodeAttached(node)) return false;
+    try {
+      node!.requestFocus();
+      safeEnsureVisible(node.context, alignment: alignment);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool _isDirectionalKeyEvent(KeyEvent event) =>
+      event is KeyDownEvent || event is KeyRepeatEvent;
+
+  bool _focusFirstCategoryOrList(
+    bool showCategoryChips,
+    List<FloxExtensionItem> items,
+  ) {
+    if (showCategoryChips && _apiCategories.isNotEmpty) {
+      final selectedIdx =
+          _apiCategories.indexWhere((c) => c.id == _selectedApiCategory);
+      final targetIdx = selectedIdx >= 0 ? selectedIdx : 0;
+      if (_moveFocusTo(_categoryChipNodeAt(targetIdx), alignment: 0.5)) {
+        return true;
+      }
+      for (int i = 0; i < _apiCategories.length; i++) {
+        if (_moveFocusTo(_categoryChipNodeAt(i), alignment: 0.5)) {
+          return true;
+        }
+      }
+    }
+    return _focusFirstListControl(items);
+  }
+
+  bool _focusFirstListControl(List<FloxExtensionItem> items) {
+    if (_moveFocusTo(_metadataFocusNode, alignment: 0.1)) {
+      return true;
+    }
+    for (final item in items) {
+      final nodes = _cardFocusNodes[_cardFocusKey(item)];
+      if (_moveFocusTo(nodes?.info, alignment: 0.2)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _focusCardColumn(
+    FloxExtensionItem item,
+    _AddonCardColumn column,
+  ) {
+    final nodes = _cardFocusNodes[_cardFocusKey(item)];
+    if (nodes == null) return false;
+    return switch (column) {
+      _AddonCardColumn.info => _moveFocusTo(nodes.info),
+      _AddonCardColumn.action =>
+        _moveFocusTo(nodes.action) || _moveFocusTo(nodes.info),
+      _AddonCardColumn.remove => (item.isInstalled && _moveFocusTo(nodes.remove)) ||
+          _moveFocusTo(nodes.action) ||
+          _moveFocusTo(nodes.info),
+    };
+  }
+
+  bool _focusCardAtIndex(
+    List<FloxExtensionItem> items,
+    int targetIndex,
+    _AddonCardColumn column, {
+    required bool showLoadMore,
+  }) {
+    if (targetIndex < 0) {
+      return _moveFocusTo(_metadataFocusNode, alignment: 0.1);
+    }
+    if (targetIndex >= items.length) {
+      if (showLoadMore) {
+        return _moveFocusTo(_loadMoreFocusNode, alignment: 0.8);
+      }
+      return false;
+    }
+    return _focusCardColumn(items[targetIndex], column);
+  }
+
+  bool _focusTopBarFromBelow(bool showCategoryChips) {
+    if (showCategoryChips && _apiCategories.isNotEmpty) {
+      final selectedIdx =
+          _apiCategories.indexWhere((c) => c.id == _selectedApiCategory);
+      final targetIdx = selectedIdx >= 0 ? selectedIdx : 0;
+      if (_moveFocusTo(_categoryChipNodeAt(targetIdx), alignment: 0.5)) {
+        return true;
+      }
+    }
+    return _moveFocusTo(_manageFocusNode, alignment: 0.0);
+  }
+
+  KeyEventResult _handleTopBarKey(
+    List<FocusNode> topBarNodes,
+    int index,
+    KeyEvent event, {
+    required bool showCategoryChips,
+    required List<FloxExtensionItem> items,
+  }) {
+    if (!_isDirectionalKeyEvent(event)) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowRight) {
+      if (index + 1 < topBarNodes.length &&
+          _moveFocusTo(topBarNodes[index + 1], alignment: 0.5)) {
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      if (index - 1 >= 0 &&
+          _moveFocusTo(topBarNodes[index - 1], alignment: 0.5)) {
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      if (_focusFirstCategoryOrList(showCategoryChips, items)) {
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  KeyEventResult _handleCategoryChipKey(
+    int index,
+    KeyEvent event, {
+    required List<FloxExtensionItem> items,
+  }) {
+    if (!_isDirectionalKeyEvent(event)) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowRight) {
+      if (index + 1 < _apiCategories.length &&
+          _moveFocusTo(_categoryChipNodeAt(index + 1), alignment: 0.5)) {
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      if (index - 1 >= 0 &&
+          _moveFocusTo(_categoryChipNodeAt(index - 1), alignment: 0.5)) {
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      return _moveFocusTo(_manageFocusNode, alignment: 0.0)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      return _focusFirstListControl(items)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  KeyEventResult _handleCardKey(
+    List<FloxExtensionItem> items,
+    int itemIndex,
+    _AddonCardColumn column,
+    KeyEvent event, {
+    required bool showLoadMore,
+  }) {
+    if (!_isDirectionalKeyEvent(event)) return KeyEventResult.ignored;
+    final item = items[itemIndex];
+    final nodes = _nodesForCard(item);
+    final key = event.logicalKey;
+
+    if (key == LogicalKeyboardKey.arrowRight) {
+      if (column == _AddonCardColumn.info) {
+        return _moveFocusTo(nodes.action)
+            ? KeyEventResult.handled
+            : KeyEventResult.ignored;
+      }
+      if (column == _AddonCardColumn.action && item.isInstalled) {
+        return _moveFocusTo(nodes.remove)
+            ? KeyEventResult.handled
+            : KeyEventResult.ignored;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      if (column == _AddonCardColumn.remove) {
+        return _moveFocusTo(nodes.action)
+            ? KeyEventResult.handled
+            : KeyEventResult.ignored;
+      }
+      if (column == _AddonCardColumn.action) {
+        return _moveFocusTo(nodes.info)
+            ? KeyEventResult.handled
+            : KeyEventResult.ignored;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      return _focusCardAtIndex(
+        items,
+        itemIndex + 1,
+        column,
+        showLoadMore: showLoadMore,
+      )
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      return _focusCardAtIndex(
+        items,
+        itemIndex - 1,
+        column,
+        showLoadMore: showLoadMore,
+      )
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    return KeyEventResult.ignored;
   }
 
   void _onParentalChanged() {
@@ -502,6 +796,13 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
       item.isInstalled = false;
       item.isEnabled = false;
     });
+    final cardNodes = _cardFocusNodes[_cardFocusKey(item)];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!_moveFocusTo(cardNodes?.action)) {
+        _moveFocusTo(cardNodes?.info);
+      }
+    });
     AddonsRegistry.notifyChanged();
     await FloxProfileStorage.saveAddons();
     _showToast('Removed ${item.name}.');
@@ -866,8 +1167,21 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
     final showLoadMore = _isLiveStremioCommunityMode && _hasMoreCommunity;
     final listCount = 1 + (items.isEmpty ? 1 : items.length) + (showLoadMore ? 1 : 0);
 
+    final hasInstallAll = uninstalledCount > 0;
+    final topBarNodes = <FocusNode>[
+      _manageFocusNode,
+      _sourceFocusNode,
+      _typeFocusNode,
+      if (hasInstallAll) _installAllFocusNode,
+      _addAddonFocusNode,
+      _overflowFocusNode,
+    ];
+    final installAllIdx = hasInstallAll ? 3 : -1;
+    final addAddonIdx = hasInstallAll ? 4 : 3;
+    final overflowIdx = hasInstallAll ? 5 : 4;
+
     return FocusTraversalGroup(
-      policy: OrderedTraversalPolicy(),
+      policy: ReadingOrderTraversalPolicy(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -922,113 +1236,160 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
           const SizedBox(height: 10),
 
           // Horizontal D-pad Top Filter & Action Bar
-          FocusTraversalOrder(
-            order: const NumericFocusOrder(1.0),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                _TopDropdownPill(
-                  focusNode: _manageFocusNode,
-                  eyebrow: 'MANAGE',
-                  value: _manageLabel(_manageCategory),
-                  onTap: _pickManageCategory,
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _TopDropdownPill(
+                focusNode: _manageFocusNode,
+                eyebrow: 'MANAGE',
+                value: _manageLabel(_manageCategory),
+                onKeyEvent: (_, event) => _handleTopBarKey(
+                  topBarNodes,
+                  0,
+                  event,
+                  showCategoryChips: showCategoryChips,
+                  items: items,
                 ),
-                _TopDropdownPill(
-                  eyebrow: 'SOURCE',
-                  value: _sourceLabel(_sourceTab),
-                  onTap: _pickSourceTab,
+                onTap: _pickManageCategory,
+              ),
+              _TopDropdownPill(
+                focusNode: _sourceFocusNode,
+                eyebrow: 'SOURCE',
+                value: _sourceLabel(_sourceTab),
+                onKeyEvent: (_, event) => _handleTopBarKey(
+                  topBarNodes,
+                  1,
+                  event,
+                  showCategoryChips: showCategoryChips,
+                  items: items,
                 ),
-                _TopDropdownPill(
-                  eyebrow: 'TYPE',
-                  value: _typeLabel(_typeTab),
-                  onTap: _pickTypeTab,
+                onTap: _pickSourceTab,
+              ),
+              _TopDropdownPill(
+                focusNode: _typeFocusNode,
+                eyebrow: 'TYPE',
+                value: _typeLabel(_typeTab),
+                onKeyEvent: (_, event) => _handleTopBarKey(
+                  topBarNodes,
+                  2,
+                  event,
+                  showCategoryChips: showCategoryChips,
+                  items: items,
                 ),
-                if (uninstalledCount > 0)
-                  _PrimaryPillButton(
-                    label: _isBatchInstalling
-                        ? 'Installing $_batchCompleted/$_batchTotal...'
-                        : 'Install All ($uninstalledCount)',
-                    icon: Icons.download_done_rounded,
-                    fillColor: _purple,
-                    foregroundColor: Colors.white,
-                    onTap: _isBatchInstalling ? () {} : _installAllFiltered,
-                  ),
+                onTap: _pickTypeTab,
+              ),
+              if (hasInstallAll)
                 _PrimaryPillButton(
-                  label: '+ Add addon',
-                  fillColor: _coral,
+                  focusNode: _installAllFocusNode,
+                  label: _isBatchInstalling
+                      ? 'Installing $_batchCompleted/$_batchTotal...'
+                      : 'Install All ($uninstalledCount)',
+                  icon: Icons.download_done_rounded,
+                  fillColor: _purple,
                   foregroundColor: Colors.white,
-                  onTap: _openAddCustomAddonDialog,
+                  onKeyEvent: (_, event) => _handleTopBarKey(
+                    topBarNodes,
+                    installAllIdx,
+                    event,
+                    showCategoryChips: showCategoryChips,
+                    items: items,
+                  ),
+                  onTap: _isBatchInstalling ? () {} : _installAllFiltered,
                 ),
-                _BarIconButton(
-                  icon: Icons.more_horiz_rounded,
-                  tooltip: 'Export / Import backup',
-                  onTap: _openOverflowMenu,
+              _PrimaryPillButton(
+                focusNode: _addAddonFocusNode,
+                label: '+ Add addon',
+                fillColor: _coral,
+                foregroundColor: Colors.white,
+                onKeyEvent: (_, event) => _handleTopBarKey(
+                  topBarNodes,
+                  addAddonIdx,
+                  event,
+                  showCategoryChips: showCategoryChips,
+                  items: items,
                 ),
-              ],
-            ),
+                onTap: _openAddCustomAddonDialog,
+              ),
+              _BarIconButton(
+                focusNode: _overflowFocusNode,
+                icon: Icons.more_horiz_rounded,
+                tooltip: 'Export / Import backup',
+                onKeyEvent: (_, event) => _handleTopBarKey(
+                  topBarNodes,
+                  overflowIdx,
+                  event,
+                  showCategoryChips: showCategoryChips,
+                  items: items,
+                ),
+                onTap: _openOverflowMenu,
+              ),
+            ],
           ),
 
           // Category Chips Row (from stremio-addons.net/api/v0/categories + quick filters)
           if (showCategoryChips) ...[
             const SizedBox(height: 8),
-            FocusTraversalOrder(
-              order: const NumericFocusOrder(2.0),
-              child: SizedBox(
-                height: 32,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: _apiCategories.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 6),
-                  itemBuilder: (context, idx) {
-                    final cat = _apiCategories[idx];
-                    final isSelected = _selectedApiCategory == cat.id;
-                    return FloxTvFocusable(
-                      borderRadius: BorderRadius.circular(16),
-                      onTap: () {
-                        if (_selectedApiCategory == cat.id) return;
-                        setState(() => _selectedApiCategory = cat.id);
-                        unawaited(_ensureCommunityCatalogLoaded(forceRefresh: true));
-                      },
-                      builder: (_, focused) => AnimatedContainer(
-                        duration: const Duration(milliseconds: 110),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
+            SizedBox(
+              height: 32,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _apiCategories.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 6),
+                itemBuilder: (context, idx) {
+                  final cat = _apiCategories[idx];
+                  final isSelected = _selectedApiCategory == cat.id;
+                  return FloxTvFocusable(
+                    focusNode: _categoryChipNodeAt(idx),
+                    borderRadius: BorderRadius.circular(16),
+                    onKeyEvent: (_, event) => _handleCategoryChipKey(
+                      idx,
+                      event,
+                      items: items,
+                    ),
+                    onTap: () {
+                      if (_selectedApiCategory == cat.id) return;
+                      setState(() => _selectedApiCategory = cat.id);
+                      unawaited(_ensureCommunityCatalogLoaded(forceRefresh: true));
+                    },
+                    builder: (_, focused) => AnimatedContainer(
+                      duration: const Duration(milliseconds: 110),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: focused
+                            ? kFloxTvFocusFill
+                            : (isSelected
+                                ? accent.withValues(alpha: 0.20)
+                                : _pillBg),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
                           color: focused
-                              ? kFloxTvFocusFill
-                              : (isSelected
-                                  ? accent.withValues(alpha: 0.20)
-                                  : _pillBg),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: focused
-                                ? accent
-                                : (isSelected ? accent : Colors.white12),
-                            width: focused ? 1.8 : 1.0,
-                          ),
-                          boxShadow: focused ? kFloxTvDoubleRingShadows : null,
+                              ? accent
+                              : (isSelected ? accent : Colors.white12),
+                          width: focused ? 1.8 : 1.0,
                         ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          cat.count != null ? '${cat.label} (${cat.count})' : cat.label,
-                          style: TextStyle(
-                            color: focused
-                                ? kFloxTvInvertedText
-                                : (isSelected ? accent : Colors.white70),
-                            fontSize: 11.5,
-                            fontWeight: isSelected || focused
-                                ? FontWeight.w800
-                                : FontWeight.w600,
-                          ),
+                        boxShadow: focused ? kFloxTvDoubleRingShadows : null,
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        cat.count != null ? '${cat.label} (${cat.count})' : cat.label,
+                        style: TextStyle(
+                          color: focused
+                              ? kFloxTvInvertedText
+                              : (isSelected ? accent : Colors.white70),
+                          fontSize: 11.5,
+                          fontWeight: isSelected || focused
+                              ? FontWeight.w800
+                              : FontWeight.w600,
                         ),
                       ),
-                    );
-                  },
-                ),
+                    ),
+                  );
+                },
               ),
             ),
           ],
@@ -1052,106 +1413,177 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
 
           // Lazy Scrollable body: Metadata Provider Card + Addons list
           Expanded(
-            child: FocusTraversalOrder(
-              order: NumericFocusOrder(showCategoryChips ? 3.0 : 2.0),
-              child: ListView.builder(
-                padding: const EdgeInsets.only(right: 6, bottom: 28),
-                itemCount: listCount,
-                itemBuilder: (context, index) {
-                  if (index == 0) {
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: _MetadataProviderCard(
-                        providerLabel: _metadataProviderDisplay,
-                        onTap: _pickMetadataProvider,
-                      ),
-                    );
-                  }
-                  if (items.isEmpty) {
-                    if (index == 1) {
-                      return Container(
-                        padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          color: _cardSurface,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: Colors.white12),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _sourceTab == _AddonSourceTab.installed
-                                  ? 'No installed addons match this filter'
-                                  : 'No community addons found for this filter',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: FloxTypography.bodyTitleSize,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              _sourceTab == _AddonSourceTab.installed
-                                  ? 'Switch SOURCE to Community / Available to browse curated registries or tap + Add addon.'
-                                  : 'Tap Refresh from the overflow menu or clear your type/search filter.',
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.65),
-                                fontSize: FloxTypography.subtitleSize,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }
-                  }
-                  final itemIdx = index - 1;
-                  if (itemIdx >= 0 && itemIdx < items.length) {
-                    final item = items[itemIdx];
-                    return RepaintBoundary(
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: _DebrifyAddonCard(
-                          item: item,
-                          isInstalling: _installingIds.contains(item.id),
-                          onTapCard: () {
-                            if (item.isInstalled) {
-                              unawaited(_showInstalledAddonActions(item));
-                            } else {
-                              unawaited(_installSingle(item));
-                            }
-                          },
-                          onActionTap: () {
-                            if (item.isInstalled) {
-                              unawaited(_toggleInstalledAddon(item));
-                            } else {
-                              unawaited(_installSingle(item));
-                            }
-                          },
-                          onRemoveTap: item.isInstalled
-                              ? () => unawaited(_removeInstalledAddon(item))
-                              : null,
-                        ),
-                      ),
-                    );
-                  }
+            child: ListView.builder(
+              controller: _listScrollController,
+              padding: const EdgeInsets.only(right: 6, bottom: 28),
+              itemCount: listCount,
+              itemBuilder: (context, index) {
+                if (index == 0) {
                   return Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Center(
-                      child: _PrimaryPillButton(
-                        label: _isLoadingMoreCommunity
-                            ? 'Loading more addons...'
-                            : 'Load More Community Addons',
-                        icon: Icons.expand_more_rounded,
-                        fillColor: _pillBg,
-                        foregroundColor: accent,
-                        onTap: _isLoadingMoreCommunity
-                            ? () {}
-                            : () => unawaited(_loadMoreCommunityAddons()),
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: _MetadataProviderCard(
+                      focusNode: _metadataFocusNode,
+                      providerLabel: _metadataProviderDisplay,
+                      onKeyEvent: (_, event) {
+                        if (!_isDirectionalKeyEvent(event)) {
+                          return KeyEventResult.ignored;
+                        }
+                        if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                          return _focusTopBarFromBelow(showCategoryChips)
+                              ? KeyEventResult.handled
+                              : KeyEventResult.ignored;
+                        }
+                        if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                          if (items.isNotEmpty &&
+                              _focusCardAtIndex(
+                                items,
+                                0,
+                                _AddonCardColumn.info,
+                                showLoadMore: showLoadMore,
+                              )) {
+                            return KeyEventResult.handled;
+                          }
+                          if (showLoadMore &&
+                              _moveFocusTo(_loadMoreFocusNode, alignment: 0.8)) {
+                            return KeyEventResult.handled;
+                          }
+                        }
+                        return KeyEventResult.ignored;
+                      },
+                      onTap: _pickMetadataProvider,
+                    ),
+                  );
+                }
+                if (items.isEmpty) {
+                  if (index == 1) {
+                    return Container(
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                        color: _cardSurface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: Colors.white12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _sourceTab == _AddonSourceTab.installed
+                                ? 'No installed addons match this filter'
+                                : 'No community addons found for this filter',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: FloxTypography.bodyTitleSize,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            _sourceTab == _AddonSourceTab.installed
+                                ? 'Switch SOURCE to Community / Available to browse curated registries or tap + Add addon.'
+                                : 'Tap Refresh from the overflow menu or clear your type/search filter.',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.65),
+                              fontSize: FloxTypography.subtitleSize,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+                }
+                final itemIdx = index - 1;
+                if (itemIdx >= 0 && itemIdx < items.length) {
+                  final item = items[itemIdx];
+                  final cardNodes = _nodesForCard(item);
+                  return RepaintBoundary(
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: _DebrifyAddonCard(
+                        item: item,
+                        isInstalling: _installingIds.contains(item.id),
+                        infoFocusNode: cardNodes.info,
+                        actionFocusNode: cardNodes.action,
+                        removeFocusNode: cardNodes.remove,
+                        onInfoKeyEvent: (_, event) => _handleCardKey(
+                          items,
+                          itemIdx,
+                          _AddonCardColumn.info,
+                          event,
+                          showLoadMore: showLoadMore,
+                        ),
+                        onActionKeyEvent: (_, event) => _handleCardKey(
+                          items,
+                          itemIdx,
+                          _AddonCardColumn.action,
+                          event,
+                          showLoadMore: showLoadMore,
+                        ),
+                        onRemoveKeyEvent: (_, event) => _handleCardKey(
+                          items,
+                          itemIdx,
+                          _AddonCardColumn.remove,
+                          event,
+                          showLoadMore: showLoadMore,
+                        ),
+                        onTapCard: () {
+                          if (item.isInstalled) {
+                            unawaited(_showInstalledAddonActions(item));
+                          } else {
+                            unawaited(_installSingle(item));
+                          }
+                        },
+                        onActionTap: () {
+                          if (item.isInstalled) {
+                            unawaited(_toggleInstalledAddon(item));
+                          } else {
+                            unawaited(_installSingle(item));
+                          }
+                        },
+                        onRemoveTap: item.isInstalled
+                            ? () => unawaited(_removeInstalledAddon(item))
+                            : null,
                       ),
                     ),
                   );
-                },
-              ),
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Center(
+                    child: _PrimaryPillButton(
+                      focusNode: _loadMoreFocusNode,
+                      label: _isLoadingMoreCommunity
+                          ? 'Loading more addons...'
+                          : 'Load More Community Addons',
+                      icon: Icons.expand_more_rounded,
+                      fillColor: _pillBg,
+                      foregroundColor: accent,
+                      onKeyEvent: (_, event) {
+                        if (!_isDirectionalKeyEvent(event)) {
+                          return KeyEventResult.ignored;
+                        }
+                        if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                          if (items.isNotEmpty &&
+                              _focusCardAtIndex(
+                                items,
+                                items.length - 1,
+                                _AddonCardColumn.info,
+                                showLoadMore: showLoadMore,
+                              )) {
+                            return KeyEventResult.handled;
+                          }
+                          return _moveFocusTo(_metadataFocusNode, alignment: 0.1)
+                              ? KeyEventResult.handled
+                              : KeyEventResult.ignored;
+                        }
+                        return KeyEventResult.ignored;
+                      },
+                      onTap: _isLoadingMoreCommunity
+                          ? () {}
+                          : () => unawaited(_loadMoreCommunityAddons()),
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         ],
@@ -1162,12 +1594,14 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
 
 class _TopDropdownPill extends StatelessWidget {
   final FocusNode? focusNode;
+  final KeyEventResult Function(FocusNode node, KeyEvent event)? onKeyEvent;
   final String eyebrow;
   final String value;
   final VoidCallback onTap;
 
   const _TopDropdownPill({
     this.focusNode,
+    this.onKeyEvent,
     required this.eyebrow,
     required this.value,
     required this.onTap,
@@ -1178,6 +1612,7 @@ class _TopDropdownPill extends StatelessWidget {
     final accent = FloxExtendedSettingsStore.effectiveAccent;
     return FloxTvFocusable(
       focusNode: focusNode,
+      onKeyEvent: onKeyEvent,
       borderRadius: BorderRadius.circular(12),
       onTap: onTap,
       builder: (_, focused) => AnimatedContainer(
@@ -1232,11 +1667,15 @@ class _TopDropdownPill extends StatelessWidget {
 }
 
 class _BarIconButton extends StatelessWidget {
+  final FocusNode? focusNode;
+  final KeyEventResult Function(FocusNode node, KeyEvent event)? onKeyEvent;
   final IconData icon;
   final String tooltip;
   final VoidCallback onTap;
 
   const _BarIconButton({
+    this.focusNode,
+    this.onKeyEvent,
     required this.icon,
     required this.tooltip,
     required this.onTap,
@@ -1248,6 +1687,8 @@ class _BarIconButton extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: FloxTvFocusable(
+        focusNode: focusNode,
+        onKeyEvent: onKeyEvent,
         borderRadius: BorderRadius.circular(12),
         onTap: onTap,
         builder: (_, focused) => AnimatedContainer(
@@ -1276,6 +1717,8 @@ class _BarIconButton extends StatelessWidget {
 }
 
 class _PrimaryPillButton extends StatelessWidget {
+  final FocusNode? focusNode;
+  final KeyEventResult Function(FocusNode node, KeyEvent event)? onKeyEvent;
   final String label;
   final IconData? icon;
   final Color fillColor;
@@ -1283,6 +1726,8 @@ class _PrimaryPillButton extends StatelessWidget {
   final VoidCallback onTap;
 
   const _PrimaryPillButton({
+    this.focusNode,
+    this.onKeyEvent,
     required this.label,
     this.icon,
     required this.fillColor,
@@ -1294,6 +1739,8 @@ class _PrimaryPillButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final accent = FloxExtendedSettingsStore.effectiveAccent;
     return FloxTvFocusable(
+      focusNode: focusNode,
+      onKeyEvent: onKeyEvent,
       borderRadius: BorderRadius.circular(12),
       onTap: onTap,
       builder: (_, focused) => AnimatedContainer(
@@ -1335,10 +1782,14 @@ class _PrimaryPillButton extends StatelessWidget {
 }
 
 class _MetadataProviderCard extends StatelessWidget {
+  final FocusNode? focusNode;
+  final KeyEventResult Function(FocusNode node, KeyEvent event)? onKeyEvent;
   final String providerLabel;
   final VoidCallback onTap;
 
   const _MetadataProviderCard({
+    this.focusNode,
+    this.onKeyEvent,
     required this.providerLabel,
     required this.onTap,
   });
@@ -1347,6 +1798,8 @@ class _MetadataProviderCard extends StatelessWidget {
   Widget build(BuildContext context) {
     const coral = Color(0xFFF43F5E);
     return FloxTvFocusable(
+      focusNode: focusNode,
+      onKeyEvent: onKeyEvent,
       borderRadius: BorderRadius.circular(16),
       onTap: onTap,
       builder: (_, focused) => AnimatedContainer(
@@ -1463,6 +1916,14 @@ class _MetadataProviderCard extends StatelessWidget {
 class _DebrifyAddonCard extends StatelessWidget {
   final FloxExtensionItem item;
   final bool isInstalling;
+  final FocusNode? infoFocusNode;
+  final FocusNode? actionFocusNode;
+  final FocusNode? removeFocusNode;
+  final KeyEventResult Function(FocusNode node, KeyEvent event)? onInfoKeyEvent;
+  final KeyEventResult Function(FocusNode node, KeyEvent event)?
+      onActionKeyEvent;
+  final KeyEventResult Function(FocusNode node, KeyEvent event)?
+      onRemoveKeyEvent;
   final VoidCallback onTapCard;
   final VoidCallback onActionTap;
   final VoidCallback? onRemoveTap;
@@ -1470,6 +1931,12 @@ class _DebrifyAddonCard extends StatelessWidget {
   const _DebrifyAddonCard({
     required this.item,
     required this.isInstalling,
+    this.infoFocusNode,
+    this.actionFocusNode,
+    this.removeFocusNode,
+    this.onInfoKeyEvent,
+    this.onActionKeyEvent,
+    this.onRemoveKeyEvent,
     required this.onTapCard,
     required this.onActionTap,
     this.onRemoveTap,
@@ -1504,6 +1971,8 @@ class _DebrifyAddonCard extends StatelessWidget {
         children: [
           Expanded(
             child: FloxTvFocusable(
+              focusNode: infoFocusNode,
+              onKeyEvent: onInfoKeyEvent,
               borderRadius: BorderRadius.circular(12),
               onTap: onTapCard,
               builder: (_, infoFocused) => AnimatedContainer(
@@ -1658,138 +2127,127 @@ class _DebrifyAddonCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
-          FocusTraversalGroup(
-            policy: OrderedTraversalPolicy(),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                FocusTraversalOrder(
-                  order: const NumericFocusOrder(1.0),
-                  child: FloxTvFocusable(
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: onActionTap,
-                    builder: (_, btnFocused) {
-                      if (!item.isInstalled) {
-                        return Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: btnFocused
-                                ? kFloxTvFocusFill
-                                : mint.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: btnFocused ? accent : mint,
-                              width: btnFocused ? 2.0 : 1.0,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FloxTvFocusable(
+                focusNode: actionFocusNode,
+                onKeyEvent: onActionKeyEvent,
+                borderRadius: BorderRadius.circular(20),
+                onTap: onActionTap,
+                builder: (_, btnFocused) {
+                  if (!item.isInstalled) {
+                    return Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: btnFocused
+                            ? kFloxTvFocusFill
+                            : mint.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: btnFocused ? accent : mint,
+                          width: btnFocused ? 2.0 : 1.0,
+                        ),
+                        boxShadow: btnFocused ? kFloxTvDoubleRingShadows : null,
+                      ),
+                      child: isInstalling
+                          ? SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: btnFocused
+                                    ? kFloxTvInvertedText
+                                    : Colors.white,
+                              ),
+                            )
+                          : Text(
+                              'Install',
+                              style: TextStyle(
+                                color: btnFocused ? kFloxTvInvertedText : mint,
+                                fontSize: FloxTypography.subtitleSize,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
-                            boxShadow:
-                                btnFocused ? kFloxTvDoubleRingShadows : null,
-                          ),
-                          child: isInstalling
-                              ? SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: btnFocused
-                                        ? kFloxTvInvertedText
-                                        : Colors.white,
-                                  ),
-                                )
-                              : Text(
-                                  'Install',
-                                  style: TextStyle(
-                                    color: btnFocused
-                                        ? kFloxTvInvertedText
-                                        : mint,
-                                    fontSize: FloxTypography.subtitleSize,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                        );
-                      }
+                    );
+                  }
 
-                      final isOn = item.isEnabled;
-                      return Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 13,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          color: btnFocused
-                              ? kFloxTvFocusFill
-                              : (isOn
-                                  ? purple.withValues(alpha: 0.88)
-                                  : Colors.white.withValues(alpha: 0.08)),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: btnFocused
-                                ? accent
-                                : (isOn ? purple : Colors.white24),
-                            width: btnFocused ? 2.0 : 1.0,
-                          ),
-                          boxShadow:
-                              btnFocused ? kFloxTvDoubleRingShadows : null,
-                        ),
-                        child: Text(
-                          isOn ? 'Installed • ON' : 'Installed • OFF',
-                          style: TextStyle(
-                            color: btnFocused
-                                ? kFloxTvInvertedText
-                                : (isOn ? Colors.white : Colors.white60),
-                            fontSize: FloxTypography.subtitleSize,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                if (item.isInstalled && onRemoveTap != null) ...[
-                  const SizedBox(width: 8),
-                  FocusTraversalOrder(
-                    order: const NumericFocusOrder(2.0),
-                    child: FloxTvFocusable(
+                  final isOn = item.isEnabled;
+                  return Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 13,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: btnFocused
+                          ? kFloxTvFocusFill
+                          : (isOn
+                              ? purple.withValues(alpha: 0.88)
+                              : Colors.white.withValues(alpha: 0.08)),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: btnFocused
+                            ? accent
+                            : (isOn ? purple : Colors.white24),
+                        width: btnFocused ? 2.0 : 1.0,
+                      ),
+                      boxShadow: btnFocused ? kFloxTvDoubleRingShadows : null,
+                    ),
+                    child: Text(
+                      isOn ? 'Installed • ON' : 'Installed • OFF',
+                      style: TextStyle(
+                        color: btnFocused
+                            ? kFloxTvInvertedText
+                            : (isOn ? Colors.white : Colors.white60),
+                        fontSize: FloxTypography.subtitleSize,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  );
+                },
+              ),
+              if (item.isInstalled && onRemoveTap != null) ...[
+                const SizedBox(width: 8),
+                FloxTvFocusable(
+                  focusNode: removeFocusNode,
+                  onKeyEvent: onRemoveKeyEvent,
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: onRemoveTap!,
+                  builder: (_, rmFocused) => Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: rmFocused
+                          ? kFloxTvFocusFill
+                          : const Color(0xFFEF4444).withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(18),
-                      onTap: onRemoveTap!,
-                      builder: (_, rmFocused) => Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          color: rmFocused
-                              ? kFloxTvFocusFill
-                              : const Color(0xFFEF4444).withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(
-                            color: rmFocused
-                                ? accent
-                                : const Color(0xFFEF4444)
-                                    .withValues(alpha: 0.65),
-                            width: rmFocused ? 2.0 : 1.0,
-                          ),
-                          boxShadow:
-                              rmFocused ? kFloxTvDoubleRingShadows : null,
-                        ),
-                        child: Text(
-                          'Remove',
-                          style: TextStyle(
-                            color: rmFocused
-                                ? kFloxTvInvertedText
-                                : const Color(0xFFFCA5A5),
-                            fontSize: FloxTypography.subtitleSize,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
+                      border: Border.all(
+                        color: rmFocused
+                            ? accent
+                            : const Color(0xFFEF4444).withValues(alpha: 0.65),
+                        width: rmFocused ? 2.0 : 1.0,
+                      ),
+                      boxShadow: rmFocused ? kFloxTvDoubleRingShadows : null,
+                    ),
+                    child: Text(
+                      'Remove',
+                      style: TextStyle(
+                        color: rmFocused
+                            ? kFloxTvInvertedText
+                            : const Color(0xFFFCA5A5),
+                        fontSize: FloxTypography.subtitleSize,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
                   ),
-                ],
+                ),
               ],
-            ),
+            ],
           ),
         ],
       ),

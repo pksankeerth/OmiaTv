@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.72",
-  "build_number": "205",
-  "buildNumber": 205,
+  "version": "1.7.73",
+  "build_number": "206",
+  "buildNumber": 206,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.72+205/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.73+206/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.72+205: Scoped Movie Details D-pad repaints and reduced full-screen blur/image decode overhead, and deferred Discover bootstrap until after the first frame to eliminate tab-switch freezes."
+  "notes": "v1.7.73+206: Fix — unblocked Fire TV D-pad focus trap in Add-ons by replacing NumericFocusOrder and nested FocusTraversalGroup wrappers with explicit directional FocusNode routing and unconditional top-first initial focus on MANAGE."
 }
