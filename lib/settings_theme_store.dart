@@ -502,6 +502,7 @@ class FloxExtendedSettingsStore {
 
   // ================= FLOX IPTV & SPORTS HUB =================
   static String iptvActivePlaylistId = 'all';
+  static String iptvPlaylistSortMode = 'Custom / Pinned'; // 'Custom / Pinned' | 'A–Z' | 'Connected First'
   static String iptvAutoUpdateMode = 'active_only'; // 'active_only' | 'multiple'
   static List<String> iptvMultiPlaylistIds = [];
   static bool iptvAutoSyncOnLogin = true;
@@ -942,6 +943,7 @@ class FloxExtendedSettingsStore {
         'collectionGifMode': collectionGifMode,
         'collectionTabbedFolders': collectionTabbedFolders,
         'iptvActivePlaylistId': iptvActivePlaylistId,
+        'iptvPlaylistSortMode': iptvPlaylistSortMode,
         'iptvAutoUpdateMode': iptvAutoUpdateMode,
         'iptvMultiPlaylistIds': iptvMultiPlaylistIds,
         'iptvAutoSyncOnLogin': iptvAutoSyncOnLogin,
@@ -1212,6 +1214,8 @@ class FloxExtendedSettingsStore {
     collectionTabbedFolders = m['collectionTabbedFolders'] != false;
 
     iptvActivePlaylistId = (m['iptvActivePlaylistId'] ?? 'all').toString();
+    iptvPlaylistSortMode =
+        (m['iptvPlaylistSortMode'] ?? 'Custom / Pinned').toString();
     iptvAutoUpdateMode = (m['iptvAutoUpdateMode'] ?? 'active_only').toString();
     iptvMultiPlaylistIds = (m['iptvMultiPlaylistIds'] as List?)
             ?.map((e) => e.toString())

@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.80',
+      title: 'IPTV Playlist Primary Pinning & Consistent Sorting',
+      changes: [
+        'Added persistent isPrimary and sortOrder fields to IptvPlaylistSource synced via iptvPlaylists and _iptv_sources so primary playlists stay pinned at the top and custom ordering syncs across devices',
+        'Added uniform Custom / Pinned, A–Z, and Connected First sort toggle pills (#00D4FF / #06121E focus style) plus Pin Primary, Move Up, and Move Down controls across Settings and IPTV Playlists without breaking existing focus flow',
+        'Applied the exact same sorted order and Primary indicator in the Live TV profile switcher and default active Live TV selection',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.79',
       title: 'Live TV Display-Name Normalizer & Decluttered Provider Pills',
       changes: [

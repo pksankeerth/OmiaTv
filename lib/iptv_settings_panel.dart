@@ -679,14 +679,24 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
     saveFocus.dispose();
   }
 
-  Future<void> _movePlaylist(int index, int delta) async {
-    final list = FloxSettingsStore.iptvSources;
-    final target = index + delta;
-    if (target < 0 || target >= list.length) return;
-    final item = list.removeAt(index);
-    list.insert(target, item);
-    FloxSettingsStore.syncIptvConnectionSummary();
+  Future<void> _movePlaylist(IptvPlaylistSource src, int delta) async {
+    FloxExtendedSettingsStore.iptvPlaylistSortMode = 'Custom / Pinned';
+    FloxSettingsStore.moveIptvPlaylist(src.id, delta);
     await _saveSettings();
+    FloxSettingsStore.notifySyncChanged();
+  }
+
+  Future<void> _pinPlaylistAsPrimary(IptvPlaylistSource src) async {
+    FloxSettingsStore.pinIptvPlaylistAsPrimary(src.id);
+    await _saveSettings();
+    FloxSettingsStore.notifySyncChanged();
+    _showSnack('Pinned "${src.name}" as Primary');
+  }
+
+  Future<void> _setPlaylistSortMode(String mode) async {
+    FloxExtendedSettingsStore.iptvPlaylistSortMode = mode;
+    await _saveSettings();
+    FloxSettingsStore.notifySyncChanged();
   }
 
   Future<void> _deletePlaylist(IptvPlaylistSource src) async {
@@ -1555,7 +1565,9 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final sources = FloxSettingsStore.iptvSources;
+    final sources = FloxSettingsStore.sortedIptvSources(
+      sortMode: FloxExtendedSettingsStore.iptvPlaylistSortMode,
+    );
     final progress = FloxIptvIngestionStore.progressNotifier.value;
     final mdblistConnected =
         FloxSettingsStore.connectionById('mdblist').isConnected ||
@@ -1801,6 +1813,54 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
 
         // MANAGE PLAYLISTS
         _sectionLabel('Manage Playlists (${sources.length})'),
+        if (sources.length > 1) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final mode in FloxSettingsStore.iptvSortModes)
+                  FloxTvFocusable(
+                    borderRadius: BorderRadius.circular(9),
+                    onTap: () => _setPlaylistSortMode(mode),
+                    builder: (_, focused) {
+                      final selected =
+                          FloxExtendedSettingsStore.iptvPlaylistSortMode == mode;
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 11, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: focused
+                              ? kFloxTvFocusFill
+                              : (selected ? const Color(0xFF13293D) : _surface),
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(
+                            color: focused
+                                ? kFloxTvAccent
+                                : (selected ? _accent : Colors.white24),
+                            width: focused ? 2.0 : 1.2,
+                          ),
+                          boxShadow:
+                              focused ? kFloxTvDoubleRingShadows : null,
+                        ),
+                        child: Text(
+                          mode,
+                          style: TextStyle(
+                            color: focused
+                                ? kFloxTvInvertedText
+                                : (selected ? _accent : Colors.white70),
+                            fontSize: FloxTypography.subtitleSize,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ],
         _actionRow(
           icon: Icons.add_circle_outline_rounded,
           title: 'Add New Playlist (+)',
@@ -1859,6 +1919,26 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
                             ),
                           ),
                         ),
+                        if (src.isPrimary) ...[
+                          Container(
+                            margin: const EdgeInsets.only(right: 6),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: _emerald.withValues(alpha: 0.2),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: _emerald),
+                            ),
+                            child: const Text(
+                              'PRIMARY',
+                              style: TextStyle(
+                                color: _emerald,
+                                fontSize: FloxTypography.badgeSize,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                        ],
                         if (isActiveProfile) ...[
                           Container(
                             margin: const EdgeInsets.only(right: 6),
@@ -1919,6 +1999,12 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
                       spacing: 8,
                       runSpacing: 6,
                       children: [
+                        if (!src.isPrimary)
+                          _miniPlaylistBtn(
+                            'Pin Primary',
+                            Icons.push_pin_outlined,
+                            () => _pinPlaylistAsPrimary(src),
+                          ),
                         if (!isActiveProfile && src.isEnabled)
                           _miniPlaylistBtn(
                             'Set Active',
@@ -1946,13 +2032,13 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
                           _miniPlaylistBtn(
                             'Move Up',
                             Icons.arrow_upward_rounded,
-                            () => _movePlaylist(i, -1),
+                            () => _movePlaylist(src, -1),
                           ),
                         if (i < sources.length - 1)
                           _miniPlaylistBtn(
                             'Move Down',
                             Icons.arrow_downward_rounded,
-                            () => _movePlaylist(i, 1),
+                            () => _movePlaylist(src, 1),
                           ),
                         _miniPlaylistBtn(
                           src.isEnabled ? 'Enabled' : 'Disabled',

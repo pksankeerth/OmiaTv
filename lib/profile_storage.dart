@@ -886,6 +886,7 @@ class FloxProfileStorage {
       }
     }
     if (!omitEmpty || FloxSettingsStore.iptvSources.isNotEmpty) {
+      FloxSettingsStore.normalizeIptvSortOrders();
       final serializedSources =
           FloxSettingsStore.iptvSources.map((s) => s.toJson()).toList();
       // Single source of truth: iptvPlaylists (kept synced with _iptv_sources).
@@ -1021,6 +1022,7 @@ class FloxProfileStorage {
       }
     }
     if (incomingSources.isNotEmpty) {
+      final anyIncomingPrimary = incomingSources.any((s) => s.isPrimary);
       final merged = List<IptvPlaylistSource>.from(FloxSettingsStore.iptvSources);
       for (final inc in incomingSources) {
         final incUrl = inc.serverOrUrl.trim().toLowerCase();
@@ -1091,6 +1093,8 @@ class FloxProfileStorage {
             lastFullSyncAt: inc.lastFullSyncAt.isNotEmpty
                 ? inc.lastFullSyncAt
                 : existing.lastFullSyncAt,
+            isPrimary: anyIncomingPrimary ? inc.isPrimary : existing.isPrimary,
+            sortOrder: inc.sortOrder != 0 ? inc.sortOrder : existing.sortOrder,
           );
         } else {
           merged.add(inc);
@@ -1099,6 +1103,7 @@ class FloxProfileStorage {
       FloxSettingsStore.iptvSources
         ..clear()
         ..addAll(merged);
+      FloxSettingsStore.normalizeIptvSortOrders();
       FloxSettingsStore.syncIptvConnectionSummary();
       FloxIptvIngestionStore.hydrateFromSources(
         FloxSettingsStore.iptvSources,

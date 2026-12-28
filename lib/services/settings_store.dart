@@ -48,6 +48,8 @@ class IptvPlaylistSource {
   String lastError;
   bool initialSyncCompleted;
   String lastFullSyncAt;
+  bool isPrimary;
+  int sortOrder;
 
   IptvPlaylistSource({
     required this.id,
@@ -72,6 +74,8 @@ class IptvPlaylistSource {
     this.lastError = '',
     this.initialSyncCompleted = false,
     this.lastFullSyncAt = '',
+    this.isPrimary = false,
+    this.sortOrder = 0,
   });
 
   IptvPlaylistSource copyWith({
@@ -87,6 +91,8 @@ class IptvPlaylistSource {
     String? scopeLabel,
     bool? initialSyncCompleted,
     String? lastFullSyncAt,
+    bool? isPrimary,
+    int? sortOrder,
   }) {
     return IptvPlaylistSource(
       id: id,
@@ -111,6 +117,8 @@ class IptvPlaylistSource {
       lastError: lastError,
       initialSyncCompleted: initialSyncCompleted ?? this.initialSyncCompleted,
       lastFullSyncAt: lastFullSyncAt ?? this.lastFullSyncAt,
+      isPrimary: isPrimary ?? this.isPrimary,
+      sortOrder: sortOrder ?? this.sortOrder,
     );
   }
 
@@ -190,6 +198,8 @@ class IptvPlaylistSource {
         'lastError': lastError,
         'initialSyncCompleted': initialSyncCompleted,
         'lastFullSyncAt': lastFullSyncAt,
+        'isPrimary': isPrimary,
+        'sortOrder': sortOrder,
       };
 
   factory IptvPlaylistSource.fromJson(Map<String, dynamic> m) {
@@ -233,6 +243,8 @@ class IptvPlaylistSource {
       initialSyncCompleted: inferredCompleted,
       lastFullSyncAt:
           rawLastFullSyncAt.trim().isNotEmpty ? rawLastFullSyncAt : rawLastUpdatedAt,
+      isPrimary: m['isPrimary'] == true,
+      sortOrder: (m['sortOrder'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -440,6 +452,108 @@ class FloxSettingsStore {
     ),
   ];
 
+  static const List<String> iptvSortModes = [
+    'Custom / Pinned',
+    'A–Z',
+    'Connected First',
+  ];
+
+  static bool isIptvSourceConnected(IptvPlaylistSource s) {
+    return s.isEnabled &&
+        (s.serverStatus == 'Online' ||
+            s.tvCount > 0 ||
+            s.movieCount > 0 ||
+            s.seriesCount > 0 ||
+            s.initialSyncCompleted);
+  }
+
+  /// Returns IPTV playlists ordered consistently across Settings, IPTV
+  /// Playlists, and the Live TV switcher. Primary (`isPrimary == true`)
+  /// playlists are always pinned to the top.
+  static List<IptvPlaylistSource> sortedIptvSources({
+    List<IptvPlaylistSource>? sources,
+    String sortMode = 'Custom / Pinned',
+    bool enabledOnly = false,
+  }) {
+    final base = (sources ?? iptvSources)
+        .where((s) => !enabledOnly || (s.isEnabled && s.serverOrUrl.trim().isNotEmpty))
+        .toList();
+    final indexed = [
+      for (int i = 0; i < base.length; i++) (src: base[i], idx: i),
+    ];
+    indexed.sort((a, b) {
+      // Primary playlists are always pinned to the top.
+      if (a.src.isPrimary != b.src.isPrimary) {
+        return a.src.isPrimary ? -1 : 1;
+      }
+      if (sortMode == 'A–Z') {
+        final cmp = a.src.name.toLowerCase().compareTo(b.src.name.toLowerCase());
+        if (cmp != 0) return cmp;
+      } else if (sortMode == 'Connected First') {
+        final aConn = isIptvSourceConnected(a.src);
+        final bConn = isIptvSourceConnected(b.src);
+        if (aConn != bConn) return aConn ? -1 : 1;
+        if (a.src.isEnabled != b.src.isEnabled) {
+          return a.src.isEnabled ? -1 : 1;
+        }
+      }
+      final orderCmp = a.src.sortOrder.compareTo(b.src.sortOrder);
+      if (orderCmp != 0) return orderCmp;
+      final idxCmp = a.idx.compareTo(b.idx);
+      if (idxCmp != 0) return idxCmp;
+      return a.src.name.toLowerCase().compareTo(b.src.name.toLowerCase());
+    });
+    return [for (final item in indexed) item.src];
+  }
+
+  /// Re-indexes sequential `sortOrder` values while keeping `isPrimary` first.
+  static void normalizeIptvSortOrders() {
+    if (iptvSources.isEmpty) return;
+    final ordered = sortedIptvSources(sortMode: 'Custom / Pinned');
+    for (int i = 0; i < ordered.length; i++) {
+      ordered[i].sortOrder = i;
+    }
+    iptvSources
+      ..clear()
+      ..addAll(ordered);
+  }
+
+  /// Pins a single playlist as primary, moving it to index 0 and re-indexing.
+  static void pinIptvPlaylistAsPrimary(String playlistId) {
+    if (iptvSources.isEmpty) return;
+    for (final s in iptvSources) {
+      s.isPrimary = s.id == playlistId;
+    }
+    normalizeIptvSortOrders();
+    syncIptvConnectionSummary();
+  }
+
+  /// Moves a playlist up (`delta = -1`) or down (`delta = 1`) in Custom order,
+  /// preserving primary-first pinning, and re-indexes `sortOrder`.
+  static void moveIptvPlaylist(String playlistId, int delta) {
+    if (iptvSources.length < 2) return;
+    normalizeIptvSortOrders();
+    final idx = iptvSources.indexWhere((s) => s.id == playlistId);
+    if (idx < 0) return;
+    final target = idx + delta;
+    if (target < 0 || target >= iptvSources.length) return;
+    final item = iptvSources.removeAt(idx);
+    iptvSources.insert(target, item);
+    // Assign new sortOrder values BEFORE re-sorting so the swap sticks while
+    // keeping any `isPrimary` playlist pinned at the top.
+    for (int i = 0; i < iptvSources.length; i++) {
+      iptvSources[i].sortOrder = i;
+    }
+    final ordered = sortedIptvSources(sortMode: 'Custom / Pinned');
+    for (int i = 0; i < ordered.length; i++) {
+      ordered[i].sortOrder = i;
+    }
+    iptvSources
+      ..clear()
+      ..addAll(ordered);
+    syncIptvConnectionSummary();
+  }
+
   static void syncIptvConnectionSummary() {
     final iptvConn = connectionById('iptv');
     if (iptvSources.isEmpty) {
@@ -449,9 +563,10 @@ class FloxSettingsStore {
       }
       return;
     }
-    final primary = iptvSources.firstWhere(
+    final ordered = sortedIptvSources(sortMode: 'Custom / Pinned');
+    final primary = ordered.firstWhere(
       (s) => s.isEnabled && s.serverOrUrl.trim().isNotEmpty,
-      orElse: () => iptvSources.first,
+      orElse: () => ordered.first,
     );
     iptvConn.serverUrl = primary.resolvedPlaybackUrl;
     iptvConn.username = primary.username;

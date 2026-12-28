@@ -1088,9 +1088,10 @@ class FloxIptvDatabase {
   /// Resolves ONLY the single active/primary enabled profile for Live TV so
   /// idle backup usernames are never eagerly synced on startup or Live TV open.
   IptvPlaylistSource? resolveActiveLiveProfile() {
-    final enabled = FloxSettingsStore.iptvSources
-        .where((p) => p.isEnabled && p.serverOrUrl.trim().isNotEmpty)
-        .toList();
+    final enabled = FloxSettingsStore.sortedIptvSources(
+      sortMode: FloxExtendedSettingsStore.iptvPlaylistSortMode,
+      enabledOnly: true,
+    );
     if (enabled.isNotEmpty) {
       final activeId = FloxExtendedSettingsStore.iptvActivePlaylistId.trim();
       if (activeId.isNotEmpty && activeId != 'all') {

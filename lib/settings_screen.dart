@@ -5679,10 +5679,13 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
       macAddress: _macCtrl.text.trim(),
       customHeader: _headerCtrl.text.trim(),
       epgUrl: _epgCtrl.text.trim(),
+      isPrimary: FloxSettingsStore.iptvSources.isEmpty,
+      sortOrder: FloxSettingsStore.iptvSources.length,
     );
 
     setState(() {
       FloxSettingsStore.iptvSources.add(newSource);
+      FloxSettingsStore.normalizeIptvSortOrders();
       FloxSettingsStore.syncIptvConnectionSummary();
       FloxIptvIngestionService.resetSyncCooldown();
       _nameCtrl.clear();
@@ -5722,6 +5725,32 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _setSortMode(String mode) async {
+    setState(() {
+      FloxExtendedSettingsStore.iptvPlaylistSortMode = mode;
+    });
+    await FloxProfileStorage.saveExtendedSettings();
+    FloxSettingsStore.notifySyncChanged();
+  }
+
+  Future<void> _pinPlaylistAsPrimary(IptvPlaylistSource src) async {
+    setState(() {
+      FloxSettingsStore.pinIptvPlaylistAsPrimary(src.id);
+    });
+    await FloxProfileStorage.saveConnections();
+    FloxSettingsStore.notifySyncChanged();
+  }
+
+  Future<void> _movePlaylist(IptvPlaylistSource src, int delta) async {
+    setState(() {
+      FloxExtendedSettingsStore.iptvPlaylistSortMode = 'Custom / Pinned';
+      FloxSettingsStore.moveIptvPlaylist(src.id, delta);
+    });
+    await FloxProfileStorage.saveExtendedSettings();
+    await FloxProfileStorage.saveConnections();
+    FloxSettingsStore.notifySyncChanged();
   }
 
   void _prefillAnotherUsername(IptvPlaylistSource src) {
@@ -5855,7 +5884,9 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final sources = FloxSettingsStore.iptvSources;
+    final sources = FloxSettingsStore.sortedIptvSources(
+      sortMode: FloxExtendedSettingsStore.iptvPlaylistSortMode,
+    );
     final progress = FloxIptvIngestionStore.progressNotifier.value;
     final dispLive = FloxIptvIngestionStore.effectiveLiveCount;
     final dispVod = FloxIptvIngestionStore.effectiveVodCount;
@@ -5983,13 +6014,78 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         SizedBox(
-                          width: 250,
+                          width: 268,
                           child: FocusTraversalGroup(
                             policy: ReadingOrderTraversalPolicy(),
                             child: ListView(
                         children: [
-                          for (final src in sources)
-                            Container(
+                          if (sources.length > 1) ...[
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final mode
+                                      in FloxSettingsStore.iptvSortModes)
+                                    FloxTvFocusable(
+                                      borderRadius: BorderRadius.circular(8),
+                                      onTap: () => _setSortMode(mode),
+                                      builder: (_, focused) {
+                                        final selected =
+                                            FloxExtendedSettingsStore
+                                                    .iptvPlaylistSortMode ==
+                                                mode;
+                                        return Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 9,
+                                            vertical: 5,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: focused
+                                                ? kFloxTvFocusFill
+                                                : (selected
+                                                    ? const Color(0xFF13293D)
+                                                    : const Color(0xFF111520)),
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                            border: Border.all(
+                                              color: focused
+                                                  ? kFloxTvAccent
+                                                  : (selected
+                                                      ? const Color(0xFF00D4FF)
+                                                      : Colors.white24),
+                                              width: focused ? 2.0 : 1.0,
+                                            ),
+                                            boxShadow: focused
+                                                ? kFloxTvDoubleRingShadows
+                                                : null,
+                                          ),
+                                          child: Text(
+                                            mode,
+                                            style: TextStyle(
+                                              color: focused
+                                                  ? kFloxTvInvertedText
+                                                  : (selected
+                                                      ? const Color(0xFF00D4FF)
+                                                      : Colors.white70),
+                                              fontSize:
+                                                  FloxTypography.badgeSize,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                          for (int srcIdx = 0; srcIdx < sources.length; srcIdx++) ...[
+                            Builder(
+                              builder: (_) {
+                                final src = sources[srcIdx];
+                                return Container(
                               margin: const EdgeInsets.only(bottom: 8),
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 12,
@@ -5999,22 +6095,58 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
                                 color: const Color(0xFF111520),
                                 borderRadius: BorderRadius.circular(10),
                                 border: Border.all(
-                                  color: const Color(0xFF10B981)
-                                      .withValues(alpha: 0.35),
+                                  color: src.isPrimary
+                                      ? const Color(0xFF34D399)
+                                      : const Color(0xFF10B981)
+                                          .withValues(alpha: 0.35),
+                                  width: src.isPrimary ? 1.5 : 1.0,
                                 ),
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    src.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: FloxTypography.bodyTitleSize,
-                                      fontWeight: FontWeight.w700,
-                                    ),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          src.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize:
+                                                FloxTypography.bodyTitleSize,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                      if (src.isPrimary)
+                                        Container(
+                                          margin:
+                                              const EdgeInsets.only(left: 6),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF34D399)
+                                                .withValues(alpha: 0.18),
+                                            borderRadius:
+                                                BorderRadius.circular(5),
+                                            border: Border.all(
+                                              color: const Color(0xFF34D399),
+                                            ),
+                                          ),
+                                          child: const Text(
+                                            'PRIMARY',
+                                            style: TextStyle(
+                                              color: Color(0xFF34D399),
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w900,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
@@ -6046,6 +6178,163 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
                                     spacing: 6,
                                     runSpacing: 6,
                                     children: [
+                                      if (!src.isPrimary)
+                                        FloxTvFocusable(
+                                          borderRadius: BorderRadius.circular(8),
+                                          onTap: () =>
+                                              _pinPlaylistAsPrimary(src),
+                                          builder: (context, focused) =>
+                                              Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 6,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: focused
+                                                  ? kFloxTvFocusFill
+                                                  : const Color(0xFF142130),
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              border: Border.all(
+                                                color: focused
+                                                    ? kFloxTvAccent
+                                                    : Colors.white24,
+                                                width: focused ? 2.0 : 1.0,
+                                              ),
+                                              boxShadow: focused
+                                                  ? kFloxTvDoubleRingShadows
+                                                  : null,
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.push_pin_outlined,
+                                                  size: 12,
+                                                  color: focused
+                                                      ? kFloxTvInvertedText
+                                                      : const Color(0xFF34D399),
+                                                ),
+                                                const SizedBox(width: 4),
+                                                Text(
+                                                  'Pin Primary',
+                                                  style: TextStyle(
+                                                    color: focused
+                                                        ? kFloxTvInvertedText
+                                                        : Colors.white,
+                                                    fontSize: FloxTypography
+                                                        .subtitleSize,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      if (srcIdx > 0)
+                                        FloxTvFocusable(
+                                          borderRadius: BorderRadius.circular(8),
+                                          onTap: () => _movePlaylist(src, -1),
+                                          builder: (context, focused) =>
+                                              Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 6,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: focused
+                                                  ? kFloxTvFocusFill
+                                                  : const Color(0xFF142130),
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              border: Border.all(
+                                                color: focused
+                                                    ? kFloxTvAccent
+                                                    : Colors.white24,
+                                                width: focused ? 2.0 : 1.0,
+                                              ),
+                                              boxShadow: focused
+                                                  ? kFloxTvDoubleRingShadows
+                                                  : null,
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.arrow_upward_rounded,
+                                                  size: 12,
+                                                  color: focused
+                                                      ? kFloxTvInvertedText
+                                                      : Colors.white70,
+                                                ),
+                                                const SizedBox(width: 3),
+                                                Text(
+                                                  'Up',
+                                                  style: TextStyle(
+                                                    color: focused
+                                                        ? kFloxTvInvertedText
+                                                        : Colors.white,
+                                                    fontSize: FloxTypography
+                                                        .subtitleSize,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      if (srcIdx < sources.length - 1)
+                                        FloxTvFocusable(
+                                          borderRadius: BorderRadius.circular(8),
+                                          onTap: () => _movePlaylist(src, 1),
+                                          builder: (context, focused) =>
+                                              Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 6,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: focused
+                                                  ? kFloxTvFocusFill
+                                                  : const Color(0xFF142130),
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              border: Border.all(
+                                                color: focused
+                                                    ? kFloxTvAccent
+                                                    : Colors.white24,
+                                                width: focused ? 2.0 : 1.0,
+                                              ),
+                                              boxShadow: focused
+                                                  ? kFloxTvDoubleRingShadows
+                                                  : null,
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.arrow_downward_rounded,
+                                                  size: 12,
+                                                  color: focused
+                                                      ? kFloxTvInvertedText
+                                                      : Colors.white70,
+                                                ),
+                                                const SizedBox(width: 3),
+                                                Text(
+                                                  'Down',
+                                                  style: TextStyle(
+                                                    color: focused
+                                                        ? kFloxTvInvertedText
+                                                        : Colors.white,
+                                                    fontSize: FloxTypography
+                                                        .subtitleSize,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
                                       if (src.loginType ==
                                               IptvSourceLoginType.xtreamLogin ||
                                           src.username.trim().isNotEmpty)
@@ -6152,7 +6441,10 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
                                   ),
                                 ],
                               ),
+                            );
+                              },
                             ),
+                          ],
                         ],
                       ),
                           ),

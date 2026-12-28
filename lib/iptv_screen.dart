@@ -1261,9 +1261,10 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   /// IPTV profiles (including backup usernames sharing the same server) even
   /// before their channels are downloaded lazily.
   Future<void> _openProviderPicker() async {
-    final enabledSources = FloxSettingsStore.iptvSources
-        .where((s) => s.isEnabled && s.serverOrUrl.trim().isNotEmpty)
-        .toList();
+    final enabledSources = FloxSettingsStore.sortedIptvSources(
+      sortMode: FloxExtendedSettingsStore.iptvPlaylistSortMode,
+      enabledOnly: true,
+    );
     final countsByName = <String, int>{
       for (final p in _providers) p.providerName: p.count,
     };
@@ -1274,6 +1275,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
         final cachedCnt = countsByName[s.name] ?? 0;
         final userHint =
             s.username.trim().isNotEmpty ? 'User: ${s.username.trim()}' : s.loginTypeLabel;
+        final primaryTag = s.isPrimary ? 'Primary • ' : '';
         final isActive = _activeProfile?.id == s.id;
         options.add(
           FloxTvOption<String>(
@@ -1282,8 +1284,8 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                 ? '${s.name} (Active)${cachedCnt > 0 ? ' • $cachedCnt' : ''}'
                 : '${s.name}${cachedCnt > 0 ? ' • $cachedCnt' : ''}',
             subtitle: cachedCnt > 0
-                ? '$userHint • $cachedCnt cached channels'
-                : '$userHint • Loads categories on demand',
+                ? '$primaryTag$userHint • $cachedCnt cached channels'
+                : '$primaryTag$userHint • Loads categories on demand',
           ),
         );
       }
