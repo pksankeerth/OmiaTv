@@ -1530,8 +1530,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           return KeyEventResult.handled;
         }
         if (isArrowRight) {
-          final targetSide =
-              _selectedSidebarIndex.clamp(0, math.max(0, _sidebarCount - 1));
+          final targetSide = _selectedSidebarIndex
+              .clamp(0, math.max<int>(0, _sidebarCount - 1))
+              .toInt();
           setState(() {
             _zone = _BrowserZone.sidebar;
             _focusedSidebarIndex = targetSide;
@@ -1618,8 +1619,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           if (_focusedModeIndex > 0) {
             setState(() => _focusedModeIndex--);
           } else {
-            final targetSide =
-                _selectedSidebarIndex.clamp(0, math.max(0, _sidebarCount - 1));
+            final targetSide = _selectedSidebarIndex
+                .clamp(0, math.max<int>(0, _sidebarCount - 1))
+                .toInt();
             setState(() {
               _zone = _BrowserZone.sidebar;
               _focusedSidebarIndex = targetSide;
@@ -1709,7 +1711,8 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           if (isArrowLeft) {
             if (col == 0) {
               final targetSide = _selectedSidebarIndex
-                  .clamp(0, math.max(0, _sidebarCount - 1));
+                  .clamp(0, math.max<int>(0, _sidebarCount - 1))
+                  .toInt();
               setState(() {
                 _zone = _BrowserZone.sidebar;
                 _focusedSidebarIndex = targetSide;
@@ -1810,8 +1813,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         final col = idx % _gridColumns;
         if (isArrowLeft) {
           if (col == 0) {
-            final targetSide =
-                _selectedSidebarIndex.clamp(0, math.max(0, _sidebarCount - 1));
+            final targetSide = _selectedSidebarIndex
+                .clamp(0, math.max<int>(0, _sidebarCount - 1))
+                .toInt();
             setState(() {
               _zone = _BrowserZone.sidebar;
               _focusedSidebarIndex = targetSide;
