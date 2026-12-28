@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.68',
+      title: 'Fix: Restore Missing HINDI Category in IPTV VOD Language Accordion',
+      changes: [
+        'Normalized HINDI, BOLLYWOOD, and prefixed provider VOD categories (e.g., IN | HINDI, IND - HINDI, HINDI MOVIES, HINDI 4K) case-insensitively into the HINDI language-accordion group so they are never dropped or hidden',
+        'Protected multi-playlist VOD category merging so a Live TV-only playlist with empty VOD categories never hides or overwrites VOD categories from a Full Live TV + VOD playlist',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.67',
       title: 'Player Overlay Cleanup, Live Edge Recovery & VOD/Live Buffering Tuning',
       changes: [

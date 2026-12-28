@@ -147,11 +147,11 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     String raw,
   ) {
     var clean = raw.trim();
-    // Strip redundant leading "VOD |", "SRS |", "IN |" prefixes (including
-    // chained prefixes like "VOD | IN | ...") so sub-categories group cleanly
-    // under real language/region parent folders.
+    // Strip redundant leading "VOD |", "SRS |", "IN |", "IND -", "INDIA |"
+    // prefixes (including chained prefixes like "VOD | IN | ...") so
+    // sub-categories group cleanly under real language/region parent folders.
     final providerPrefixRx = RegExp(
-      r'^(?:VOD|SRS|IN)\s*(?:\||:|—|–|-|/)\s*',
+      r'^(?:VOD|SRS|IN|IND|INDIA)\s*(?:\||:|—|–|-|/)\s*',
       caseSensitive: false,
     );
     while (providerPrefixRx.hasMatch(clean)) {
@@ -197,6 +197,23 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         prefix: 'SOUTH INDIAN',
         subLabel: hasDelimiter ? '$langTitle • $sub' : langTitle,
         hasDelimiter: true,
+      );
+    }
+
+    final hindiOrBollywoodRx =
+        RegExp(r'^(?:HINDI|BOLLYWOOD)\b', caseSensitive: false);
+    final hindiWordRx =
+        RegExp(r'\b(?:HINDI|BOLLYWOOD)\b', caseSensitive: false);
+    if (upperPref == 'HINDI' ||
+        upperPref == 'BOLLYWOOD' ||
+        hindiOrBollywoodRx.hasMatch(clean) ||
+        (hasDelimiter && hindiWordRx.hasMatch(sub))) {
+      return (
+        prefix: 'HINDI',
+        subLabel: hasDelimiter && upperPref == 'HINDI' ? sub : clean,
+        hasDelimiter: hasDelimiter ||
+            upperPref != 'HINDI' ||
+            clean.toUpperCase() != 'HINDI',
       );
     }
 
@@ -402,8 +419,37 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         }
       }
     }
+    final dbGroups = results[0] as List<FloxGroupCount>;
+    final includeAdultLocked = !ParentalControlService.instance.isKidProfile;
+    final mergedGroups = List<FloxGroupCount>.from(dbGroups);
+    final seenGroupKeys = <String>{
+      for (final g in dbGroups) g.name.trim().toLowerCase(),
+    };
+    final storeCounts = <String, int>{};
+    final storeDisplay = <String, String>{};
+    for (final entry in FloxIptvIngestionStore.entries) {
+      if (entry.mediaKind != _kind) continue;
+      final rawGroup = entry.group.trim();
+      if (rawGroup.isEmpty) continue;
+      if (!includeAdultLocked &&
+          !ParentalControlService.instance.isAdultUnlocked &&
+          _isAdultCategory(rawGroup)) {
+        continue;
+      }
+      final key = rawGroup.toLowerCase();
+      storeDisplay.putIfAbsent(key, () => rawGroup);
+      storeCounts[key] = (storeCounts[key] ?? 0) + 1;
+    }
+    for (final key in storeCounts.keys) {
+      if (seenGroupKeys.add(key)) {
+        mergedGroups.add(
+          FloxGroupCount(name: storeDisplay[key]!, count: storeCounts[key]!),
+        );
+      }
+    }
+
     setState(() {
-      _groups = results[0] as List<FloxGroupCount>;
+      _groups = mergedGroups;
       _favoriteIds = results[1] as Set<String>;
       _movieTotalCount = movieRes.total;
       _seriesTotalCount = seriesRes.total;
