@@ -60,9 +60,6 @@ private class FloxAdaptiveLoadControl : LoadControl {
     private val liveControl = DefaultLoadControl.Builder()
         .setAllocator(sharedAllocator)
         .setBufferDurationsMs(
-    private val liveControl = DefaultLoadControl.Builder()
-        .setAllocator(sharedAllocator)
-        .setBufferDurationsMs(
             10_000,  // minBufferMs (lean live buffer close to live edge)
             30_000,  // maxBufferMs
             2_500,   // bufferForPlaybackMs
