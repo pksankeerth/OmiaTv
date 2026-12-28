@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.85',
+      title: 'Fix: Offline/Unavailable D-Pad Focus & Single-Line Telemetry Pills',
+      changes: [
+        'Made the Offline / Unavailable (N) section header fully D-pad navigable and toggleable with Select / Enter / GameButtonA, displaying ▸ / ▾ chevrons, crisp #00D4FF cyan focus fill with inverted #06121E text, and explicit Down/Up links between the last online channel row, header, and expanded offline rows',
+        'Unified channel telemetry pills (Previewing/Live, Pinned, quality, bitrate, provider, latency) onto a single non-wrapping horizontal row inside ExcludeFocus + SingleChildScrollView',
+        'Color-coded latency pills: green (< 500ms), amber (500–1200ms), and red (> 1200ms)',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.84',
       title: '3-Column Accordion VOD Hub & 4-Item IPTV Menu',
       changes: [

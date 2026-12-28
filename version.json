@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.84",
-  "build_number": "217",
-  "buildNumber": 217,
+  "version": "1.7.85",
+  "build_number": "218",
+  "buildNumber": 218,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.84+217/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.85+218/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.84+217: Consolidated IPTV sub-menu to 4 items (Live TV, VOD, Catchup, MultiView) and shipped the 3-column Accordion Category + Horizontal Poster-Row VOD Hub with Movies | Series toggle, PrimeReserve-only lazy Xtream caching, and strict D-pad Back focus restoration."
+  "notes": "v1.7.85+218: Made the Offline / Unavailable (N) header fully D-pad focusable and toggleable with deterministic Up/Down links, unified preview telemetry pills onto a single horizontal row, and color-coded latency (<500ms green, 500–1200ms amber, >1200ms red)."
 }
