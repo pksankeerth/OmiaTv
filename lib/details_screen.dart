@@ -4356,7 +4356,8 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                             child: Image.network(
                               st.logoUrl!,
                               fit: BoxFit.contain,
-                              filterQuality: FilterQuality.high,
+                              cacheHeight: 80,
+                              filterQuality: FilterQuality.medium,
                               webHtmlElementStrategy:
                                   WebHtmlElementStrategy.prefer,
                               errorBuilder: (_, __, ___) => Icon(
@@ -4474,8 +4475,10 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                               wp.logoUrl,
                               width: 42,
                               height: 42,
+                              cacheWidth: 84,
+                              cacheHeight: 84,
                               fit: BoxFit.cover,
-                              filterQuality: FilterQuality.high,
+                              filterQuality: FilterQuality.medium,
                               webHtmlElementStrategy:
                                   WebHtmlElementStrategy.prefer,
                               errorBuilder: (_, __, ___) => Container(
@@ -4753,7 +4756,8 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                             Image.network(
                               sim.backdropUrl,
                               fit: BoxFit.cover,
-                              filterQuality: FilterQuality.high,
+                              cacheWidth: 420,
+                              filterQuality: FilterQuality.medium,
                               webHtmlElementStrategy:
                                   WebHtmlElementStrategy.prefer,
                               errorBuilder: (_, __, ___) =>
@@ -5278,16 +5282,19 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
         children: [
           if (backdropUrl.isNotEmpty)
             Positioned.fill(
-              child: ImageFiltered(
-                imageFilter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-                child: Opacity(
-                  opacity: 0.24,
-                  child: Image.network(
-                    backdropUrl,
-                    fit: BoxFit.cover,
-                    filterQuality: FilterQuality.high,
-                    webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
-                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              child: RepaintBoundary(
+                child: ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                  child: Opacity(
+                    opacity: 0.24,
+                    child: Image.network(
+                      backdropUrl,
+                      fit: BoxFit.cover,
+                      cacheWidth: 640,
+                      filterQuality: FilterQuality.low,
+                      webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
+                      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                    ),
                   ),
                 ),
               ),
@@ -5368,11 +5375,13 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                         ),
                         if (backdropUrl.isNotEmpty)
                           Positioned.fill(
-                            child: FloxBannerArtwork(
-                              primaryUrl: backdropUrl,
-                              fit: BoxFit.cover,
-                              alignment: Alignment.topCenter,
-                              filterQuality: FilterQuality.high,
+                            child: RepaintBoundary(
+                              child: FloxBannerArtwork(
+                                primaryUrl: backdropUrl,
+                                fit: BoxFit.cover,
+                                alignment: Alignment.topCenter,
+                                filterQuality: FilterQuality.medium,
+                              ),
                             ),
                           ),
                         Positioned.fill(
@@ -5512,6 +5521,8 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                                           clearLogoUrl,
                                           alignment: Alignment.centerLeft,
                                           fit: BoxFit.contain,
+                                          cacheHeight: 152,
+                                          filterQuality: FilterQuality.medium,
                                           webHtmlElementStrategy:
                                               WebHtmlElementStrategy.prefer,
                                           errorBuilder: (_, __, ___) => Text(
@@ -6127,7 +6138,8 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                                           Image.network(
                                             ep.thumbnail,
                                             fit: BoxFit.cover,
-                                            filterQuality: FilterQuality.high,
+                                            cacheWidth: 480,
+                                            filterQuality: FilterQuality.medium,
                                             webHtmlElementStrategy:
                                                 WebHtmlElementStrategy.prefer,
                                             errorBuilder: (_, _, _) {
@@ -6140,8 +6152,9 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                                                 return Image.network(
                                                   orig,
                                                   fit: BoxFit.cover,
+                                                  cacheWidth: 480,
                                                   filterQuality:
-                                                      FilterQuality.high,
+                                                      FilterQuality.medium,
                                                   webHtmlElementStrategy:
                                                       WebHtmlElementStrategy
                                                           .prefer,
@@ -6420,25 +6433,27 @@ class _TvFocusableCardState extends State<_TvFocusableCard> {
       },
       child: GestureDetector(
         onTap: widget.onTap,
-        child: AnimatedScale(
-          scale: _focused ? 1.07 : 1.0,
-          duration: const Duration(milliseconds: 115),
-          curve: Curves.easeOutCubic,
-          child: widget.builder != null
-              ? widget.builder!(context, _focused)
-              : AnimatedContainer(
-                  duration: const Duration(milliseconds: 100),
-                  curve: Curves.easeOut,
-                  decoration: BoxDecoration(
-                    color: _focused ? focusFill : Colors.transparent,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: _focused ? accent : Colors.transparent,
-                      width: _focused ? 2.0 : 0.0,
+        child: RepaintBoundary(
+          child: AnimatedScale(
+            scale: _focused ? 1.07 : 1.0,
+            duration: const Duration(milliseconds: 115),
+            curve: Curves.easeOutCubic,
+            child: widget.builder != null
+                ? widget.builder!(context, _focused)
+                : AnimatedContainer(
+                    duration: const Duration(milliseconds: 100),
+                    curve: Curves.easeOut,
+                    decoration: BoxDecoration(
+                      color: _focused ? focusFill : Colors.transparent,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: _focused ? accent : Colors.transparent,
+                        width: _focused ? 2.0 : 0.0,
+                      ),
                     ),
+                    child: widget.child,
                   ),
-                  child: widget.child,
-                ),
+          ),
         ),
       ),
     );

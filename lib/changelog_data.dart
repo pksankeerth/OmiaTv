@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.72',
+      title: 'Perf: Faster Movie Details D-Pad & Non-Blocking Discover Tab',
+      changes: [
+        'Scoped Movie Details focus repaints with RepaintBoundary, lowered full-screen backdrop blur sigma (28 -> 10) with 640px decode bounds, and added cacheWidth/cacheHeight bounds to hero, studio, watch-provider, similar, and episode artwork',
+        'Deferred Discover initial catalog bootstrap until after the first frame renders, tightened poster decode cacheWidth bounds (200-380px), and ensured immediate D-pad focus readiness on tab switch',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.71',
       title: 'Fix: Fire TV D-Pad Focus to Installed & Remove Buttons in External Add-ons',
       changes: [

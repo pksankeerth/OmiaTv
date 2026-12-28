@@ -581,16 +581,20 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
         }
       }
     }
-    _bootstrap();
-    if (!widget.embeddedInExplore) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted &&
-            _firstFilterNode.context != null &&
-            _firstFilterNode.canRequestFocus) {
-          _firstFilterNode.requestFocus();
-        }
-      });
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_bootstrap());
+      if (!widget.embeddedInExplore &&
+          _firstFilterNode.context != null &&
+          _firstFilterNode.canRequestFocus) {
+        _firstFilterNode.requestFocus();
+      } else if (widget.embeddedInExplore &&
+          FocusManager.instance.primaryFocus == null &&
+          _firstFilterNode.context != null &&
+          _firstFilterNode.canRequestFocus) {
+        _firstFilterNode.requestFocus();
+      }
+    });
   }
 
   @override
@@ -2927,7 +2931,7 @@ class _FloxDiscoverScreenState extends State<FloxDiscoverScreen>
             final cardWidth = gridInnerWidth / cols;
             final dpr = MediaQuery.devicePixelRatioOf(context);
             final posterCacheWidth =
-                (cardWidth * dpr).round().clamp(240, 520);
+                (cardWidth * dpr).round().clamp(200, 380);
 
             return CustomScrollView(
               controller: _mainScrollCtrl,
