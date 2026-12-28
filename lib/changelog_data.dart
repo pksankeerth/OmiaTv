@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.81',
+      title: 'Fix: Lazy Live TV Counts, Fullscreen Back Focus & Menu Exit',
+      changes: [
+        'Fixed misleading Live TV: 0 summary counts in IPTV Settings and Live TV header when Xtream lazy categories are loaded, showing cached channel counts and category counts / on-demand status instead',
+        'Fixed fullscreen Live TV Back focus restoration by clearing _isFullscreenPushed on return and focusing the last-focused or zapped channel row (falling back to the first visible channel or category pill)',
+        'Enforced strict Back navigation so Back always returns to the previous screen/layer and never exits the app, and added an explicit Exit App control at the bottom of the main Menu with confirmation dialog',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.80',
       title: 'IPTV Playlist Primary Pinning & Consistent Sorting',
       changes: [

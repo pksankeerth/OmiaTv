@@ -317,6 +317,8 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   // Active selection & preview
   IptvChannelEntry? _focusedChannel;
   IptvChannelEntry? _previewChannel;
+  String? _lastFocusedChannelId;
+  final Map<String, FocusNode> _channelRowFocusNodes = {};
   bool _isFullscreenPushed = false;
   bool _previewClosing = false;
   bool _previewMuted = false;
@@ -463,6 +465,10 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     _homeMenuBackFocus.dispose();
     _searchFocusNode.dispose();
     _firstChannelFocus.dispose();
+    for (final node in _channelRowFocusNodes.values) {
+      node.dispose();
+    }
+    _channelRowFocusNodes.clear();
     _providersChipFocus.dispose();
     _allChannelsChipFocus.dispose();
     _favoritesChipFocus.dispose();
@@ -1057,6 +1063,8 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     await _player.safeStopAndRelease();
     if (!mounted) return;
 
+    _lastFocusedChannelId = ch.id;
+    final restoreChannelId = ch.id;
     _isFullscreenPushed = true;
     final queueUrls = [for (final c in _channels) c.streamUrl];
     final queueIds = [for (final c in _channels) c.id];
@@ -1084,6 +1092,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
           onChannelIndexChanged: (nextIdx) {
             if (nextIdx >= 0 && nextIdx < _channels.length && mounted) {
               final switched = _channels[nextIdx];
+              _lastFocusedChannelId = switched.id;
               setState(() {
                 _previewChannel = switched;
                 _focusedChannel = switched;
@@ -1093,9 +1102,62 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
         ),
       ),
     );
+    final targetChannelId = _previewChannel?.id ??
+        _focusedChannel?.id ??
+        _lastFocusedChannelId ??
+        restoreChannelId;
+    _isFullscreenPushed = false;
     _lastFullscreenReturnedAt = DateTime.now();
     await _stopAndBlankPlayback();
+    if (mounted) {
+      _restoreFocusAfterFullscreen(targetChannelId);
+    }
     await Future<void>.delayed(const Duration(milliseconds: 300));
+  }
+
+  FocusNode _focusNodeForChannel(int idx, String channelId) {
+    if (idx == 0) return _firstChannelFocus;
+    return _channelRowFocusNodes.putIfAbsent(
+      channelId,
+      () => FocusNode(debugLabel: 'flox_live_ch_$channelId'),
+    );
+  }
+
+  void _restoreFocusAfterFullscreen(String? targetChannelId) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _isExiting) return;
+      if (targetChannelId != null && targetChannelId.isNotEmpty) {
+        final idx = _channels.indexWhere((c) => c.id == targetChannelId);
+        if (idx >= 0) {
+          final node = idx == 0
+              ? _firstChannelFocus
+              : _channelRowFocusNodes[targetChannelId];
+          if (node != null && node.context != null && node.canRequestFocus) {
+            node.requestFocus();
+            Scrollable.ensureVisible(
+              node.context!,
+              alignment: 0.45,
+              duration: const Duration(milliseconds: 120),
+              curve: Curves.easeOut,
+            );
+            return;
+          }
+        }
+      }
+      if (_focusNodeSafe(_firstChannelFocus)) {
+        if (_firstChannelFocus.context != null) {
+          Scrollable.ensureVisible(
+            _firstChannelFocus.context!,
+            alignment: 0.0,
+            duration: const Duration(milliseconds: 120),
+            curve: Curves.easeOut,
+          );
+        }
+        return;
+      }
+      if (_focusNodeSafe(_categoryChipFocus)) return;
+      _focusNodeSafe(_menuButtonFocus);
+    });
   }
 
   Future<void> _openMultiview() async {
@@ -1221,6 +1283,23 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       return '$grp • $_selectedCountry';
     }
     return grp;
+  }
+
+  String get _activeCategoryHeadingLabel {
+    if (_totalChannels == 0 &&
+        _lazyCategories.isNotEmpty &&
+        !_loadingLazyCategory &&
+        _searchQuery.isEmpty &&
+        !_favoritesOnly &&
+        !_sportsOnly) {
+      final cachedSum =
+          _lazyCategories.fold<int>(0, (sum, c) => sum + c.count);
+      if (cachedSum > 0) {
+        return '$_activeCategoryHeading ($cachedSum cached • ${_lazyCategories.length} categories)';
+      }
+      return '$_activeCategoryHeading (${_lazyCategories.length} categories • Loaded on demand)';
+    }
+    return '$_activeCategoryHeading ($_totalChannels)';
   }
 
   @override
@@ -1558,7 +1637,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  '$_activeCategoryHeading ($_totalChannels)',
+                  _activeCategoryHeadingLabel,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -2068,7 +2147,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
               displayName: displayName,
               showProviderPill: showProviderPill,
               resolvedLogoUrl: resolvedLogo,
-              focusNode: idx == 0 ? _firstChannelFocus : null,
+              focusNode: _focusNodeForChannel(idx, ch.id),
               isPreviewing: _previewChannel != null &&
                   (_previewChannel!.id == ch.id ||
                       (_previewChannel!.streamUrl.isNotEmpty &&
@@ -2076,6 +2155,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
               isFavorite: _favoriteIds.contains(ch.id),
               onLeftArrow: () => _focusNodeSafe(_categoryChipFocus),
               onFocusGained: () {
+                _lastFocusedChannelId = ch.id;
                 if (_focusedChannel?.id != ch.id) {
                   setState(() => _focusedChannel = ch);
                 }

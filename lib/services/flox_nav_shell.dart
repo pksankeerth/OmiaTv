@@ -95,9 +95,6 @@ class FloxNavShell extends ChangeNotifier {
   VoidCallback? _activeFocusFirstItem;
 
   FocusNode? _savedFocusNode;
-  DateTime? _lastBackAt;
-  int _backStreak = 0;
-  bool _openedMenuViaBack = false;
   bool _isExitDialogOpen = false;
   bool get isExitDialogOpen => _isExitDialogOpen;
   DateTime? _exitDialogOpenedAt;
@@ -194,11 +191,7 @@ class FloxNavShell extends ChangeNotifier {
     }
   }
 
-  void resetBackStreak() {
-    _backStreak = 0;
-    _lastBackAt = null;
-    _openedMenuViaBack = false;
-  }
+  void resetBackStreak() {}
 
   /// Pops any pushed sub-routes (e.g. stale Movie Details or Settings screens)
   /// back to the root `FloxHomeScreen` shell route.
@@ -265,7 +258,6 @@ class FloxNavShell extends ChangeNotifier {
     final nav = navigatorKey?.currentState ?? Navigator.of(context, rootNavigator: true);
     _savedFocusNode = returnFocusNode ?? FocusManager.instance.primaryFocus;
     _isMenuOpen = true;
-    _openedMenuViaBack = fromBackKey;
     notifyListeners();
     pulseBottomHint();
 
@@ -295,7 +287,6 @@ class FloxNavShell extends ChangeNotifier {
       ).whenComplete(() {
         final wasOpen = _isMenuOpen;
         _isMenuOpen = false;
-        _openedMenuViaBack = false;
         notifyListeners();
         if (wasOpen) {
           _restoreSavedFocus();
@@ -307,7 +298,6 @@ class FloxNavShell extends ChangeNotifier {
   void closeMenuDrawer({bool restoreFocus = true}) {
     if (!_isMenuOpen) return;
     _isMenuOpen = false;
-    _openedMenuViaBack = false;
     final nav = navigatorKey?.currentState;
     if (nav != null && nav.canPop()) {
       nav.pop();
@@ -339,87 +329,27 @@ class FloxNavShell extends ChangeNotifier {
     });
   }
 
-  /// Standardized 1x / 2x / 3x Back handler for top-level screens and open drawer.
+  /// Strict Back handler: always returns to the immediate previous layer or
+  /// opens the Menu Drawer; never exits the app on Back.
   void handleTopLevelBack(BuildContext context) {
     if (_isExitDialogOpen || _isExitingApp || isExitDialogWithinDebounce) {
       return;
     }
     if (FloxTvBackCoordinator.dispatchTopHandler()) {
-      resetBackStreak();
       return;
     }
     if (FloxTvBackCoordinator.tryDismissActiveTextInput(context)) {
-      resetBackStreak();
       return;
     }
 
-    final now = DateTime.now();
-    if (_lastBackAt == null ||
-        now.difference(_lastBackAt!) > const Duration(seconds: 2)) {
-      _backStreak = 0;
-    }
-    _lastBackAt = now;
-    _backStreak++;
-
-    void showBackToast(String message) {
-      final navCtx = navigatorKey?.currentContext ?? context;
-      final messenger = ScaffoldMessenger.maybeOf(navCtx);
-      if (messenger == null) return;
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            duration: const Duration(milliseconds: 1800),
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: const Color(0xFF0E131F),
-            content: Text(
-              message,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        );
-    }
-
     if (_isMenuOpen) {
-      if (_backStreak >= 3) {
-        _backStreak = 0;
-        ScaffoldMessenger.maybeOf(navigatorKey?.currentContext ?? context)
-            ?.hideCurrentSnackBar();
-        unawaited(showExitConfirmation(context));
-        return;
-      }
-      if (_backStreak == 2 && _openedMenuViaBack) {
-        // User pressed Back twice rapidly to reach menu; wait for 3rd press to exit.
-        showBackToast('Press Back once more to exit');
-        return;
-      }
-      // 1x Back inside menu returns directly to the saved poster/screen.
+      // Back inside menu returns directly to the saved screen/item.
       closeMenuDrawer(restoreFocus: true);
       return;
     }
 
     // Top-level screen (menu closed):
-    if (_backStreak >= 3) {
-      _backStreak = 0;
-      ScaffoldMessenger.maybeOf(navigatorKey?.currentContext ?? context)
-          ?.hideCurrentSnackBar();
-      unawaited(showExitConfirmation(context));
-      return;
-    }
-
-    if (_backStreak == 2) {
-      showBackToast('Press Back once more to exit');
-      openMenuDrawer(context, fromBackKey: true);
-      return;
-    }
-
-    showBackToast('Press Back 2 more times to exit');
-
-    // 1x Back: jump to 1st item on screen, or open Left Menu Drawer if already on 1st item.
+    // Back jumps to 1st item on screen, or opens the Menu Drawer if already on 1st item.
     final atFirst = _activeIsAtFirstItem?.call() ?? false;
     if (atFirst) {
       openMenuDrawer(context, fromBackKey: true);
@@ -853,13 +783,13 @@ class _FloxBottomHintBarState extends State<FloxBottomHintBar> {
               : 'Back: Exit Player  •  OK / Up / Down: Controls  •  Left / Right: Seek';
         } else if (shell.isMenuOpen) {
           hintText =
-              'OK: Open Screen  •  Right / Back: Return to Poster  •  3× Back: Exit';
+              'OK: Open Screen  •  Right / Back: Return to Screen  •  Exit: Bottom of Menu';
         } else if (shell.isSubScreen) {
           hintText =
-              'Back: Previous Screen  •  ☰ / 2× Back: Menu  •  OK: Select';
+              'Back: Previous Screen  •  ☰: Menu  •  OK: Select';
         } else {
           hintText =
-              'Back: First Item  •  2× Back: Menu  •  3× Back: Exit  •  OK: Select';
+              'Back: First Item / Menu  •  OK: Select  •  Exit: Menu → Exit App';
         }
 
         return ExcludeFocus(
@@ -1182,10 +1112,12 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
   late final List<FocusNode> _itemNodes;
   late final Map<int, List<FocusNode>> _flyoutNodesByParent;
   final FocusNode _profileNode = FocusNode(debugLabel: 'global_drawer_profile');
+  final FocusNode _exitAppNode = FocusNode(debugLabel: 'global_drawer_exit_app');
   late int _focusedIndex;
   int? _openFlyoutParentIndex;
   int _focusedFlyoutIndex = 0;
   bool _profileFocused = false;
+  bool _exitAppFocused = false;
   FloxProfile? _profile;
   Timer? _clockTimer;
 
@@ -1231,6 +1163,7 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
       }
     }
     _profileNode.dispose();
+    _exitAppNode.dispose();
     super.dispose();
   }
 
@@ -1246,6 +1179,7 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
     if (flyoutNodes == null || flyoutNodes.isEmpty) return;
     setState(() {
       _profileFocused = false;
+      _exitAppFocused = false;
       _focusedIndex = parentIndex;
       _openFlyoutParentIndex = parentIndex;
       _focusedFlyoutIndex = 0;
@@ -1263,6 +1197,7 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
       _openFlyoutParentIndex = null;
       _focusedFlyoutIndex = 0;
       _profileFocused = false;
+      _exitAppFocused = false;
       _focusedIndex = parentIndex;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1299,6 +1234,28 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
           parentTitle: spec.title,
         );
       }
+    }
+    if (_exitAppFocused) {
+      return const AuroraPreviewSpec(
+        title: 'Exit App',
+        pillSubtitle: 'Close OmiaTV Cleanly',
+        heroIcon: Icons.power_settings_new_rounded,
+        ctaLabel: 'Press OK to Exit →',
+        highlights: [
+          AuroraPreviewHighlight(
+            Icons.stop_circle_outlined,
+            'Stops active Live TV and media playback cleanly',
+          ),
+          AuroraPreviewHighlight(
+            Icons.cleaning_services_outlined,
+            'Clears temporary playback cache before closing',
+          ),
+          AuroraPreviewHighlight(
+            Icons.arrow_back_rounded,
+            'Press Back anytime to return instead of exiting',
+          ),
+        ],
+      );
     }
     if (_profileFocused) {
       return const AuroraPreviewSpec(
@@ -1532,6 +1489,7 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
     final isSelected = selectedMenu == index;
     final isFlyoutParentOpen = _openFlyoutParentIndex == index;
     final isFocused = !_profileFocused &&
+        !_exitAppFocused &&
         _openFlyoutParentIndex == null &&
         _focusedIndex == index;
     final isHighlighted = isFocused || isFlyoutParentOpen;
@@ -1565,6 +1523,7 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
           if (hasFocus && mounted) {
             setState(() {
               _profileFocused = false;
+              _exitAppFocused = false;
               _focusedIndex = index;
             });
             final ctx = node.context;
@@ -1590,11 +1549,15 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
               final next = index + 1;
               setState(() {
                 _profileFocused = false;
+                _exitAppFocused = false;
                 _focusedIndex = next;
               });
               _requestFocusSafe(_itemNodes[next]);
             } else {
-              setState(() => _profileFocused = true);
+              setState(() {
+                _profileFocused = true;
+                _exitAppFocused = false;
+              });
               _requestFocusSafe(_profileNode);
             }
             return KeyEventResult.handled;
@@ -1604,6 +1567,7 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
                 kFloxMenuEntries.length;
             setState(() {
               _profileFocused = false;
+              _exitAppFocused = false;
               _focusedIndex = prev;
             });
             _requestFocusSafe(_itemNodes[prev]);
@@ -1842,7 +1806,10 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
                 focusNode: _profileNode,
                 onFocusChange: (hasFocus) {
                   if (hasFocus && mounted) {
-                    setState(() => _profileFocused = true);
+                    setState(() {
+                      _profileFocused = true;
+                      _exitAppFocused = false;
+                    });
                   }
                 },
                 onKeyEvent: (_, event) {
@@ -1853,9 +1820,18 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
                     final last = kFloxMenuEntries.length - 1;
                     setState(() {
                       _profileFocused = false;
+                      _exitAppFocused = false;
                       _focusedIndex = last;
                     });
                     _requestFocusSafe(_itemNodes[last]);
+                    return KeyEventResult.handled;
+                  }
+                  if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                    setState(() {
+                      _profileFocused = false;
+                      _exitAppFocused = true;
+                    });
+                    _requestFocusSafe(_exitAppNode);
                     return KeyEventResult.handled;
                   }
                   if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
@@ -1979,6 +1955,111 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
                           color: _profileFocused
                               ? kFloxTvInvertedText
                               : Colors.white54,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 5),
+              Focus(
+                focusNode: _exitAppNode,
+                onFocusChange: (hasFocus) {
+                  if (hasFocus && mounted) {
+                    setState(() {
+                      _profileFocused = false;
+                      _exitAppFocused = true;
+                    });
+                  }
+                },
+                onKeyEvent: (_, event) {
+                  if (event is! KeyDownEvent) {
+                    return KeyEventResult.ignored;
+                  }
+                  if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                    setState(() {
+                      _exitAppFocused = false;
+                      _profileFocused = true;
+                    });
+                    _requestFocusSafe(_profileNode);
+                    return KeyEventResult.handled;
+                  }
+                  if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                    setState(() {
+                      _exitAppFocused = false;
+                      _profileFocused = false;
+                      _focusedIndex = 0;
+                    });
+                    _requestFocusSafe(_itemNodes[0]);
+                    return KeyEventResult.handled;
+                  }
+                  if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+                    FloxNavShell.instance.closeMenuDrawer(
+                      restoreFocus: true,
+                    );
+                    return KeyEventResult.handled;
+                  }
+                  if (isTvSelectKey(event.logicalKey)) {
+                    unawaited(
+                      FloxNavShell.instance.showExitConfirmation(context),
+                    );
+                    return KeyEventResult.handled;
+                  }
+                  return KeyEventResult.ignored;
+                },
+                child: GestureDetector(
+                  onTap: () {
+                    unawaited(
+                      FloxNavShell.instance.showExitConfirmation(context),
+                    );
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 90),
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7.5,
+                    ),
+                    decoration: BoxDecoration(
+                      gradient: _exitAppFocused ? kTvFocusGradient : null,
+                      color: _exitAppFocused
+                          ? kFloxTvFocusFill
+                          : const Color(0xFF2A1219).withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(
+                        color: _exitAppFocused
+                            ? kFloxTvAccent
+                            : const Color(0xFFF87171).withValues(alpha: 0.35),
+                        width: _exitAppFocused ? 1.5 : 1.0,
+                      ),
+                      boxShadow:
+                          _exitAppFocused ? kFloxTvDoubleRingShadows : null,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.power_settings_new_rounded,
+                          size: 17,
+                          color: _exitAppFocused
+                              ? kFloxTvInvertedText
+                              : const Color(0xFFFCA5A5),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Exit App',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: _exitAppFocused
+                                  ? kFloxTvInvertedText
+                                  : const Color(0xFFFECACA),
+                              fontWeight: _exitAppFocused
+                                  ? FontWeight.w800
+                                  : FontWeight.w700,
+                              fontSize: FloxTypography.bodyTitleSize,
+                            ),
+                          ),
                         ),
                       ],
                     ),

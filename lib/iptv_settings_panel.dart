@@ -120,6 +120,50 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
     if (mounted) setState(() {});
   }
 
+  Future<({int vodCats, int liveCats, int cachedLiveChannels})>
+      _loadIptvSummaryCounts(List<IptvPlaylistSource> enabledSources) async {
+    int vodCats = 0;
+    try {
+      final res = await Future.wait([
+        FloxIptvDatabase.instance.queryVodGroups('movie'),
+        FloxIptvDatabase.instance.queryVodGroups('series'),
+      ]);
+      vodCats = res[0].length + res[1].length;
+    } catch (_) {}
+
+    int liveCats = 0;
+    int cachedLiveChannels = 0;
+    try {
+      final seenKeys = <String>{};
+      final uniqueSources = <IptvPlaylistSource>[];
+      for (final src in enabledSources) {
+        final key = FloxIptvDatabase.stablePlaylistCacheKey(src);
+        if (seenKeys.add(key)) {
+          uniqueSources.add(src);
+        }
+      }
+      final catLists = await Future.wait(
+        uniqueSources.map(
+          (src) => FloxIptvDatabase.instance.getCachedLiveCategories(src).catchError(
+                (_) => const <({String id, String name, int count})>[],
+              ),
+        ),
+      );
+      for (final list in catLists) {
+        liveCats += list.length;
+        for (final c in list) {
+          cachedLiveChannels += c.count;
+        }
+      }
+    } catch (_) {}
+
+    return (
+      vodCats: vodCats,
+      liveCats: liveCats,
+      cachedLiveChannels: cachedLiveChannels,
+    );
+  }
+
   Future<void> _saveSettings() async {
     FloxExtendedSettingsStore.notifyChanged();
     await FloxProfileStorage.saveExtendedSettings();
@@ -1681,17 +1725,31 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      FutureBuilder<int>(
-                        future: Future.wait([
-                          FloxIptvDatabase.instance.queryVodGroups('movie'),
-                          FloxIptvDatabase.instance.queryVodGroups('series'),
-                        ]).then((res) => res[0].length + res[1].length),
+                      FutureBuilder<
+                          ({int vodCats, int liveCats, int cachedLiveChannels})>(
+                        future: _loadIptvSummaryCounts(enabledSources),
                         builder: (_, snap) {
-                          final catPart = snap.hasData
-                              ? 'Categories: ${snap.data}  •  '
+                          final data = snap.data;
+                          final vodCats = data?.vodCats ?? 0;
+                          final liveCats = data?.liveCats ?? 0;
+                          final cachedLive = data?.cachedLiveChannels ?? 0;
+                          final isLazyLive = dispLive == 0 && liveCats > 0;
+                          final totalCats = vodCats + liveCats;
+                          final catPart = snap.hasData && totalCats > 0
+                              ? 'Categories: $totalCats  •  '
                               : '';
+                          final liveLabel = dispLive > 0
+                              ? '$dispLive'
+                              : (isLazyLive
+                                  ? (cachedLive > 0
+                                      ? '$cachedLive cached ($liveCats cat)'
+                                      : 'Loaded on demand ($liveCats cat)')
+                                  : (snap.connectionState ==
+                                          ConnectionState.waiting
+                                      ? '…'
+                                      : '$dispLive'));
                           return Text(
-                            '${catPart}Live TV: $dispLive  •  Movies: $dispVod  •  Series: $dispSeries  •  Programs: $dispProg',
+                            '${catPart}Live TV: $liveLabel  •  Movies: $dispVod  •  Series: $dispSeries  •  Programs: $dispProg',
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: FloxTypography.bodyTitleSize,

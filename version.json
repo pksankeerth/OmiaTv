@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.80",
-  "build_number": "213",
-  "buildNumber": 213,
+  "version": "1.7.81",
+  "build_number": "214",
+  "buildNumber": 214,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.80+213/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.81+214/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.80+213: Added persistent isPrimary pinning and sortOrder across iptvPlaylists/_iptv_sources, D-pad friendly Custom / Pinned, A–Z, and Connected First sorting with Pin Primary / Up / Down controls, and matching 1:1 ordering in the Live TV profile switcher."
+  "notes": "v1.7.81+214: Fixed misleading Live TV: 0 counts for lazy Xtream categories, fixed fullscreen Live TV Back focus restoration, enforced Back never exits the app, and added an explicit Exit App item at the bottom of the main Menu."
 }

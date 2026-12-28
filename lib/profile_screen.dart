@@ -929,7 +929,6 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
   bool _isSelecting = false;
   String? _pressedProfileId;
   bool manageView = false;
-  DateTime? _lastProfileBackPress;
 
   final FocusNode _deckFocusNode = FocusNode(debugLabel: 'profile_deck');
   final FocusNode _addProfileFocusNode = FocusNode(debugLabel: 'add_profile_pill');
@@ -983,7 +982,6 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
     if (!mounted) return;
     if (manageView) {
       setState(() => manageView = false);
-      _lastProfileBackPress = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (profiles.isNotEmpty) {
           _focusNodeSafe(_deckFocusNode);
@@ -993,14 +991,10 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
       });
       return;
     }
-    final now = DateTime.now();
-    if (_lastProfileBackPress != null &&
-        now.difference(_lastProfileBackPress!) <= const Duration(seconds: 2)) {
-      _lastProfileBackPress = null;
-      SystemNavigator.pop();
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
       return;
     }
-    _lastProfileBackPress = now;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -1008,7 +1002,7 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
           duration: Duration(seconds: 2),
           backgroundColor: Color(0xFF1E293B),
           content: Text(
-            'Press Back again to exit OmiaTV',
+            'Select a profile to continue • Exit from Menu → Exit App',
             style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
           ),
         ),
