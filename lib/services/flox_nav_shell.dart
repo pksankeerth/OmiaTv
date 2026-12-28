@@ -32,8 +32,7 @@ enum FloxSubmenuTarget {
   ottIndian,
   ottGlobal,
   iptvLive,
-  iptvMovies,
-  iptvSeries,
+  iptvVod,
   iptvCatchup,
   iptvMultiView,
   watchlistSaved,
@@ -1060,14 +1059,9 @@ const Map<int, ({String title, List<_FloxSubmenuItem> items})>
         target: FloxSubmenuTarget.iptvLive,
       ),
       _FloxSubmenuItem(
-        label: 'Movies (VOD)',
-        icon: Icons.movie_outlined,
-        target: FloxSubmenuTarget.iptvMovies,
-      ),
-      _FloxSubmenuItem(
-        label: 'Series (VOD)',
+        label: 'VOD',
         icon: Icons.video_library_rounded,
-        target: FloxSubmenuTarget.iptvSeries,
+        target: FloxSubmenuTarget.iptvVod,
       ),
       _FloxSubmenuItem(
         label: 'Catchup',

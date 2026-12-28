@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.84',
+      title: '3-Column Accordion VOD Hub & 4-Item IPTV Menu',
+      changes: [
+        'Consolidated the IPTV navigation flyout sub-menu to strictly 4 items: Live TV, VOD, Catchup, and MultiView (removing separate Movies (VOD) and Series (VOD) entries)',
+        'Redesigned VOD as a 3-column hub with a slim action rail, collapsible language/region category accordion (All, ENGLISH, HINDI, URDU, PUNJABI, BENGALI, MARATHI, GUJARATI, KANNADA, MALAYALAM, TELUGU, TAMIL, SINHALA, Other) featuring expand/collapse chevrons and circular sub-category count pills, and stacked horizontal poster rows with a top Movies | Series toggle pill',
+        'Locked lazy VOD/Series fetching exclusively to the primary/pinned PrimeReserve profile with instant local category hydration, SQLite v7 + disk caching keyed by playlistId + kind + categoryId, throttled on-demand row fetches, and strict D-pad Back focus restoration',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.83',
       title: 'Fix: Exclude Dummy Separator Channels From Lists & Counts',
       changes: [

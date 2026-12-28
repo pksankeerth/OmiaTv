@@ -956,7 +956,7 @@ class FloxIptvDatabase {
   static final FloxIptvDatabase instance = FloxIptvDatabase._();
 
   static const String _dbName = 'flox_iptv.db';
-  static const int _dbVersion = 6;
+  static const int _dbVersion = 7;
   static const int _batchChunkSize = 2000;
   static const int _vodHarvestChunkSize = 750;
   static const String _vodHarvestCacheKey = 'flox_vod_harvest_cache_v1';
@@ -984,6 +984,8 @@ class FloxIptvDatabase {
   final List<Map<String, Object?>> _memSportsFixtures = [];
   final Map<String, List<({String id, String name, int count})>>
       _memXtreamCategories = {};
+  final Map<String, List<({String id, String name, int count})>>
+      _memXtreamVodCategories = {};
   final Map<String, FloxVodSeriesDetails> _seriesInfoCache = {};
   final Map<String, FloxVodMovieDetails> _movieInfoCache = {};
   Future<({int liveCount, int vodCount, int seriesCount, int epgCount, String? error})>?
@@ -1208,6 +1210,52 @@ class FloxIptvDatabase {
         username: iptvConn.username.trim(),
         password: iptvConn.password.trim(),
         isEnabled: true,
+      );
+    }
+    return null;
+  }
+
+  /// Resolves exclusively the primary/pinned **PrimeReserve** Xtream profile
+  /// for lazy VOD/Series loading so idle backup usernames are never contacted
+  /// by the VOD hub.
+  IptvPlaylistSource? resolvePrimeReserveVodProfile() {
+    final enabled = FloxSettingsStore.sortedIptvSources(
+      sortMode: 'Custom / Pinned',
+      enabledOnly: true,
+    ).where(isXtreamSource).toList();
+    if (enabled.isNotEmpty) {
+      bool isPrimeReserveName(IptvPlaylistSource s) {
+        final norm =
+            s.name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+        return norm.contains('primereserve');
+      }
+
+      final primaryPrime = enabled
+          .where((s) => s.isPrimary && isPrimeReserveName(s))
+          .firstOrNull;
+      if (primaryPrime != null) return primaryPrime;
+
+      final namedPrime = enabled.where(isPrimeReserveName).firstOrNull;
+      if (namedPrime != null) return namedPrime;
+
+      final pinnedPrimary = enabled.where((s) => s.isPrimary).firstOrNull;
+      if (pinnedPrimary != null) return pinnedPrimary;
+
+      return enabled.first;
+    }
+    final iptvConn = FloxSettingsStore.connectionById('iptv');
+    if (iptvConn.serverUrl.trim().isNotEmpty &&
+        iptvConn.username.trim().isNotEmpty &&
+        iptvConn.password.trim().isNotEmpty) {
+      return IptvPlaylistSource(
+        id: 'iptv_default',
+        loginType: IptvSourceLoginType.xtreamLogin,
+        name: 'IPTV Portal',
+        serverOrUrl: iptvConn.serverUrl.trim(),
+        username: iptvConn.username.trim(),
+        password: iptvConn.password.trim(),
+        isEnabled: true,
+        isPrimary: true,
       );
     }
     return null;
@@ -1516,6 +1564,7 @@ class FloxIptvDatabase {
             'CREATE INDEX idx_history_parent ON watch_history (parent_id, season_num, episode_num)');
         await _createV2Tables(db);
         await _createV6Tables(db);
+        await _createV7Tables(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -1533,7 +1582,29 @@ class FloxIptvDatabase {
         if (oldVersion < 6) {
           await _createV6Tables(db);
         }
+        if (oldVersion < 7) {
+          await _createV7Tables(db);
+        }
       },
+    );
+  }
+
+  Future<void> _createV7Tables(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS xtream_vod_categories (
+        playlist_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        category_id TEXT NOT NULL,
+        category_name TEXT NOT NULL,
+        source_name TEXT NOT NULL,
+        sort_index INTEGER NOT NULL DEFAULT 0,
+        item_count INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (playlist_id, kind, category_id)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_xt_vod_cats_pl ON xtream_vod_categories (playlist_id, kind, sort_index)',
     );
   }
 
@@ -1984,6 +2055,491 @@ class FloxIptvDatabase {
     } catch (e) {
       return (
         channels: existing,
+        error: 'Load error: $e',
+        usedStaleCache: existing.isNotEmpty,
+      );
+    }
+  }
+
+  /// Reads cached Xtream VOD/Series categories immediately from SQLite or
+  /// persistent disk cache keyed by `kind + playlistId`.
+  Future<List<({String id, String name, int count})>> getCachedVodCategories(
+    IptvPlaylistSource src, {
+    required String kind,
+  }) async {
+    final normKind = kind == 'series' ? 'series' : 'movie';
+    final playlistKey = stablePlaylistCacheKey(src);
+    final memKey = '${normKind}__$playlistKey';
+    final db = await _getDb();
+    if (db != null) {
+      try {
+        final rows = await db.query(
+          'xtream_vod_categories',
+          where: 'playlist_id = ? AND kind = ?',
+          whereArgs: [playlistKey, normKind],
+          orderBy: 'sort_index ASC',
+        );
+        if (rows.isNotEmpty) {
+          final list = rows
+              .map((r) => (
+                    id: (r['category_id'] ?? '').toString(),
+                    name: (r['category_name'] ?? '').toString(),
+                    count: (r['item_count'] as num?)?.toInt() ?? 0,
+                  ))
+              .where((c) => c.id.isNotEmpty && c.name.isNotEmpty)
+              .toList();
+          if (list.isNotEmpty) {
+            _memXtreamVodCategories[memKey] = List.of(list);
+            return list;
+          }
+        }
+      } catch (_) {}
+    } else {
+      final mem = _memXtreamVodCategories[memKey];
+      if (mem != null && mem.isNotEmpty) {
+        return List.of(mem);
+      }
+    }
+
+    // Persistent disk cache fallback (keyed by kind + stable playlistId).
+    try {
+      final cached =
+          await flox_io.loadPlaylistJsonCache('vodcats_${normKind}_$playlistKey');
+      final rawCats = cached?['categories'];
+      if (rawCats is List && rawCats.isNotEmpty) {
+        final parsed = <({String id, String name, int count})>[];
+        for (final item in rawCats) {
+          if (item is Map) {
+            final cid = (item['id'] ?? '').toString().trim();
+            final cname = (item['name'] ?? '').toString().trim();
+            final cnt = (item['count'] as num?)?.toInt() ?? 0;
+            if (cid.isNotEmpty && cname.isNotEmpty) {
+              parsed.add((id: cid, name: cname, count: cnt));
+            }
+          }
+        }
+        if (parsed.isNotEmpty) {
+          await _persistVodCategories(src, normKind, playlistKey, parsed);
+          return parsed;
+        }
+      }
+    } catch (_) {}
+
+    return const <({String id, String name, int count})>[];
+  }
+
+  Future<void> _persistVodCategories(
+    IptvPlaylistSource src,
+    String normKind,
+    String playlistKey,
+    List<({String id, String name, int count})> categories,
+  ) async {
+    if (categories.isEmpty) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    _memXtreamVodCategories['${normKind}__$playlistKey'] = List.of(categories);
+    final db = await _getDb();
+    if (db != null) {
+      try {
+        await db.transaction((txn) async {
+          await txn.delete(
+            'xtream_vod_categories',
+            where: 'playlist_id = ? AND kind = ?',
+            whereArgs: [playlistKey, normKind],
+          );
+          final batch = txn.batch();
+          for (int i = 0; i < categories.length; i++) {
+            final c = categories[i];
+            batch.insert(
+              'xtream_vod_categories',
+              {
+                'playlist_id': playlistKey,
+                'kind': normKind,
+                'category_id': c.id,
+                'category_name': c.name,
+                'source_name': src.name,
+                'sort_index': i,
+                'item_count': c.count,
+                'updated_at': nowMs,
+              },
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+          await batch.commit(noResult: true);
+        });
+      } catch (_) {}
+    }
+    unawaited(
+      flox_io.savePlaylistJsonCache('vodcats_${normKind}_$playlistKey', {
+        'playlistId': playlistKey,
+        'kind': normKind,
+        'sourceName': src.name,
+        'updatedAtMs': nowMs,
+        'categories': [
+          for (final c in categories)
+            {'id': c.id, 'name': c.name, 'count': c.count},
+        ],
+      }),
+    );
+  }
+
+  /// Active-profile lazy refresh for `get_vod_categories` or
+  /// `get_series_categories` only (never downloads full stream lists).
+  /// Never overwrites a non-empty local cache with an empty or failed response.
+  Future<({
+    List<({String id, String name, int count})> categories,
+    String? error,
+    bool usedStaleCache,
+  })> refreshVodCategoriesLazy(
+    IptvPlaylistSource src, {
+    required String kind,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final normKind = kind == 'series' ? 'series' : 'movie';
+    final existing = await getCachedVodCategories(src, kind: normKind);
+    final creds = _resolveSingleXtreamCreds(src);
+    if (creds == null) {
+      return (
+        categories: existing,
+        error: 'Not an Xtream profile',
+        usedStaleCache: existing.isNotEmpty,
+      );
+    }
+    final action =
+        normKind == 'series' ? 'get_series_categories' : 'get_vod_categories';
+    final playlistKey = stablePlaylistCacheKey(src);
+    try {
+      final res = await FloxIptvIngestionService.resilientGet(
+        '${creds.base}/player_api.php?username=${creds.encUser}&password=${creds.encPass}&action=$action',
+        customHeader: src.customHeader,
+        useStreamHeaders: true,
+        timeout: timeout,
+      ).timeout(timeout);
+      if (!FloxIptvIngestionService.isValidJsonResponse(res)) {
+        final err = FloxIptvIngestionService.describeHttpError(res);
+        return (
+          categories: existing,
+          error: err,
+          usedStaleCache: existing.isNotEmpty,
+        );
+      }
+      final list = FloxIptvIngestionService.decodeJsonListStatic(res.bodyBytes);
+      final existingCounts = {for (final c in existing) c.id: c.count};
+      final parsed = <({String id, String name, int count})>[];
+      for (final item in list) {
+        if (item is Map) {
+          final cid = (item['category_id'] ?? '').toString().trim();
+          final cname = (item['category_name'] ?? '').toString().trim();
+          if (cid.isNotEmpty && cname.isNotEmpty) {
+            parsed.add((
+              id: cid,
+              name: cname,
+              count: existingCounts[cid] ?? 0,
+            ));
+          }
+        }
+      }
+      if (parsed.isEmpty) {
+        return (
+          categories: existing,
+          error: existing.isNotEmpty
+              ? 'Server returned 0 categories — keeping cached list'
+              : 'No categories returned by server',
+          usedStaleCache: existing.isNotEmpty,
+        );
+      }
+      await _persistVodCategories(src, normKind, playlistKey, parsed);
+      src.serverStatus = 'Online';
+      FloxIptvIngestionStore.serverStatus = 'Online';
+      return (categories: parsed, error: null, usedStaleCache: false);
+    } on TimeoutException {
+      return (
+        categories: existing,
+        error: 'Timed out refreshing categories',
+        usedStaleCache: existing.isNotEmpty,
+      );
+    } catch (e) {
+      return (
+        categories: existing,
+        error: 'Refresh error: $e',
+        usedStaleCache: existing.isNotEmpty,
+      );
+    }
+  }
+
+  Future<void> _replaceProviderVodCategoryRows({
+    required String kind,
+    required String sourceName,
+    required String groupLower,
+    required List<Map<String, Object?>> rows,
+  }) async {
+    if (rows.isEmpty) return;
+    final table = kind == 'series' ? 'vod_series' : 'vod_movies';
+    final db = await _getDb();
+    if (db == null) {
+      final target = kind == 'series' ? _memSeries : _memMovies;
+      target.removeWhere((r) =>
+          (r['source_name'] ?? '').toString() == sourceName &&
+          (r['group_lower'] ?? '').toString() == groupLower);
+      target.addAll(rows);
+      return;
+    }
+    await db.transaction((txn) async {
+      await txn.delete(
+        table,
+        where: 'source_name = ? AND group_lower = ?',
+        whereArgs: [sourceName, groupLower],
+      );
+      final batch = txn.batch();
+      for (final row in rows) {
+        batch.insert(
+          table,
+          row,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
+  /// Hydrates cached VOD/Series items for one `(playlistId, kind, categoryId)`
+  /// from SQLite or persistent disk cache.
+  Future<List<FloxVodItem>> getCachedVodCategoryItems(
+    IptvPlaylistSource src, {
+    required String kind,
+    required String categoryId,
+    required String categoryName,
+    String sortBy = 'recent',
+    int limit = 250,
+  }) async {
+    final normKind = kind == 'series' ? 'series' : 'movie';
+    final existing = await queryVodItems(
+      kind: normKind,
+      group: categoryName,
+      sourceName: src.name,
+      sortBy: sortBy,
+      limit: limit,
+      offset: 0,
+    );
+    if (existing.items.isNotEmpty) {
+      return existing.items;
+    }
+
+    final playlistKey = stablePlaylistCacheKey(src);
+    final safeCat =
+        categoryId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    try {
+      final cached = await flox_io
+          .loadPlaylistJsonCache('vod_${normKind}_${playlistKey}__$safeCat');
+      final rawRows = cached?['rows'];
+      if (rawRows is List && rawRows.isNotEmpty) {
+        final rows = rawRows
+            .whereType<Map>()
+            .map((m) => Map<String, Object?>.from(m))
+            .toList();
+        if (rows.isNotEmpty) {
+          await _replaceProviderVodCategoryRows(
+            kind: normKind,
+            sourceName: src.name,
+            groupLower: categoryName.trim().toLowerCase(),
+            rows: rows,
+          );
+          final hydrated = await queryVodItems(
+            kind: normKind,
+            group: categoryName,
+            sourceName: src.name,
+            sortBy: sortBy,
+            limit: limit,
+            offset: 0,
+          );
+          return hydrated.items;
+        }
+      }
+    } catch (_) {}
+    return const <FloxVodItem>[];
+  }
+
+  /// Lazy on-demand fetch for `get_vod_streams&category_id=<id>` or
+  /// `get_series&category_id=<id>` scoped exclusively to [src] and one
+  /// category, cached locally by `playlistId + kind + categoryId`.
+  Future<({
+    List<FloxVodItem> items,
+    int totalCount,
+    String? error,
+    bool usedStaleCache,
+  })> fetchVodCategoryItemsLazy(
+    IptvPlaylistSource src, {
+    required String kind,
+    required String categoryId,
+    required String categoryName,
+    bool force = false,
+    String sortBy = 'recent',
+    int limit = 250,
+    Duration timeout = const Duration(seconds: 25),
+  }) async {
+    final normKind = kind == 'series' ? 'series' : 'movie';
+    final existing = await getCachedVodCategoryItems(
+      src,
+      kind: normKind,
+      categoryId: categoryId,
+      categoryName: categoryName,
+      sortBy: sortBy,
+      limit: limit,
+    );
+    if (!force && existing.isNotEmpty) {
+      return (
+        items: existing,
+        totalCount: existing.length,
+        error: null,
+        usedStaleCache: false,
+      );
+    }
+
+    final creds = _resolveSingleXtreamCreds(src);
+    if (creds == null) {
+      return (
+        items: existing,
+        totalCount: existing.length,
+        error: 'Not an Xtream profile',
+        usedStaleCache: existing.isNotEmpty,
+      );
+    }
+
+    final action = normKind == 'series' ? 'get_series' : 'get_vod_streams';
+    final playlistKey = stablePlaylistCacheKey(src);
+    final safeCat =
+        categoryId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    final encCat = Uri.encodeComponent(categoryId.trim());
+
+    try {
+      final res = await FloxIptvIngestionService.resilientGet(
+        '${creds.base}/player_api.php?username=${creds.encUser}&password=${creds.encPass}&action=$action&category_id=$encCat',
+        customHeader: src.customHeader,
+        useStreamHeaders: true,
+        timeout: timeout,
+      ).timeout(timeout);
+      if (!FloxIptvIngestionService.isValidJsonResponse(res)) {
+        final err = FloxIptvIngestionService.describeHttpError(res);
+        return (
+          items: existing,
+          totalCount: existing.length,
+          error: err,
+          usedStaleCache: existing.isNotEmpty,
+        );
+      }
+
+      final rows = normKind == 'series'
+          ? await compute(_parseXtreamSeriesSqlRowsIsolate, <String, Object>{
+              'bytes': res.bodyBytes,
+              'catMap': <String, String>{
+                categoryId.trim(): categoryName.trim(),
+              },
+              'sourceLabel': src.name,
+              'base': creds.base,
+              'username': creds.user,
+              'password': creds.pass,
+              'customHeader': src.customHeader,
+              'startOrder': 0,
+            })
+          : await compute(_parseXtreamVodSqlRowsIsolate, <String, Object>{
+              'bytes': res.bodyBytes,
+              'catMap': <String, String>{
+                categoryId.trim(): categoryName.trim(),
+              },
+              'sourceLabel': src.name,
+              'base': creds.base,
+              'pathUser': creds.encUser,
+              'pathPass': creds.encPass,
+              'username': creds.user,
+              'password': creds.pass,
+              'customHeader': src.customHeader,
+              'startOrder': 0,
+            });
+
+      if (rows.isEmpty) {
+        return (
+          items: existing,
+          totalCount: existing.length,
+          error: existing.isNotEmpty
+              ? 'Server returned 0 items — keeping cached list'
+              : 'No titles found in $categoryName',
+          usedStaleCache: existing.isNotEmpty,
+        );
+      }
+
+      await _replaceProviderVodCategoryRows(
+        kind: normKind,
+        sourceName: src.name,
+        groupLower: categoryName.trim().toLowerCase(),
+        rows: rows,
+      );
+
+      final db = await _getDb();
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (db != null) {
+        try {
+          await db.update(
+            'xtream_vod_categories',
+            {'item_count': rows.length, 'updated_at': nowMs},
+            where: 'playlist_id = ? AND kind = ? AND category_id = ?',
+            whereArgs: [playlistKey, normKind, categoryId.trim()],
+          );
+        } catch (_) {}
+      } else {
+        final memKey = '${normKind}__$playlistKey';
+        final list = _memXtreamVodCategories[memKey];
+        if (list != null) {
+          for (int i = 0; i < list.length; i++) {
+            if (list[i].id == categoryId.trim()) {
+              list[i] = (
+                id: list[i].id,
+                name: list[i].name,
+                count: rows.length,
+              );
+              break;
+            }
+          }
+        }
+      }
+
+      unawaited(
+        flox_io.savePlaylistJsonCache(
+          'vod_${normKind}_${playlistKey}__$safeCat',
+          {
+            'playlistId': playlistKey,
+            'kind': normKind,
+            'categoryId': categoryId.trim(),
+            'categoryName': categoryName.trim(),
+            'updatedAtMs': nowMs,
+            'rows': rows,
+          },
+        ),
+      );
+
+      final refreshed = await queryVodItems(
+        kind: normKind,
+        group: categoryName,
+        sourceName: src.name,
+        sortBy: sortBy,
+        limit: limit,
+        offset: 0,
+      );
+      return (
+        items: refreshed.items,
+        totalCount: rows.length,
+        error: null,
+        usedStaleCache: false,
+      );
+    } on TimeoutException {
+      return (
+        items: existing,
+        totalCount: existing.length,
+        error: 'Timed out loading $categoryName',
+        usedStaleCache: existing.isNotEmpty,
+      );
+    } catch (e) {
+      return (
+        items: existing,
+        totalCount: existing.length,
         error: 'Load error: $e',
         usedStaleCache: existing.isNotEmpty,
       );
@@ -4101,8 +4657,10 @@ class FloxIptvDatabase {
   Future<List<FloxGroupCount>> queryVodGroups(
     String kind, {
     bool includeAdultLocked = false,
+    String sourceName = '',
   }) async {
     final table = kind == 'series' ? 'vod_series' : 'vod_movies';
+    final normSource = sourceName.trim().toLowerCase();
     final db = await _getDb();
     if (db == null) {
       final src = kind == 'series' ? _memSeries : _memMovies;
@@ -4112,6 +4670,11 @@ class FloxIptvDatabase {
       final firstOrd = <String, int>{};
       for (final r in src) {
         if (((r['is_hidden'] as num?)?.toInt() ?? 0) == 1) continue;
+        if (normSource.isNotEmpty &&
+            (r['source_name'] ?? '').toString().trim().toLowerCase() !=
+                normSource) {
+          continue;
+        }
         final g = (r['group_name'] ?? 'VOD').toString();
         final gl = g.toLowerCase();
         disp[gl] = g;
@@ -4141,13 +4704,17 @@ class FloxIptvDatabase {
       return groups;
     }
 
+    final whereClause = normSource.isNotEmpty
+        ? 'WHERE is_hidden = 0 AND LOWER(source_name) = ?'
+        : 'WHERE is_hidden = 0';
+    final queryArgs = normSource.isNotEmpty ? [normSource] : const <Object?>[];
     final rows = await db.rawQuery('''
       SELECT group_name, COUNT(*) AS cnt, MIN(cat_order) AS cat_ord, MIN(sort_index) AS first_order
       FROM $table
-      WHERE is_hidden = 0
+      $whereClause
       GROUP BY group_lower
       ORDER BY cat_ord ASC, first_order ASC, cnt DESC
-    ''');
+    ''', queryArgs);
     final groups = rows
         .map((r) => FloxGroupCount(
               name: (r['group_name'] ?? 'VOD').toString(),

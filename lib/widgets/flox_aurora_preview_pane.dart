@@ -312,43 +312,23 @@ AuroraPreviewSpec auroraPreviewForSubmenu({
           ),
         ],
       ),
-    FloxSubmenuTarget.iptvMovies => const AuroraPreviewSpec(
-        title: 'Movies (VOD)',
-        pillSubtitle: 'On-Demand Cinema',
-        heroIcon: Icons.movie_outlined,
+    FloxSubmenuTarget.iptvVod => const AuroraPreviewSpec(
+        title: 'VOD',
+        pillSubtitle: 'Movies & Series',
+        heroIcon: Icons.video_library_rounded,
         metricsKind: 'iptv_vod',
         highlights: [
           AuroraPreviewHighlight(
             Icons.folder_copy_outlined,
-            'Browse all IPTV movie categories & collections',
+            'Collapsible language & region accordion categories',
           ),
-          AuroraPreviewHighlight(
-            Icons.search_rounded,
-            'Instant sidebar search & recently-added sorting',
-          ),
-          AuroraPreviewHighlight(
-            Icons.hd_rounded,
-            'Direct stream playback with subtitle & audio options',
-          ),
-        ],
-      ),
-    FloxSubmenuTarget.iptvSeries => const AuroraPreviewSpec(
-        title: 'Series (VOD)',
-        pillSubtitle: 'Seasons & Episodes',
-        heroIcon: Icons.video_library_rounded,
-        metricsKind: 'iptv_series',
-        highlights: [
           AuroraPreviewHighlight(
             Icons.view_carousel_outlined,
-            'Full season & episode browser for IPTV shows',
+            'Stacked horizontal poster rows with Movies / Series toggle',
           ),
           AuroraPreviewHighlight(
-            Icons.play_arrow_rounded,
-            'Auto-next episode continuity & resume tracking',
-          ),
-          AuroraPreviewHighlight(
-            Icons.sort_rounded,
-            'Filter by category, search & release order',
+            Icons.bolt_rounded,
+            'Instant cached hydration with on-demand category loading',
           ),
         ],
       ),
@@ -701,7 +681,8 @@ class FloxAuroraPreviewPane extends StatelessWidget {
         if ((kind == 'iptv_all' || kind == 'iptv_vod') && vod > 0) {
           chips.add(_metricChip('Movies', '$vod'));
         }
-        if ((kind == 'iptv_all' || kind == 'iptv_series') && series > 0) {
+        if ((kind == 'iptv_all' || kind == 'iptv_vod' || kind == 'iptv_series') &&
+            series > 0) {
           chips.add(_metricChip('Series', '$series'));
         }
         if (chips.isEmpty) return const SizedBox.shrink();

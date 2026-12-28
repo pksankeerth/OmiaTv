@@ -3,11 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'flox_typography.dart';
-import 'iptv_ingestion.dart';
 import 'iptv_service.dart';
-import 'profile_storage.dart';
 import 'services/content_rating_service.dart';
-import 'services/flox_nav_shell.dart';
 import 'services/media_taxonomy.dart';
 import 'services/parental_control_service.dart';
 import 'settings_screen.dart';
@@ -19,11 +16,14 @@ import 'widgets/flox_quick_filter_chips.dart';
 
 export 'vod_details_screen.dart';
 
-enum _BrowserZone { filters, sidebar, grid }
+enum _BrowserZone { rail, sidebar, modeToggle, filters, grid }
 
-/// OmiaTV Provider VOD Browser (`Movies` / `Series`), powered by indexed SQLite
-/// queries, a Discovery-style top filter bar (defaulting to `Recently added`),
-/// a focused-title synopsis strip, and a 5-column poster grid.
+/// OmiaTV 3-Column VOD Hub (`Movies` | `Series`):
+/// - Column 1: Slim action icon rail (Back, Search, All, Recent, Favorites, Hidden, Refresh)
+/// - Column 2: Collapsible language/region category accordion (`v` chevron + sub-category count pill)
+/// - Column 3: Compact `Movies` | `Series` toggle pill, filter bar, synopsis banner,
+///   and stacked horizontal poster rows (with lazy per-category Xtream hydration locked
+///   exclusively to the primary/pinned PrimeReserve profile).
 class FloxVodScreen extends StatefulWidget {
   final String initialKind; // 'movie' | 'series'
   final VoidCallback? onBack;
@@ -39,18 +39,34 @@ class FloxVodScreen extends StatefulWidget {
 }
 
 class _FloxVodScreenState extends State<FloxVodScreen> {
-  static const Color _accentCyan = Color(0xFF00E5FF);
+  static const Color _accentCyan = kFloxTvAccent;
   static const Color _accentPink = Color(0xFFFF4D8D);
-  static const Color _bgDark = Color(0xFF090D16);
-  static const Color _railDark = Color(0xFF0E1422);
+  static const Color _bgDark = Color(0xFF060B14);
+  static const Color _navRailDark = Color(0xFF09101E);
+  static const Color _accordionDark = Color(0xFF0C1424);
 
   static const int _gridColumns = 5;
-  static const double _sidebarRowHeight = 50.0;
-  static const double _categoriesHeaderHeight = 26.0;
+  static const double _sidebarRowHeight = 46.0;
+  static const double _carouselRowHeight = 272.0;
+  static const int _railItemCount = 7; // Back, Search, All, Recent, Fav, Hidden, Refresh
+  static const int _filterChipCountBase = 9; // Sort, Genre, Year, Score, Lang, Reset, Ratings, Text, Refresh
+  static const int _maxConcurrentLazyFetches = 3;
 
-  bool get _hasBackToAllChip =>
-      _selectedGroup != 'All' || _filterMode != 'all';
-  int get _activeFilterChipCount => _hasBackToAllChip ? 12 : 11;
+  static const List<String> _languageGroupOrder = [
+    'ENGLISH',
+    'HINDI',
+    'URDU',
+    'PUNJABI',
+    'BENGALI',
+    'MARATHI',
+    'GUJARATI',
+    'KANNADA',
+    'MALAYALAM',
+    'TELUGU',
+    'TAMIL',
+    'SINHALA',
+    'Other',
+  ];
 
   static const List<({String id, String label})> _sortOptions = [
     (id: 'recent', label: 'Recently added'),
@@ -77,10 +93,18 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   static const List<String> _languageOptions = [
     'All',
     'English',
-    'Spanish',
     'Hindi',
+    'Urdu',
+    'Punjabi',
+    'Bengali',
+    'Marathi',
+    'Gujarati',
+    'Kannada',
+    'Malayalam',
     'Telugu',
     'Tamil',
+    'Sinhala',
+    'Spanish',
     'Korean',
     'Japanese',
     'French',
@@ -89,8 +113,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
 
   late String _kind; // 'movie' | 'series'
   String _filterMode = 'all'; // 'all' | 'recent' | 'favorites' | 'hidden'
-  String _selectedGroup = 'All';
-  String _sortBy = 'recent'; // Default: Recently added / New
+  String _selectedGroup = 'All'; // 'All' | '__GROUP__:<LANG>' | '<exact category name>'
+  bool _expandGridView = false; // true when user taps 'View All →' on a category row
+  String _sortBy = 'recent';
   String _selectedGenre = 'All';
   String _selectedYear = 'All';
   double _minRating = 0.0;
@@ -98,11 +123,31 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   String _searchQuery = '';
   bool _showSearchBar = false;
 
-  // Deterministic Zone + Index focus state machine — land on top-most category row ("All")
+  // PrimeReserve-only lazy Xtream state
+  IptvPlaylistSource? _primeProfile;
+  String _activeSourceName = '';
+  final Map<String, String> _categoryIdByName = {};
+  final Map<String, int> _itemCountByCategory = {};
+  bool _isRefreshingCategories = false;
+  String _statusText = 'Loading cache...';
+
+  // Lazy per-category fetch queue (max 3 concurrent so single-connection IPTV stays happy)
+  int _activeLazyFetches = 0;
+  final List<({FloxGroupCount cat, int seq, bool force})> _lazyQueue = [];
+  final Set<String> _carouselLoading = <String>{};
+  final Set<String> _carouselQueued = <String>{};
+  final Set<String> _carouselFailed = <String>{};
+  final Map<String, String> _carouselErrors = {};
+  final Map<String, List<FloxVodItem>> _carouselItemsCache = {};
+  final Map<int, ScrollController> _carouselRowScrolls = {};
+
+  // Deterministic D-pad Focus Zone + Index state machine — top-first landing on "All"
   _BrowserZone _zone = _BrowserZone.sidebar;
+  int _focusedRailIndex = 2; // 2 = All
+  int _selectedSidebarIndex = 0; // 0 = All
+  int _focusedSidebarIndex = 0;
+  int _focusedModeIndex = 0; // 0 = Movies, 1 = Series
   int _focusedFilterIndex = 0;
-  int _selectedSidebarIndex = 1; // 0 = Search, 1 = All, 2 = Recent, 3 = Fav, 4 = Hidden, 5+ = Categories
-  int _focusedSidebarIndex = 1;
   int _focusedGridIndex = 0;
   int _focusedCarouselRow = 0;
   int _focusedCarouselCol = 0;
@@ -111,18 +156,14 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   int _loadSeq = 0;
 
   List<FloxGroupCount> _groups = const [];
-  List<_VodSidebarEntry> _sidebarEntries = const [];
-  final Set<String> _expandedPrefixes = <String>{};
-  final Map<String, List<FloxVodItem>> _carouselItemsCache = {};
-  final Set<String> _carouselLoading = <String>{};
-  final Map<int, ScrollController> _carouselRowScrolls = {};
+  List<_VodAccordionEntry> _accordionEntries = const [];
+  final Set<String> _expandedGroups = <String>{};
+  final Map<String, List<FloxGroupCount>> _groupChildrenMap = {};
+
   List<FloxVodItem> _items = const [];
   int _totalCount = 0;
-  int _movieTotalCount = 0;
-  int _seriesTotalCount = 0;
-  DateTime? _lastSyncedAt;
-  bool _isSyncingCatalog = false;
-  String _syncProgressText = '';
+  int _cachedMovieCount = 0;
+  int _cachedSeriesCount = 0;
   bool _loading = true;
   bool _loadingMore = false;
   FloxVodItem? _focusedItem;
@@ -134,89 +175,134 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   final ScrollController _gridScroll = ScrollController();
   final ScrollController _carouselVerticalScroll = ScrollController();
   final FocusNode _rootFocus = FocusNode(debugLabel: 'flox_vod_root');
-  final FocusNode _backButtonFocusNode =
-      FocusNode(debugLabel: 'flox_vod_back_btn');
   final FocusNode _searchFocusNode = FocusNode(
     debugLabel: 'flox_vod_search_input',
     canRequestFocus: false,
   );
 
-  int get _sidebarCount => 5 + _sidebarEntries.length;
+  bool get _hasBackToRowsChip => _expandGridView || _selectedGroup != 'All' || _filterMode != 'all';
+  int get _activeFilterChipCount =>
+      _hasBackToRowsChip ? _filterChipCountBase + 1 : _filterChipCountBase;
+  int get _sidebarCount => _accordionEntries.length;
 
-  static ({String prefix, String subLabel, bool hasDelimiter}) _parseCategoryName(
-    String raw,
-  ) {
-    var clean = raw.trim();
-    // Strip redundant leading "VOD |", "SRS |", "IN |", "IND -", "INDIA |"
-    // prefixes (including chained prefixes like "VOD | IN | ...") so
-    // sub-categories group cleanly under real language/region parent folders.
-    final providerPrefixRx = RegExp(
-      r'^(?:VOD|SRS|IN|IND|INDIA)\s*(?:\||:|—|–|-|/)\s*',
+  /// Maps any raw provider category name into one of the canonical parent
+  /// language/region groups (`ENGLISH`, `HINDI`, `URDU`, `PUNJABI`, `BENGALI`,
+  /// `MARATHI`, `GUJARATI`, `KANNADA`, `MALAYALAM`, `TELUGU`, `TAMIL`,
+  /// `SINHALA`, or `Other`).
+  static String _classifyLanguageGroup(String rawName) {
+    var clean = rawName.trim();
+    if (clean.isEmpty) return 'Other';
+
+    // Strip leading catalog noise tags like "VOD |", "SRS |", "IN |", "IND -".
+    final leadingNoise = RegExp(
+      r'^(?:VOD|SRS|SERIES|MOVIES?|4K|UHD|FHD|HD|IN|IND|INDIA)\s*(?:\||:|—|–|-|/)\s*',
       caseSensitive: false,
     );
-    while (providerPrefixRx.hasMatch(clean)) {
-      final stripped = clean.replaceFirst(providerPrefixRx, '').trim();
-      if (stripped.isEmpty) break;
-      clean = stripped;
-    }
-    if (clean.isEmpty) {
-      clean = raw.trim();
+    var stripped = clean;
+    for (int i = 0; i < 3; i++) {
+      final next = stripped.replaceFirst(leadingNoise, '').trim();
+      if (next.isEmpty || next == stripped) break;
+      stripped = next;
     }
 
-    String pref;
-    String sub;
-    bool hasDelimiter = false;
-    // Split on mixed delimiters ("|", " - ", ":") while preserving hyphenated
-    // tokens like "MULTI-LANG" or "SCI-FI".
-    final delimMatch =
-        RegExp(r'\s*\|\s*|\s+[-–—]\s+|\s*:\s*').firstMatch(clean);
-    if (delimMatch != null &&
-        delimMatch.start > 0 &&
-        delimMatch.end < clean.length) {
-      pref = clean.substring(0, delimMatch.start).trim();
-      sub = clean.substring(delimMatch.end).trim();
-      if (pref.isNotEmpty && sub.isNotEmpty) {
-        hasDelimiter = true;
-      } else {
-        pref = clean;
-        sub = clean;
+    final lower = stripped.toLowerCase();
+    final tokens = lower
+        .split(RegExp(r'[^a-z0-9]+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    final firstToken = tokens.isNotEmpty ? tokens.first : '';
+    final tokenSet = tokens.toSet();
+
+    // Check explicit prefix / exact language tokens first so e.g.
+    // "HINDI | DUBBED ENGLISH" groups under HINDI rather than ENGLISH.
+    String? matchToken(String t) {
+      switch (t) {
+        case 'english':
+        case 'eng':
+        case 'en':
+        case 'hollywood':
+        case 'usa':
+        case 'uk':
+          return 'ENGLISH';
+        case 'hindi':
+        case 'hin':
+        case 'hi':
+        case 'bollywood':
+          return 'HINDI';
+        case 'urdu':
+        case 'pakistan':
+        case 'pakistani':
+        case 'pak':
+        case 'lollywood':
+          return 'URDU';
+        case 'punjabi':
+        case 'punj':
+        case 'pun':
+          return 'PUNJABI';
+        case 'bengali':
+        case 'bangla':
+        case 'ben':
+          return 'BENGALI';
+        case 'marathi':
+        case 'mar':
+          return 'MARATHI';
+        case 'gujarati':
+        case 'guj':
+          return 'GUJARATI';
+        case 'kannada':
+        case 'kan':
+        case 'sandalwood':
+          return 'KANNADA';
+        case 'malayalam':
+        case 'mal':
+        case 'mollywood':
+          return 'MALAYALAM';
+        case 'telugu':
+        case 'tel':
+        case 'tollywood':
+          return 'TELUGU';
+        case 'tamil':
+        case 'tam':
+        case 'kollywood':
+          return 'TAMIL';
+        case 'sinhala':
+        case 'sin':
+        case 'srilanka':
+          return 'SINHALA';
+        default:
+          return null;
       }
-    } else {
-      pref = clean;
-      sub = clean;
     }
 
-    final upperPref = pref.toUpperCase();
-    if (upperPref == 'MALAYALAM' ||
-        upperPref == 'TAMIL' ||
-        upperPref == 'TELUGU' ||
-        upperPref == 'KANNADA') {
-      final langTitle =
-          pref[0].toUpperCase() + pref.substring(1).toLowerCase();
-      return (
-        prefix: 'SOUTH INDIAN',
-        subLabel: hasDelimiter ? '$langTitle • $sub' : langTitle,
-        hasDelimiter: true,
-      );
+    final firstMatch = matchToken(firstToken);
+    if (firstMatch != null) return firstMatch;
+
+    if (lower.contains('sri lanka')) return 'SINHALA';
+
+    // Secondary scan for full language names anywhere in the category label.
+    const fullWordMap = <(String, String)>[
+      ('malayalam', 'MALAYALAM'),
+      ('telugu', 'TELUGU'),
+      ('tamil', 'TAMIL'),
+      ('kannada', 'KANNADA'),
+      ('bengali', 'BENGALI'),
+      ('bangla', 'BENGALI'),
+      ('punjabi', 'PUNJABI'),
+      ('marathi', 'MARATHI'),
+      ('gujarati', 'GUJARATI'),
+      ('sinhala', 'SINHALA'),
+      ('urdu', 'URDU'),
+      ('hindi', 'HINDI'),
+      ('bollywood', 'HINDI'),
+      ('english', 'ENGLISH'),
+      ('hollywood', 'ENGLISH'),
+      ('pakistan', 'URDU'),
+    ];
+    for (final (word, group) in fullWordMap) {
+      if (tokenSet.contains(word)) return group;
     }
 
-    final hindiTokenRx = RegExp(
-      r'(?:^|[^a-z0-9])(?:HINDI|BOLLYWOOD)(?:$|[^a-z0-9])',
-      caseSensitive: false,
-    );
-    if (upperPref == 'HINDI' ||
-        upperPref == 'BOLLYWOOD' ||
-        hindiTokenRx.hasMatch(clean)) {
-      return (
-        prefix: 'HINDI',
-        subLabel: hasDelimiter && upperPref == 'HINDI' ? sub : clean,
-        hasDelimiter: hasDelimiter ||
-            upperPref != 'HINDI' ||
-            clean.toUpperCase() != 'HINDI',
-      );
-    }
-
-    return (prefix: pref, subLabel: sub, hasDelimiter: hasDelimiter);
+    return 'Other';
   }
 
   static bool _isAdultCategory(String name) {
@@ -228,95 +314,79 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         ParentalControlService.instance.isAdultIptvText(name);
   }
 
-  void _rebuildSidebarEntries() {
-    final order = <String>[];
-    final grouped = <String,
-        List<({FloxGroupCount group, String subLabel, bool hasDelimiter})>>{};
-    final displayPrefix = <String, String>{};
-
+  void _rebuildAccordionEntries() {
+    final buckets = <String, List<FloxGroupCount>>{};
     for (final g in _groups) {
-      final parsed = _parseCategoryName(g.name);
-      final key = parsed.prefix.toLowerCase();
-      if (!grouped.containsKey(key)) {
-        order.add(key);
-        grouped[key] = [];
-        displayPrefix[key] = parsed.prefix;
-      }
-      grouped[key]!.add((
-        group: g,
-        subLabel: parsed.subLabel,
-        hasDelimiter: parsed.hasDelimiter,
-      ));
+      final parentKey = _classifyLanguageGroup(g.name);
+      buckets.putIfAbsent(parentKey, () => []).add(g);
     }
+    _groupChildrenMap
+      ..clear()
+      ..addAll(buckets);
 
-    final out = <_VodSidebarEntry>[];
-    for (final key in order) {
-      final children = grouped[key]!;
-      final prefLabel = displayPrefix[key]!;
-      final isAdult = children.any((c) => _isAdultCategory(c.group.name)) ||
-          _isAdultCategory(prefLabel);
-      final isGroup = children.length > 1 || children.first.hasDelimiter;
+    final out = <_VodAccordionEntry>[
+      _VodAccordionEntry(
+        label: 'All',
+        groupQuery: 'All',
+        badgeCount: _groups.length,
+        isAll: true,
+        isParentGroup: false,
+        isChild: false,
+        parentKey: 'All',
+        subCategories: _groups,
+      ),
+    ];
 
-      if (!isGroup) {
-        final single = children.first.group;
-        out.add(
-          _VodSidebarEntry(
-            label: prefLabel,
-            groupQuery: single.name,
-            count: single.count,
-            isAdult: isAdult,
-            isPrefixGroup: false,
-            isChild: false,
-            prefixKey: key,
-          ),
-        );
-      } else {
-        final expanded = _expandedPrefixes.contains(key);
-        final subCats = [for (final c in children) c.group];
-        final totalItemCount =
-            children.fold<int>(0, (sum, c) => sum + c.group.count);
-        out.add(
-          _VodSidebarEntry(
-            label: prefLabel,
-            groupQuery: '__PREFIX__:$prefLabel',
-            count: totalItemCount,
-            isAdult: isAdult,
-            isPrefixGroup: true,
-            isExpanded: expanded,
-            isChild: false,
-            prefixKey: key,
-            subCategories: subCats,
-          ),
-        );
-        if (expanded) {
-          for (final child in children) {
-            out.add(
-              _VodSidebarEntry(
-                label: child.group.name,
-                groupQuery: child.group.name,
-                count: child.group.count,
-                isAdult: _isAdultCategory(child.group.name),
-                isPrefixGroup: false,
-                isChild: true,
-                prefixKey: key,
-              ),
-            );
-          }
+    for (final parentKey in _languageGroupOrder) {
+      final children = buckets[parentKey];
+      if (children == null || children.isEmpty) continue;
+      final expanded = _expandedGroups.contains(parentKey);
+      final isAdult = children.every((c) => _isAdultCategory(c.name));
+      out.add(
+        _VodAccordionEntry(
+          label: parentKey,
+          groupQuery: '__GROUP__:$parentKey',
+          badgeCount: children.length,
+          isAdult: isAdult,
+          isParentGroup: true,
+          isExpanded: expanded,
+          isChild: false,
+          parentKey: parentKey,
+          subCategories: children,
+        ),
+      );
+      if (expanded) {
+        for (final child in children) {
+          final liveCount = _itemCountByCategory[child.name] ?? child.count;
+          out.add(
+            _VodAccordionEntry(
+              label: child.name,
+              groupQuery: child.name,
+              badgeCount: liveCount,
+              isAdult: _isAdultCategory(child.name),
+              isParentGroup: false,
+              isChild: true,
+              parentKey: parentKey,
+            ),
+          );
         }
       }
     }
-    _sidebarEntries = out;
+
+    _accordionEntries = out;
+    final maxIdx = math.max(0, _accordionEntries.length - 1);
+    if (_selectedSidebarIndex > maxIdx) _selectedSidebarIndex = 0;
+    if (_focusedSidebarIndex > maxIdx) _focusedSidebarIndex = _selectedSidebarIndex;
   }
 
   @override
   void initState() {
     super.initState();
     _kind = widget.initialKind == 'series' ? 'series' : 'movie';
+    _focusedModeIndex = _kind == 'series' ? 1 : 0;
     _rootFocus.addListener(_onRootFocusChanged);
-    _backButtonFocusNode.addListener(_onRootFocusChanged);
     _searchFocusNode.addListener(_onSearchFocusChanged);
     _gridScroll.addListener(_onGridScroll);
-    FloxIptvDatabase.instance.revision.addListener(_onDbChanged);
     ParentalControlService.instance.isAdultUnlockedNotifier
         .addListener(_onParentalChanged);
     _loadInitial();
@@ -327,9 +397,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   void dispose() {
     ParentalControlService.instance.isAdultUnlockedNotifier
         .removeListener(_onParentalChanged);
-    FloxIptvDatabase.instance.revision.removeListener(_onDbChanged);
     _rootFocus.removeListener(_onRootFocusChanged);
-    _backButtonFocusNode.removeListener(_onRootFocusChanged);
     _searchFocusNode.removeListener(_onSearchFocusChanged);
     _sidebarScroll.dispose();
     _gridScroll.dispose();
@@ -340,7 +408,6 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     _carouselRowScrolls.clear();
     _searchCtrl.dispose();
     _rootFocus.dispose();
-    _backButtonFocusNode.dispose();
     _searchFocusNode.dispose();
     super.dispose();
   }
@@ -364,151 +431,172 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     });
   }
 
-  void _onDbChanged() {
-    if (!mounted) return;
-    _reloadItems(resetOffset: true);
-  }
-
   void _onParentalChanged() {
     if (!mounted) return;
-    _loadInitial();
+    unawaited(_loadInitial());
   }
 
   void _onGridScroll() {
     if (_loadingMore || _items.length >= _totalCount) return;
     if (_gridScroll.position.pixels >=
         _gridScroll.position.maxScrollExtent - 320) {
-      _loadMore();
+      unawaited(_loadMore());
     }
   }
 
-  Future<void> _loadInitial() async {
+  Future<void> _loadInitial({bool forceCategoryRefresh = false}) async {
     if (!mounted) return;
     final seq = ++_loadSeq;
-    setState(() => _loading = true);
-    await _loadGroupsAndFavorites(seq: seq);
-    if (!mounted || seq != _loadSeq) return;
-    await _reloadItems(resetOffset: true, seq: seq);
-  }
-
-  Future<void> _loadGroupsAndFavorites({int? seq}) async {
-    final targetSeq = seq ?? _loadSeq;
     final db = FloxIptvDatabase.instance;
-    final results = await Future.wait([
-      db.queryVodGroups(
-        _kind,
-        includeAdultLocked: !ParentalControlService.instance.isKidProfile,
-      ),
-      db.getFavoriteIds(_kind),
-      db.queryVodItems(kind: 'movie', limit: 1),
-      db.queryVodItems(kind: 'series', limit: 1),
-    ]);
-    if (!mounted || targetSeq != _loadSeq) return;
-    final movieRes = results[2] as ({List<FloxVodItem> items, int total});
-    final seriesRes = results[3] as ({List<FloxVodItem> items, int total});
-    final counts = FloxIptvIngestionStore.countsNotifier.value;
-    DateTime? syncedAt =
-        counts.lastUpdatedAt ?? FloxIptvIngestionStore.lastUpdatedAt;
-    if (syncedAt == null) {
-      for (final s in FloxSettingsStore.iptvSources.where((s) => s.isEnabled)) {
-        final parsed = DateTime.tryParse(s.lastUpdatedAt.trim());
-        if (parsed != null &&
-            (syncedAt == null || parsed.isAfter(syncedAt))) {
-          syncedAt = parsed;
+
+    // Strictly lock VOD fetching to the primary/pinned PrimeReserve profile.
+    final profile = db.resolvePrimeReserveVodProfile();
+    _primeProfile = profile;
+    _activeSourceName = profile?.name ?? '';
+
+    _lazyQueue.clear();
+    _carouselQueued.clear();
+    _carouselLoading.clear();
+    _carouselFailed.clear();
+    _carouselErrors.clear();
+    _categoryIdByName.clear();
+    _itemCountByCategory.clear();
+
+    final includeAdultLocked = !ParentalControlService.instance.isKidProfile;
+
+    // Phase 1: Instant local hydration (zero blank wait screen).
+    List<FloxGroupCount> hydratedGroups = const [];
+    if (profile != null) {
+      final cachedCats =
+          await db.getCachedVodCategories(profile, kind: _kind);
+      if (!mounted || seq != _loadSeq) return;
+      if (cachedCats.isNotEmpty) {
+        hydratedGroups = [
+          for (final c in cachedCats)
+            if (includeAdultLocked ||
+                ParentalControlService.instance.isAdultUnlocked ||
+                !_isAdultCategory(c.name))
+              FloxGroupCount(name: c.name, count: c.count),
+        ];
+        for (final c in cachedCats) {
+          _categoryIdByName[c.name] = c.id;
+          if (c.count > 0) _itemCountByCategory[c.name] = c.count;
         }
       }
     }
-    final dbGroups = results[0] as List<FloxGroupCount>;
+
+    // Fallback to previously indexed SQLite groups for this profile only.
+    if (hydratedGroups.isEmpty) {
+      hydratedGroups = await db.queryVodGroups(
+        _kind,
+        includeAdultLocked: includeAdultLocked,
+        sourceName: _activeSourceName,
+      );
+      if (!mounted || seq != _loadSeq) return;
+      for (final g in hydratedGroups) {
+        if (g.count > 0) _itemCountByCategory[g.name] = g.count;
+      }
+    }
+
+    final meta = await Future.wait([
+      db.getFavoriteIds(_kind),
+      db.queryVodItems(kind: 'movie', sourceName: _activeSourceName, limit: 1),
+      db.queryVodItems(kind: 'series', sourceName: _activeSourceName, limit: 1),
+    ]);
+    if (!mounted || seq != _loadSeq) return;
+
+    final movieMeta = meta[1] as ({List<FloxVodItem> items, int total});
+    final seriesMeta = meta[2] as ({List<FloxVodItem> items, int total});
+
+    setState(() {
+      _groups = hydratedGroups;
+      _favoriteIds = meta[0] as Set<String>;
+      _cachedMovieCount = movieMeta.total;
+      _cachedSeriesCount = seriesMeta.total;
+      _loading = false;
+      _statusText = profile == null
+          ? 'No primary Xtream profile'
+          : (hydratedGroups.isNotEmpty
+              ? '${profile.name} • ${hydratedGroups.length} categories'
+              : '${profile.name} • Fetching categories...');
+      _rebuildAccordionEntries();
+    });
+
+    // Warm visible carousel rows from local cache / lazy endpoint.
+    if (_isCarouselMode) {
+      _primeVisibleCarouselRows(seq: seq);
+    } else {
+      unawaited(_reloadItems(resetOffset: true, seq: seq));
+    }
+
+    // Phase 2: Background lazy category-list refresh ONLY (get_vod_categories / get_series_categories).
+    if (profile != null &&
+        (forceCategoryRefresh || hydratedGroups.isEmpty || _categoryIdByName.isEmpty)) {
+      unawaited(_refreshCategoriesOnly(profile, seq: seq));
+    } else if (profile != null) {
+      unawaited(_refreshCategoriesOnly(profile, seq: seq, silent: true));
+    }
+  }
+
+  Future<void> _refreshCategoriesOnly(
+    IptvPlaylistSource profile, {
+    required int seq,
+    bool silent = false,
+  }) async {
+    if (!mounted || seq != _loadSeq) return;
+    if (!silent) {
+      setState(() {
+        _isRefreshingCategories = true;
+        _statusText = 'Syncing ${profile.name} categories...';
+      });
+    } else {
+      _isRefreshingCategories = true;
+    }
+
+    final res = await FloxIptvDatabase.instance.refreshVodCategoriesLazy(
+      profile,
+      kind: _kind,
+    );
+    if (!mounted || seq != _loadSeq) return;
+
     final includeAdultLocked = !ParentalControlService.instance.isKidProfile;
-    final mergedGroups = List<FloxGroupCount>.from(dbGroups);
-    final seenGroupKeys = <String>{
-      for (final g in dbGroups) g.name.trim().toLowerCase(),
-    };
-    final storeCounts = <String, int>{};
-    final storeDisplay = <String, String>{};
-    for (final entry in FloxIptvIngestionStore.entries) {
-      if (entry.mediaKind != _kind) continue;
-      final rawGroup = entry.group.trim();
-      if (rawGroup.isEmpty) continue;
+    final nextGroups = <FloxGroupCount>[];
+    for (final c in res.categories) {
+      _categoryIdByName[c.name] = c.id;
+      final existingCount = _itemCountByCategory[c.name] ?? c.count;
+      if (existingCount > 0) _itemCountByCategory[c.name] = existingCount;
       if (!includeAdultLocked &&
           !ParentalControlService.instance.isAdultUnlocked &&
-          _isAdultCategory(rawGroup)) {
+          _isAdultCategory(c.name)) {
         continue;
       }
-      final key = rawGroup.toLowerCase();
-      storeDisplay.putIfAbsent(key, () => rawGroup);
-      storeCounts[key] = (storeCounts[key] ?? 0) + 1;
-    }
-    for (final key in storeCounts.keys) {
-      if (seenGroupKeys.add(key)) {
-        mergedGroups.add(
-          FloxGroupCount(name: storeDisplay[key]!, count: storeCounts[key]!),
-        );
-      }
+      nextGroups.add(FloxGroupCount(name: c.name, count: existingCount));
     }
 
     setState(() {
-      _groups = mergedGroups;
-      _favoriteIds = results[1] as Set<String>;
-      _movieTotalCount = movieRes.total;
-      _seriesTotalCount = seriesRes.total;
-      _lastSyncedAt = syncedAt;
-      _rebuildSidebarEntries();
-      final maxSide = math.max(0, _sidebarCount - 1);
-      if (_selectedSidebarIndex > maxSide) _selectedSidebarIndex = 1;
-      if (_focusedSidebarIndex > maxSide) _focusedSidebarIndex = _selectedSidebarIndex;
+      _isRefreshingCategories = false;
+      if (nextGroups.isNotEmpty) {
+        _groups = nextGroups;
+        _rebuildAccordionEntries();
+      }
+      if (res.error != null) {
+        _statusText = res.usedStaleCache
+            ? '${profile.name} • Cached (${_groups.length} cats)'
+            : '${profile.name} • ${res.error}';
+      } else {
+        _statusText = '${profile.name} • ${_groups.length} cats • Lazy';
+      }
     });
+
+    if (_isCarouselMode) {
+      _primeVisibleCarouselRows(seq: seq);
+    }
   }
 
-  Future<void> _refreshCatalog() async {
-    if (_isSyncingCatalog) return;
-    setState(() {
-      _isSyncingCatalog = true;
-      _syncProgressText =
-          'Downloading Movies & Series: ${_groups.length} categories, ${_movieTotalCount + _seriesTotalCount} items...';
-    });
-    try {
-      _carouselItemsCache.clear();
-      var res = await FloxIptvDatabase.instance
-          .harvestAllProvidersVodInBackground(force: true);
-      var vodCount = res.vodCount;
-      var seriesCount = res.seriesCount;
-      if (vodCount == 0 && seriesCount == 0) {
-        final fallback =
-            await FloxIptvIngestionService.syncAllConfiguredProviders(
-          force: true,
-          includeEpg: false,
-        );
-        if (fallback.vodCount > 0 || fallback.seriesCount > 0) {
-          vodCount = fallback.vodCount;
-          seriesCount = fallback.seriesCount;
-        }
-      }
-      if (!mounted) return;
-      final now = DateTime.now();
-      if (vodCount > 0 || seriesCount > 0 || res.error == null) {
-        FloxIptvIngestionStore.markVodRefreshed(
-          vod: vodCount,
-          series: seriesCount,
-          timestamp: now,
-        );
-      }
-      setState(() {
-        if (vodCount > 0 || seriesCount > 0 || res.error == null) {
-          _lastSyncedAt = now;
-        }
-        _syncProgressText =
-            'Synced $vodCount Movies & $seriesCount Series from ${res.providerCount} provider(s)';
-      });
-      await _loadInitial();
-    } catch (_) {
-      // Keep cached catalog on failure
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isSyncingCatalog = false;
-        });
-      }
+  void _primeVisibleCarouselRows({required int seq}) {
+    final cats = _carouselCategories;
+    for (int i = 0; i < math.min(4, cats.length); i++) {
+      _scheduleCarouselLoad(cats[i], seq: seq);
     }
   }
 
@@ -517,64 +605,175 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     _focusedItemKey = item?.id ?? '';
   }
 
+  /// Categories shown as stacked horizontal poster rows on the right.
   List<FloxGroupCount> get _carouselCategories {
     if (_selectedGroup == 'All') return _groups;
-    if (_selectedGroup.startsWith('__PREFIX__:')) {
-      final pref = _selectedGroup.substring('__PREFIX__:'.length).toLowerCase();
-      final match = _sidebarEntries.where(
-        (e) => e.isPrefixGroup && e.prefixKey == pref,
-      );
-      if (match.isNotEmpty && match.first.subCategories.isNotEmpty) {
-        return match.first.subCategories;
-      }
-      return _groups
-          .where((g) => _parseCategoryName(g.name).prefix.toLowerCase() == pref)
-          .toList();
+    if (_selectedGroup.startsWith('__GROUP__:')) {
+      final key = _selectedGroup.substring('__GROUP__:'.length);
+      return _groupChildrenMap[key] ?? const [];
     }
-    return const [];
+    final exact = _groups.where((g) => g.name == _selectedGroup).toList();
+    if (exact.isNotEmpty) return exact;
+    return [FloxGroupCount(name: _selectedGroup, count: _itemCountByCategory[_selectedGroup] ?? 0)];
   }
 
   bool get _isCarouselMode =>
+      !_expandGridView &&
       _filterMode == 'all' &&
       _searchQuery.isEmpty &&
       _selectedGenre == 'All' &&
       _selectedYear == 'All' &&
       _minRating == 0 &&
       _selectedLanguage == 'All' &&
-      (_selectedGroup == 'All' || _selectedGroup.startsWith('__PREFIX__:')) &&
       _carouselCategories.isNotEmpty;
 
   ScrollController _carouselRowScroll(int rowIdx) {
     return _carouselRowScrolls.putIfAbsent(rowIdx, ScrollController.new);
   }
 
-  Future<void> _ensureCarouselLoaded(FloxGroupCount cat) async {
-    final key = '${_kind}::${_sortBy}::${cat.name}';
-    if (_carouselItemsCache.containsKey(key) || _carouselLoading.contains(key)) {
+  String _rowCacheKey(FloxGroupCount cat) => '${_kind}::${_sortBy}::${cat.name}';
+
+  void _scheduleCarouselLoad(
+    FloxGroupCount cat, {
+    int? seq,
+    bool force = false,
+  }) {
+    final targetSeq = seq ?? _loadSeq;
+    final key = _rowCacheKey(cat);
+    if (!force &&
+        (_carouselItemsCache.containsKey(key) ||
+            _carouselLoading.contains(key) ||
+            _carouselQueued.contains(key) ||
+            _carouselFailed.contains(key))) {
       return;
     }
-    _carouselLoading.add(key);
-    final res = await FloxIptvDatabase.instance.queryVodItems(
-      kind: _kind,
-      group: cat.name,
-      filterMode: 'all',
-      sortBy: _sortBy,
-      limit: 25,
-      offset: 0,
-    );
-    _carouselLoading.remove(key);
-    if (!mounted) return;
-    setState(() {
-      _carouselItemsCache[key] = res.items;
-    });
+    if (force) {
+      _carouselFailed.remove(key);
+      _carouselErrors.remove(key);
+    }
+    _carouselQueued.add(key);
+    _lazyQueue.add((cat: cat, seq: targetSeq, force: force));
+    _drainLazyQueue();
+  }
+
+  void _drainLazyQueue() {
+    while (_activeLazyFetches < _maxConcurrentLazyFetches &&
+        _lazyQueue.isNotEmpty) {
+      final job = _lazyQueue.removeAt(0);
+      final key = _rowCacheKey(job.cat);
+      _carouselQueued.remove(key);
+      if (job.seq != _loadSeq) continue;
+      if (!job.force && _carouselItemsCache.containsKey(key)) continue;
+      if (_carouselLoading.contains(key)) continue;
+      _activeLazyFetches++;
+      _carouselLoading.add(key);
+      unawaited(_runCarouselFetch(job.cat, key: key, seq: job.seq, force: job.force));
+    }
+  }
+
+  Future<void> _runCarouselFetch(
+    FloxGroupCount cat, {
+    required String key,
+    required int seq,
+    required bool force,
+  }) async {
+    final db = FloxIptvDatabase.instance;
+    final profile = _primeProfile;
+    final catId = _categoryIdByName[cat.name] ?? '';
+
+    try {
+      List<FloxVodItem> items = const [];
+      int totalCount = 0;
+      String? error;
+
+      if (profile != null && catId.isNotEmpty) {
+        if (!force) {
+          final cached = await db.getCachedVodCategoryItems(
+            profile,
+            kind: _kind,
+            categoryId: catId,
+            categoryName: cat.name,
+            sortBy: _sortBy,
+            limit: 60,
+          );
+          if (cached.isNotEmpty) {
+            items = cached;
+            totalCount = cached.length;
+          }
+        }
+        if (items.isEmpty || force) {
+          final lazy = await db.fetchVodCategoryItemsLazy(
+            profile,
+            kind: _kind,
+            categoryId: catId,
+            categoryName: cat.name,
+            force: force,
+            sortBy: _sortBy,
+            limit: 60,
+          );
+          items = lazy.items;
+          totalCount = lazy.totalCount;
+          error = lazy.error;
+        }
+      } else {
+        final local = await db.queryVodItems(
+          kind: _kind,
+          group: cat.name,
+          sourceName: _activeSourceName,
+          filterMode: 'all',
+          sortBy: _sortBy,
+          limit: 60,
+          offset: 0,
+        );
+        items = local.items;
+        totalCount = local.total;
+      }
+
+      if (!mounted || seq != _loadSeq) return;
+      setState(() {
+        _carouselItemsCache[key] = items;
+        if (totalCount > 0) {
+          _itemCountByCategory[cat.name] = totalCount;
+          _rebuildAccordionEntries();
+        }
+        if (items.isEmpty && error != null) {
+          _carouselFailed.add(key);
+          _carouselErrors[key] = error;
+        } else {
+          _carouselFailed.remove(key);
+          _carouselErrors.remove(key);
+        }
+        if (_zone == _BrowserZone.grid && _isCarouselMode) {
+          final cats = _carouselCategories;
+          if (_focusedCarouselRow >= 0 &&
+              _focusedCarouselRow < cats.length &&
+              cats[_focusedCarouselRow].name == cat.name &&
+              items.isNotEmpty) {
+            final safeCol = _focusedCarouselCol.clamp(0, items.length - 1);
+            _setFocusedItem(items[safeCol]);
+          }
+        }
+      });
+    } catch (e) {
+      if (mounted && seq == _loadSeq) {
+        setState(() {
+          _carouselItemsCache[key] = const [];
+          _carouselFailed.add(key);
+          _carouselErrors[key] = '$e';
+        });
+      }
+    } finally {
+      _carouselLoading.remove(key);
+      _activeLazyFetches = math.max(0, _activeLazyFetches - 1);
+      if (mounted) _drainLazyQueue();
+    }
   }
 
   void _scrollCarouselTo(int rowIdx, int colIdx) {
     if (_carouselVerticalScroll.hasClients) {
-      const rowHeight = 266.0;
       final pos = _carouselVerticalScroll.position;
-      final rowTop = 10.0 + rowIdx * rowHeight;
-      final rowBottom = rowTop + rowHeight;
+      final rowTop = 10.0 + rowIdx * _carouselRowHeight;
+      final rowBottom = rowTop + _carouselRowHeight;
       if (rowTop < pos.pixels) {
         _carouselVerticalScroll.jumpTo(rowTop.clamp(0.0, pos.maxScrollExtent));
       } else if (rowBottom > pos.pixels + pos.viewportDimension) {
@@ -585,7 +784,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     }
     final hCtrl = _carouselRowScrolls[rowIdx];
     if (hCtrl != null && hCtrl.hasClients) {
-      const cardExtent = 148.0;
+      const cardExtent = 150.0;
       final pos = hCtrl.position;
       final left = colIdx * cardExtent;
       final right = left + cardExtent;
@@ -616,16 +815,43 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       if (resetOffset && _carouselVerticalScroll.hasClients) {
         _carouselVerticalScroll.jumpTo(0);
       }
-      for (int i = 0; i < math.min(4, cats.length); i++) {
-        unawaited(_ensureCarouselLoaded(cats[i]));
-      }
+      _primeVisibleCarouselRows(seq: targetSeq);
       return;
     }
 
-    final db = FloxIptvDatabase.instance;
-    final res = await db.queryVodItems(
+    // If viewing a single category grid and it hasn't been lazily fetched yet, trigger it now.
+    final profile = _primeProfile;
+    final catId = _categoryIdByName[_selectedGroup] ?? '';
+    if (profile != null &&
+        catId.isNotEmpty &&
+        !_selectedGroup.startsWith('__GROUP__:') &&
+        _selectedGroup != 'All' &&
+        _filterMode == 'all' &&
+        _searchQuery.isEmpty) {
+      setState(() => _loading = true);
+      final lazy = await FloxIptvDatabase.instance.fetchVodCategoryItemsLazy(
+        profile,
+        kind: _kind,
+        categoryId: catId,
+        categoryName: _selectedGroup,
+        sortBy: _sortBy,
+        limit: 250,
+      );
+      if (!mounted || targetSeq != _loadSeq) return;
+      if (lazy.totalCount > 0) {
+        _itemCountByCategory[_selectedGroup] = lazy.totalCount;
+        _rebuildAccordionEntries();
+      }
+    }
+
+    final queryGroup = _selectedGroup.startsWith('__GROUP__:')
+        ? 'All'
+        : _selectedGroup;
+
+    final res = await FloxIptvDatabase.instance.queryVodItems(
       kind: _kind,
-      group: _selectedGroup,
+      group: queryGroup,
+      sourceName: _activeSourceName,
       filterMode: _filterMode,
       sortBy: _sortBy,
       genre: _selectedGenre,
@@ -637,9 +863,25 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       offset: 0,
     );
     if (!mounted || targetSeq != _loadSeq) return;
+
+    // When a parent language group is selected with a filter active, narrow client-side
+    // to that language bucket's categories so results strictly match the accordion selection.
+    List<FloxVodItem> filteredItems = res.items;
+    int filteredTotal = res.total;
+    if (_selectedGroup.startsWith('__GROUP__:')) {
+      final parentKey = _selectedGroup.substring('__GROUP__:'.length);
+      final allowed = (_groupChildrenMap[parentKey] ?? const [])
+          .map((c) => c.name.toLowerCase())
+          .toSet();
+      filteredItems = res.items
+          .where((it) => allowed.contains(it.group.toLowerCase()))
+          .toList();
+      filteredTotal = filteredItems.length;
+    }
+
     setState(() {
-      _items = res.items;
-      _totalCount = res.total;
+      _items = filteredItems;
+      _totalCount = filteredTotal;
       _loading = false;
       _loadingMore = false;
       if (resetOffset) {
@@ -662,11 +904,13 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
 
   Future<void> _loadMore() async {
     if (_loadingMore || _items.length >= _totalCount) return;
+    if (_selectedGroup.startsWith('__GROUP__:')) return;
     final seq = _loadSeq;
     setState(() => _loadingMore = true);
     final res = await FloxIptvDatabase.instance.queryVodItems(
       kind: _kind,
       group: _selectedGroup,
+      sourceName: _activeSourceName,
       filterMode: _filterMode,
       sortBy: _sortBy,
       genre: _selectedGenre,
@@ -685,7 +929,48 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     });
   }
 
-  void _returnToLiveTv([String? result]) {
+  Future<void> _switchKind(String nextKind) async {
+    final normalized = nextKind == 'series' ? 'series' : 'movie';
+    if (_kind == normalized) return;
+    setState(() {
+      _kind = normalized;
+      _focusedModeIndex = normalized == 'series' ? 1 : 0;
+      _filterMode = 'all';
+      _selectedGroup = 'All';
+      _expandGridView = false;
+      _expandedGroups.clear();
+      _carouselItemsCache.clear();
+      _carouselFailed.clear();
+      _carouselErrors.clear();
+      _selectedSidebarIndex = 0;
+      _focusedSidebarIndex = 0;
+      _focusedCarouselRow = 0;
+      _focusedCarouselCol = 0;
+      _focusedGridIndex = 0;
+      _setFocusedItem(null);
+    });
+    await _loadInitial();
+  }
+
+  Future<void> _refreshPrimeReserveCatalog() async {
+    final profile = _primeProfile ?? FloxIptvDatabase.instance.resolvePrimeReserveVodProfile();
+    if (profile == null) {
+      setState(() => _statusText = 'No primary Xtream profile configured');
+      return;
+    }
+    _primeProfile = profile;
+    _activeSourceName = profile.name;
+    final seq = _loadSeq;
+    await _refreshCategoriesOnly(profile, seq: seq);
+    if (!mounted || seq != _loadSeq) return;
+    // Force-refresh visible rows for current selection (still lazy — max 4 rows).
+    final cats = _carouselCategories;
+    for (int i = 0; i < math.min(4, cats.length); i++) {
+      _scheduleCarouselLoad(cats[i], seq: seq, force: true);
+    }
+  }
+
+  void _returnToPreviousScreen([String? result]) {
     if (widget.onBack != null) {
       widget.onBack!();
     } else {
@@ -693,18 +978,11 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     }
   }
 
-  void _focusBackButtonSafe() {
-    if (!mounted) return;
-    if (_backButtonFocusNode.context != null &&
-        _backButtonFocusNode.canRequestFocus) {
-      _backButtonFocusNode.requestFocus();
-    }
-  }
-
   void _resetAllFilters() {
     setState(() {
       _filterMode = 'all';
       _selectedGroup = 'All';
+      _expandGridView = false;
       _sortBy = 'recent';
       _selectedGenre = 'All';
       _selectedYear = 'All';
@@ -713,98 +991,119 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       _searchQuery = '';
       _showSearchBar = false;
       _searchCtrl.clear();
-      _selectedSidebarIndex = 1;
-      _focusedSidebarIndex = 1;
+      _selectedSidebarIndex = 0;
+      _focusedSidebarIndex = 0;
+      _focusedCarouselRow = 0;
+      _focusedCarouselCol = 0;
       _focusedGridIndex = 0;
     });
-    _reloadItems(resetOffset: true);
+    unawaited(_reloadItems(resetOffset: true));
+  }
+
+  Future<void> _activateRailIndex(int idx) async {
+    switch (idx) {
+      case 0: // Back
+        _returnToPreviousScreen();
+        break;
+      case 1: // Search
+        _enterSearchEditing();
+        break;
+      case 2: // All
+        setState(() {
+          _filterMode = 'all';
+          _selectedGroup = 'All';
+          _expandGridView = false;
+          _selectedSidebarIndex = 0;
+          _focusedSidebarIndex = 0;
+          _zone = _BrowserZone.sidebar;
+        });
+        unawaited(_reloadItems(resetOffset: true));
+        break;
+      case 3: // Recently added
+        setState(() {
+          _filterMode = 'recent';
+          _selectedGroup = 'All';
+          _expandGridView = false;
+          _zone = _BrowserZone.grid;
+        });
+        unawaited(_reloadItems(resetOffset: true));
+        break;
+      case 4: // Favorites
+        setState(() {
+          _filterMode = 'favorites';
+          _selectedGroup = 'All';
+          _expandGridView = false;
+          _zone = _BrowserZone.grid;
+        });
+        unawaited(_reloadItems(resetOffset: true));
+        break;
+      case 5: // Hidden
+        setState(() {
+          _filterMode = 'hidden';
+          _selectedGroup = 'All';
+          _expandGridView = false;
+          _zone = _BrowserZone.grid;
+        });
+        unawaited(_reloadItems(resetOffset: true));
+        break;
+      case 6: // Refresh
+        await _refreshPrimeReserveCatalog();
+        break;
+    }
   }
 
   Future<void> _activateSidebarIndex(int index) async {
-    if (index < 0 || index >= _sidebarCount) return;
-    if (index == 0) {
-      _enterSearchEditing();
-      return;
+    if (index < 0 || index >= _accordionEntries.length) return;
+    final entry = _accordionEntries[index];
+
+    if (entry.isAdult && !ParentalControlService.instance.isAdultUnlocked) {
+      final ok = await ParentalControlService.instance.ensureParentalAccess(
+        context,
+        isAdultFlag: true,
+        group: entry.label,
+      );
+      if (!ok || !mounted) return;
     }
-    if (index >= 5) {
-      final entryIdx = index - 5;
-      if (entryIdx >= 0 && entryIdx < _sidebarEntries.length) {
-        final entry = _sidebarEntries[entryIdx];
-        if (entry.isAdult && !ParentalControlService.instance.isAdultUnlocked) {
-          final ok = await ParentalControlService.instance.ensureParentalAccess(
-            context,
-            isAdultFlag: true,
-            group: entry.label,
-          );
-          if (!ok || !mounted) return;
-        }
-      }
-    }
-    if (!mounted) return;
+
     setState(() {
-      if (index == 1) {
-        _selectedSidebarIndex = index;
-        _focusedSidebarIndex = index;
-        _focusedGridIndex = 0;
-        _filterMode = 'all';
+      _expandGridView = false;
+      _filterMode = 'all';
+      _focusedCarouselRow = 0;
+      _focusedCarouselCol = 0;
+      _focusedGridIndex = 0;
+
+      if (entry.isAll) {
         _selectedGroup = 'All';
-      } else if (index == 2) {
-        _selectedSidebarIndex = index;
-        _focusedSidebarIndex = index;
-        _focusedGridIndex = 0;
-        _filterMode = 'recent';
-        _selectedGroup = 'All';
-      } else if (index == 3) {
-        _selectedSidebarIndex = index;
-        _focusedSidebarIndex = index;
-        _focusedGridIndex = 0;
-        _filterMode = 'favorites';
-        _selectedGroup = 'All';
-      } else if (index == 4) {
-        _selectedSidebarIndex = index;
-        _focusedSidebarIndex = index;
-        _focusedGridIndex = 0;
-        _filterMode = 'hidden';
-        _selectedGroup = 'All';
-      } else {
-        final entryIdx = index - 5;
-        if (entryIdx >= 0 && entryIdx < _sidebarEntries.length) {
-          final entry = _sidebarEntries[entryIdx];
-          if (entry.isPrefixGroup) {
-            if (_expandedPrefixes.contains(entry.prefixKey)) {
-              _expandedPrefixes.remove(entry.prefixKey);
-            } else {
-              _expandedPrefixes.add(entry.prefixKey);
-            }
-            _rebuildSidebarEntries();
-            final newPos = _sidebarEntries.indexWhere(
-              (e) => e.isPrefixGroup && e.prefixKey == entry.prefixKey,
-            );
-            final newSideIdx = newPos >= 0 ? (5 + newPos) : index;
-            _selectedSidebarIndex = newSideIdx;
-            _focusedSidebarIndex = newSideIdx;
-            _selectedGroup = entry.groupQuery;
-            _filterMode = 'all';
-            _focusedGridIndex = 0;
-          } else {
-            _selectedSidebarIndex = index;
-            _focusedSidebarIndex = index;
-            _selectedGroup = entry.groupQuery;
-            _filterMode = 'all';
-            _focusedGridIndex = 0;
-          }
+        _selectedSidebarIndex = 0;
+        _focusedSidebarIndex = 0;
+      } else if (entry.isParentGroup) {
+        if (_expandedGroups.contains(entry.parentKey)) {
+          _expandedGroups.remove(entry.parentKey);
+        } else {
+          _expandedGroups.add(entry.parentKey);
         }
+        _rebuildAccordionEntries();
+        final newPos = _accordionEntries.indexWhere(
+          (e) => e.isParentGroup && e.parentKey == entry.parentKey,
+        );
+        final resolved = newPos >= 0 ? newPos : index;
+        _selectedSidebarIndex = resolved;
+        _focusedSidebarIndex = resolved;
+        _selectedGroup = entry.groupQuery;
+      } else {
+        _selectedSidebarIndex = index;
+        _focusedSidebarIndex = index;
+        _selectedGroup = entry.groupQuery;
       }
     });
-    _reloadItems(resetOffset: true);
+
+    unawaited(_reloadItems(resetOffset: true));
   }
 
   void _enterSearchEditing() {
     setState(() {
       _showSearchBar = true;
       _isEditingSearch = true;
-      _zone = _BrowserZone.sidebar;
-      _focusedSidebarIndex = 0;
       _searchFocusNode.canRequestFocus = true;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -822,7 +1121,8 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       _isEditingSearch = false;
       _searchFocusNode.canRequestFocus = false;
       _zone = _BrowserZone.sidebar;
-      _focusedSidebarIndex = 0;
+      _focusedSidebarIndex =
+          _selectedSidebarIndex.clamp(0, math.max(0, _sidebarCount - 1));
     });
     _searchFocusNode.unfocus();
     SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
@@ -832,11 +1132,8 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   void _scrollSidebarTo(int index) {
     if (!_sidebarScroll.hasClients) return;
     final pos = _sidebarScroll.position;
-    final itemTop = index * _sidebarRowHeight +
-        (index > 5 ? _categoriesHeaderHeight : 0.0);
-    final itemHeight =
-        _sidebarRowHeight + (index == 5 ? _categoriesHeaderHeight : 0.0);
-    final itemBottom = itemTop + itemHeight;
+    final itemTop = index * _sidebarRowHeight;
+    final itemBottom = itemTop + _sidebarRowHeight;
     final current = pos.pixels;
     final viewport = pos.viewportDimension;
     double? target;
@@ -853,7 +1150,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   void _scrollGridTo(int index) {
     if (!_gridScroll.hasClients || _gridViewportWidth <= 0) return;
     final pos = _gridScroll.position;
-    final gridWidth = math.max(100.0, _gridViewportWidth - 30.0);
+    final gridWidth = math.max(100.0, _gridViewportWidth - 36.0);
     final cardWidth = (gridWidth - (14.0 * (_gridColumns - 1))) / _gridColumns;
     final cardHeight = cardWidth / 0.67;
     final rowExtent = cardHeight + 14.0;
@@ -872,57 +1169,8 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       _gridScroll.jumpTo(target.clamp(0.0, pos.maxScrollExtent));
     }
     if (index >= _items.length - 10 && _items.length < _totalCount) {
-      _loadMore();
+      unawaited(_loadMore());
     }
-  }
-
-  Future<void> _showCategoryContextMenu(int sidebarIndex) async {
-    final entryIdx = sidebarIndex - 5;
-    if (entryIdx < 0 || entryIdx >= _sidebarEntries.length) return;
-    final entry = _sidebarEntries[entryIdx];
-    final group = FloxGroupCount(name: entry.groupQuery, count: entry.count);
-    await showFloxDialogWithFocusRestore<void>(
-      context: context,
-      returnFocusNode: _rootFocus,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF121A2B),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: _accentCyan.withValues(alpha: 0.45)),
-        ),
-        title: Text(
-          group.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '${group.count} titles in this category',
-              style: TextStyle(color: Colors.white.withValues(alpha: 0.72)),
-            ),
-            const SizedBox(height: 12),
-            ListTile(
-              leading: const Icon(Icons.folder_open, color: _accentCyan),
-              title: const Text('Open Category', style: TextStyle(color: Colors.white)),
-              onTap: () {
-                Navigator.pop(ctx);
-                _activateSidebarIndex(sidebarIndex);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-    if (!mounted) return;
-    setState(() {
-      _zone = _BrowserZone.sidebar;
-      _focusedSidebarIndex = sidebarIndex;
-    });
-    _requestRootFocus();
   }
 
   Future<void> _showItemActionMenu(FloxVodItem item) async {
@@ -963,7 +1211,8 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                   groupName: item.group,
                   logo: item.posterUrl,
                 );
-                await _loadGroupsAndFavorites();
+                final favs = await FloxIptvDatabase.instance.getFavoriteIds(_kind);
+                if (mounted) setState(() => _favoriteIds = favs);
               },
             ),
             ListTile(
@@ -992,14 +1241,19 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     if (mounted) _requestRootFocus();
   }
 
-  void _openItemDetails(FloxVodItem item, {int? gridIndex}) {
-    if (gridIndex != null) {
-      setState(() {
-        _zone = _BrowserZone.grid;
-        _focusedGridIndex = gridIndex;
-        _setFocusedItem(item);
-      });
-    }
+  void _openItemDetails(
+    FloxVodItem item, {
+    int? rowIndex,
+    int? colIndex,
+    int? gridIndex,
+  }) {
+    setState(() {
+      _zone = _BrowserZone.grid;
+      if (rowIndex != null) _focusedCarouselRow = rowIndex;
+      if (colIndex != null) _focusedCarouselCol = colIndex;
+      if (gridIndex != null) _focusedGridIndex = gridIndex;
+      _setFocusedItem(item);
+    });
     Navigator.of(context)
         .push(
           MaterialPageRoute(
@@ -1010,7 +1264,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           if (!mounted) return;
           setState(() {
             _zone = _BrowserZone.grid;
-            if (_items.isNotEmpty) {
+            if (!_isCarouselMode && _items.isNotEmpty) {
               _focusedGridIndex = _focusedGridIndex.clamp(0, _items.length - 1);
               _setFocusedItem(_items[_focusedGridIndex]);
             }
@@ -1019,9 +1273,19 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         });
   }
 
+  /// Strict `Back` behavior: always returns to the immediate previous row,
+  /// panel, or screen with restored focus. Never exits the app.
   void _handleBackAction() {
     if (_isEditingSearch) {
       _exitSearchEditing();
+      return;
+    }
+    if (_expandGridView) {
+      setState(() {
+        _expandGridView = false;
+        _zone = _BrowserZone.grid;
+      });
+      unawaited(_reloadItems(resetOffset: false));
       return;
     }
     if (_zone == _BrowserZone.grid) {
@@ -1033,7 +1297,21 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       _scrollSidebarTo(_focusedSidebarIndex);
       return;
     }
-    _returnToLiveTv();
+    if (_zone == _BrowserZone.filters || _zone == _BrowserZone.modeToggle) {
+      setState(() {
+        _zone = _BrowserZone.sidebar;
+        _focusedSidebarIndex =
+            _selectedSidebarIndex.clamp(0, math.max(0, _sidebarCount - 1));
+      });
+      _scrollSidebarTo(_focusedSidebarIndex);
+      return;
+    }
+    if (_zone == _BrowserZone.sidebar &&
+        (_selectedGroup != 'All' || _filterMode != 'all' || _searchQuery.isNotEmpty)) {
+      _resetAllFilters();
+      return;
+    }
+    _returnToPreviousScreen();
   }
 
   Future<void> _activateFilterChip(int index) async {
@@ -1054,7 +1332,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           await _reloadItems(resetOffset: true);
         }
         break;
-      case 1: // Genre — unified canonical alphabetical list (with PIN padlock)
+      case 1: // Genre
         final visibleGenres = FloxGenres.visibleForProfile(
           isKid: ParentalControlService.instance.isKidProfile,
           explicitBlockedGenres: ParentalControlService.instance.blockedGenres,
@@ -1113,7 +1391,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           await _reloadItems(resetOffset: true);
         }
         break;
-      case 3: // Score — unified canonical score options
+      case 3: // Score
         final chosen = await showFloxTvPickerModal<double>(
           context: context,
           title: 'Filter by Score',
@@ -1154,10 +1432,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       case 5: // Reset
         _resetAllFilters();
         break;
-      case 6: // Search
-        _enterSearchEditing();
-        break;
-      case 7: // Ratings (PIN-based)
+      case 6: // Ratings (PIN-based)
         await FloxRatingsFilterChip.openPicker(
           context,
           returnFocusNode: _rootFocus,
@@ -1168,41 +1443,30 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                 ParentalControlService.instance.isAdultLabel(_selectedGenre)) {
               setState(() => _selectedGenre = 'All');
             }
-            _loadInitial();
+            unawaited(_loadInitial());
           },
         );
         break;
-      case 8: // Font Size
+      case 7: // Font Size
         await FloxFontSizeFilterChip.openPicker(
           context,
           returnFocusNode: _rootFocus,
         );
         if (mounted) setState(() {});
         break;
-      case 9: // Movies / Series Mode Toggle
+      case 8: // Refresh (PrimeReserve lazy categories + visible rows)
+        await _refreshPrimeReserveCatalog();
+        break;
+      case 9: // Back to Poster Rows
         setState(() {
-          _kind = _kind == 'movie' ? 'series' : 'movie';
+          _expandGridView = false;
           _filterMode = 'all';
           _selectedGroup = 'All';
-          _expandedPrefixes.clear();
-          _carouselItemsCache.clear();
-          _selectedSidebarIndex = 1;
-          _focusedSidebarIndex = 1;
-          _focusedGridIndex = 0;
-        });
-        await _loadInitial();
-        break;
-      case 10: // Refresh Catalog
-        await _refreshCatalog();
-        break;
-      case 11: // Back to Carousels
-        setState(() {
-          _filterMode = 'all';
-          _selectedGroup = 'All';
-          _selectedSidebarIndex = 1;
-          _focusedSidebarIndex = 1;
-          _focusedGridIndex = 0;
+          _selectedSidebarIndex = 0;
+          _focusedSidebarIndex = 0;
           _focusedFilterIndex = 0;
+          _focusedCarouselRow = 0;
+          _focusedCarouselCol = 0;
         });
         await _reloadItems(resetOffset: true);
         break;
@@ -1220,15 +1484,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
 
     final key = event.logicalKey;
 
-    // While editing search text, intercept Back/Escape/ArrowDown/ArrowUp to exit.
     if (_isEditingSearch) {
-      if (key == LogicalKeyboardKey.arrowUp) {
-        if (event is KeyDownEvent) {
-          _exitSearchEditing();
-          _focusBackButtonSafe();
-        }
-        return KeyEventResult.handled;
-      }
       if (isTvBackKey(key) || key == LogicalKeyboardKey.arrowDown) {
         if (event is KeyDownEvent) {
           _exitSearchEditing();
@@ -1239,9 +1495,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     }
 
     if (isTvBackKey(key)) {
-      if (event is KeyDownEvent) {
-        _handleBackAction();
-      }
+      if (event is KeyDownEvent) _handleBackAction();
       return KeyEventResult.handled;
     }
 
@@ -1262,45 +1516,35 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     }
 
     switch (_zone) {
-      case _BrowserZone.filters:
-        if (isArrowLeft) {
-          if (_focusedFilterIndex > 0) {
-            setState(() => _focusedFilterIndex--);
-          } else {
-            final int targetSide = _selectedSidebarIndex
-                .clamp(0, math.max<int>(0, _sidebarCount - 1))
-                .toInt();
-            setState(() {
-              _zone = _BrowserZone.sidebar;
-              _focusedSidebarIndex = targetSide;
-            });
-            _scrollSidebarTo(targetSide);
-          }
-          return KeyEventResult.handled;
-        }
-        if (isArrowRight) {
-          if (_focusedFilterIndex < _activeFilterChipCount - 1) {
-            setState(() => _focusedFilterIndex++);
+      case _BrowserZone.rail:
+        if (isArrowUp) {
+          if (_focusedRailIndex > 0) {
+            setState(() => _focusedRailIndex--);
           }
           return KeyEventResult.handled;
         }
         if (isArrowDown) {
-          if (_items.isNotEmpty) {
-            final targetGrid = _focusedGridIndex.clamp(0, _items.length - 1);
-            setState(() {
-              _zone = _BrowserZone.grid;
-              _focusedGridIndex = targetGrid;
-              _setFocusedItem(_items[targetGrid]);
-            });
-            _scrollGridTo(targetGrid);
+          if (_focusedRailIndex < _railItemCount - 1) {
+            setState(() => _focusedRailIndex++);
           }
           return KeyEventResult.handled;
         }
-        if (isArrowUp) {
+        if (isArrowRight) {
+          final targetSide =
+              _selectedSidebarIndex.clamp(0, math.max(0, _sidebarCount - 1));
+          setState(() {
+            _zone = _BrowserZone.sidebar;
+            _focusedSidebarIndex = targetSide;
+          });
+          _scrollSidebarTo(targetSide);
+          return KeyEventResult.handled;
+        }
+        if (isArrowLeft) {
+          if (event is KeyDownEvent) _returnToPreviousScreen();
           return KeyEventResult.handled;
         }
         if (isSelect && event is KeyDownEvent) {
-          unawaited(_activateFilterChip(_focusedFilterIndex));
+          unawaited(_activateRailIndex(_focusedRailIndex));
           return KeyEventResult.handled;
         }
         return KeyEventResult.handled;
@@ -1308,9 +1552,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       case _BrowserZone.sidebar:
         if (isArrowUp) {
           if (_focusedSidebarIndex <= 0) {
-            if (event is KeyDownEvent) {
-              _focusBackButtonSafe();
-            }
+            setState(() {
+              _zone = _BrowserZone.modeToggle;
+              _focusedModeIndex = _kind == 'series' ? 1 : 0;
+            });
           } else {
             final next = _focusedSidebarIndex - 1;
             setState(() => _focusedSidebarIndex = next);
@@ -1325,22 +1570,25 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           _scrollSidebarTo(next);
           return KeyEventResult.handled;
         }
+        if (isArrowLeft) {
+          setState(() => _zone = _BrowserZone.rail);
+          return KeyEventResult.handled;
+        }
         if (isArrowRight) {
           if (_isCarouselMode) {
             final cats = _carouselCategories;
             final targetRow = _focusedCarouselRow.clamp(0, cats.length - 1);
-            final key = '${_kind}::${_sortBy}::${cats[targetRow].name}';
+            final key = _rowCacheKey(cats[targetRow]);
             final rowItems = _carouselItemsCache[key] ?? const <FloxVodItem>[];
             final targetCol = rowItems.isNotEmpty
                 ? _focusedCarouselCol.clamp(0, rowItems.length - 1)
                 : 0;
+            _scheduleCarouselLoad(cats[targetRow]);
             setState(() {
               _zone = _BrowserZone.grid;
               _focusedCarouselRow = targetRow;
               _focusedCarouselCol = targetCol;
-              if (rowItems.isNotEmpty) {
-                _setFocusedItem(rowItems[targetCol]);
-              }
+              if (rowItems.isNotEmpty) _setFocusedItem(rowItems[targetCol]);
             });
             _scrollCarouselTo(targetRow, targetCol);
           } else if (_items.isNotEmpty) {
@@ -1353,24 +1601,92 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
             _scrollGridTo(targetGrid);
           } else {
             setState(() {
+              _zone = _BrowserZone.modeToggle;
+              _focusedModeIndex = _kind == 'series' ? 1 : 0;
+            });
+          }
+          return KeyEventResult.handled;
+        }
+        if (isSelect && event is KeyDownEvent) {
+          unawaited(_activateSidebarIndex(_focusedSidebarIndex));
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.handled;
+
+      case _BrowserZone.modeToggle:
+        if (isArrowLeft) {
+          if (_focusedModeIndex > 0) {
+            setState(() => _focusedModeIndex--);
+          } else {
+            final targetSide =
+                _selectedSidebarIndex.clamp(0, math.max(0, _sidebarCount - 1));
+            setState(() {
+              _zone = _BrowserZone.sidebar;
+              _focusedSidebarIndex = targetSide;
+            });
+            _scrollSidebarTo(targetSide);
+          }
+          return KeyEventResult.handled;
+        }
+        if (isArrowRight) {
+          if (_focusedModeIndex == 0) {
+            setState(() => _focusedModeIndex = 1);
+          } else {
+            setState(() {
               _zone = _BrowserZone.filters;
               _focusedFilterIndex = 0;
             });
           }
           return KeyEventResult.handled;
         }
-        if (isArrowLeft) {
-          if (event is KeyDownEvent) {
-            _returnToLiveTv();
+        if (isArrowDown) {
+          if (_isCarouselMode && _carouselCategories.isNotEmpty) {
+            setState(() => _zone = _BrowserZone.grid);
+            _scrollCarouselTo(_focusedCarouselRow, _focusedCarouselCol);
+          } else if (_items.isNotEmpty) {
+            setState(() => _zone = _BrowserZone.grid);
+            _scrollGridTo(_focusedGridIndex);
+          } else {
+            setState(() => _zone = _BrowserZone.sidebar);
           }
           return KeyEventResult.handled;
         }
-        if (isMenu && event is KeyDownEvent && _focusedSidebarIndex >= 5) {
-          _showCategoryContextMenu(_focusedSidebarIndex);
+        if (isSelect && event is KeyDownEvent) {
+          unawaited(_switchKind(_focusedModeIndex == 1 ? 'series' : 'movie'));
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.handled;
+
+      case _BrowserZone.filters:
+        if (isArrowLeft) {
+          if (_focusedFilterIndex > 0) {
+            setState(() => _focusedFilterIndex--);
+          } else {
+            setState(() {
+              _zone = _BrowserZone.modeToggle;
+              _focusedModeIndex = 1;
+            });
+          }
+          return KeyEventResult.handled;
+        }
+        if (isArrowRight) {
+          if (_focusedFilterIndex < _activeFilterChipCount - 1) {
+            setState(() => _focusedFilterIndex++);
+          }
+          return KeyEventResult.handled;
+        }
+        if (isArrowDown) {
+          if (_isCarouselMode && _carouselCategories.isNotEmpty) {
+            setState(() => _zone = _BrowserZone.grid);
+            _scrollCarouselTo(_focusedCarouselRow, _focusedCarouselCol);
+          } else if (_items.isNotEmpty) {
+            setState(() => _zone = _BrowserZone.grid);
+            _scrollGridTo(_focusedGridIndex);
+          }
           return KeyEventResult.handled;
         }
         if (isSelect && event is KeyDownEvent) {
-          _activateSidebarIndex(_focusedSidebarIndex);
+          unawaited(_activateFilterChip(_focusedFilterIndex));
           return KeyEventResult.handled;
         }
         return KeyEventResult.handled;
@@ -1384,7 +1700,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           }
           final row = _focusedCarouselRow.clamp(0, cats.length - 1);
           final cat = cats[row];
-          final key = '${_kind}::${_sortBy}::${cat.name}';
+          final key = _rowCacheKey(cat);
           final rowItems = _carouselItemsCache[key] ?? const <FloxVodItem>[];
           final col = rowItems.isNotEmpty
               ? _focusedCarouselCol.clamp(0, rowItems.length - 1)
@@ -1392,9 +1708,8 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
 
           if (isArrowLeft) {
             if (col == 0) {
-              final int targetSide = _selectedSidebarIndex
-                  .clamp(0, math.max<int>(0, _sidebarCount - 1))
-                  .toInt();
+              final targetSide = _selectedSidebarIndex
+                  .clamp(0, math.max(0, _sidebarCount - 1));
               setState(() {
                 _zone = _BrowserZone.sidebar;
                 _focusedSidebarIndex = targetSide;
@@ -1424,25 +1739,23 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           if (isArrowUp) {
             if (row > 0) {
               final nextRow = row - 1;
-              final nextKey = '${_kind}::${_sortBy}::${cats[nextRow].name}';
+              final nextCat = cats[nextRow];
               final nextItems =
-                  _carouselItemsCache[nextKey] ?? const <FloxVodItem>[];
+                  _carouselItemsCache[_rowCacheKey(nextCat)] ?? const <FloxVodItem>[];
               final nextCol = nextItems.isNotEmpty
                   ? col.clamp(0, nextItems.length - 1)
                   : 0;
-              unawaited(_ensureCarouselLoaded(cats[nextRow]));
+              _scheduleCarouselLoad(nextCat);
               setState(() {
                 _focusedCarouselRow = nextRow;
                 _focusedCarouselCol = nextCol;
-                if (nextItems.isNotEmpty) {
-                  _setFocusedItem(nextItems[nextCol]);
-                }
+                if (nextItems.isNotEmpty) _setFocusedItem(nextItems[nextCol]);
               });
               _scrollCarouselTo(nextRow, nextCol);
             } else {
               setState(() {
-                _zone = _BrowserZone.filters;
-                _focusedFilterIndex = 0;
+                _zone = _BrowserZone.modeToggle;
+                _focusedModeIndex = _kind == 'series' ? 1 : 0;
               });
             }
             return KeyEventResult.handled;
@@ -1450,37 +1763,40 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           if (isArrowDown) {
             if (row + 1 < cats.length) {
               final nextRow = row + 1;
-              final nextKey = '${_kind}::${_sortBy}::${cats[nextRow].name}';
+              final nextCat = cats[nextRow];
               final nextItems =
-                  _carouselItemsCache[nextKey] ?? const <FloxVodItem>[];
+                  _carouselItemsCache[_rowCacheKey(nextCat)] ?? const <FloxVodItem>[];
               final nextCol = nextItems.isNotEmpty
                   ? col.clamp(0, nextItems.length - 1)
                   : 0;
-              unawaited(_ensureCarouselLoaded(cats[nextRow]));
+              _scheduleCarouselLoad(nextCat);
               if (nextRow + 1 < cats.length) {
-                unawaited(_ensureCarouselLoaded(cats[nextRow + 1]));
+                _scheduleCarouselLoad(cats[nextRow + 1]);
               }
               setState(() {
                 _focusedCarouselRow = nextRow;
                 _focusedCarouselCol = nextCol;
-                if (nextItems.isNotEmpty) {
-                  _setFocusedItem(nextItems[nextCol]);
-                }
+                if (nextItems.isNotEmpty) _setFocusedItem(nextItems[nextCol]);
               });
               _scrollCarouselTo(nextRow, nextCol);
             }
             return KeyEventResult.handled;
           }
           if (isMenu && event is KeyDownEvent && rowItems.isNotEmpty) {
-            _showItemActionMenu(rowItems[col]);
+            unawaited(_showItemActionMenu(rowItems[col]));
             return KeyEventResult.handled;
           }
-          if (isSelect && event is KeyDownEvent && rowItems.isNotEmpty) {
-            _openItemDetails(rowItems[col], gridIndex: col);
+          if (isSelect && event is KeyDownEvent) {
+            if (rowItems.isNotEmpty) {
+              _openItemDetails(rowItems[col], rowIndex: row, colIndex: col);
+            } else {
+              _scheduleCarouselLoad(cat, force: true);
+            }
             return KeyEventResult.handled;
           }
           return KeyEventResult.handled;
         }
+
         final gridCount = _items.length;
         if (gridCount == 0) {
           setState(() {
@@ -1494,9 +1810,8 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         final col = idx % _gridColumns;
         if (isArrowLeft) {
           if (col == 0) {
-            final int targetSide = _selectedSidebarIndex
-                .clamp(0, math.max<int>(0, _sidebarCount - 1))
-                .toInt();
+            final targetSide =
+                _selectedSidebarIndex.clamp(0, math.max(0, _sidebarCount - 1));
             setState(() {
               _zone = _BrowserZone.sidebar;
               _focusedSidebarIndex = targetSide;
@@ -1520,8 +1835,6 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
               _setFocusedItem(_items[next]);
             });
             _scrollGridTo(next);
-          } else {
-            setState(() {});
           }
           return KeyEventResult.handled;
         }
@@ -1535,8 +1848,8 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
             _scrollGridTo(next);
           } else {
             setState(() {
-              _zone = _BrowserZone.filters;
-              _focusedFilterIndex = 0;
+              _zone = _BrowserZone.modeToggle;
+              _focusedModeIndex = _kind == 'series' ? 1 : 0;
             });
           }
           return KeyEventResult.handled;
@@ -1549,24 +1862,19 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
               _setFocusedItem(_items[next]);
             });
             _scrollGridTo(next);
-          } else {
-            final currentRow = idx ~/ _gridColumns;
-            final lastRow = (gridCount - 1) ~/ _gridColumns;
-            if (currentRow < lastRow) {
-              final next = gridCount - 1;
-              setState(() {
-                _focusedGridIndex = next;
-                _setFocusedItem(_items[next]);
-              });
-              _scrollGridTo(next);
-            } else {
-              setState(() {});
-            }
+          } else if (idx < gridCount - 1 &&
+              (idx ~/ _gridColumns) < ((gridCount - 1) ~/ _gridColumns)) {
+            final next = gridCount - 1;
+            setState(() {
+              _focusedGridIndex = next;
+              _setFocusedItem(_items[next]);
+            });
+            _scrollGridTo(next);
           }
           return KeyEventResult.handled;
         }
         if (isMenu && event is KeyDownEvent) {
-          _showItemActionMenu(_items[idx]);
+          unawaited(_showItemActionMenu(_items[idx]));
           return KeyEventResult.handled;
         }
         if (isSelect && event is KeyDownEvent) {
@@ -1594,7 +1902,8 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           body: SafeArea(
             child: Row(
               children: [
-                _buildLeftRail(),
+                _buildSlimIconRail(),
+                _buildCategoryAccordion(),
                 Expanded(child: _buildMainContent()),
               ],
             ),
@@ -1604,223 +1913,200 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     );
   }
 
-  Widget _buildLeftRail() {
-    final kindLabel = _kind == 'series' ? 'All series' : 'All movies';
-    final sectionTitle = _kind == 'series' ? 'OmiaTV SERIES' : 'OmiaTV MOVIES';
-
-    final railWidth =
-        (MediaQuery.sizeOf(context).width * 0.28).clamp(260.0, 340.0);
-
-    return Container(
-      width: railWidth,
-      decoration: BoxDecoration(
-        color: _railDark,
-        border: Border(
-          right: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-        ),
+  /// Column 1: Slim icon rail for global VOD actions.
+  Widget _buildSlimIconRail() {
+    final items = <({IconData icon, String tip, bool active})>[
+      (icon: Icons.arrow_back_rounded, tip: 'Back', active: false),
+      (
+        icon: Icons.search_rounded,
+        tip: 'Search',
+        active: _showSearchBar || _searchQuery.isNotEmpty,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 14, 14, 12),
-            child: Row(
-              children: [
-                FloxCompactBackButton(
-                  focusNode: _backButtonFocusNode,
-                  tooltip: 'Back',
-                  onPressed: () => _returnToLiveTv(),
-                  onKeyEvent: (_, event) {
-                    if (event is! KeyDownEvent) return KeyEventResult.ignored;
-                    if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-                      setState(() {
-                        _zone = _BrowserZone.sidebar;
-                        _focusedSidebarIndex = 0;
-                      });
-                      _scrollSidebarTo(0);
-                      _requestRootFocus();
-                      return KeyEventResult.handled;
-                    }
-                    if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-                      setState(() {
-                        _zone = _BrowserZone.filters;
-                        _focusedFilterIndex = 0;
-                      });
-                      _requestRootFocus();
-                      return KeyEventResult.handled;
-                    }
-                    if (isTvBackKey(event.logicalKey) ||
-                        event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-                      _returnToLiveTv();
-                      return KeyEventResult.handled;
-                    }
-                    return KeyEventResult.ignored;
+      (
+        icon: Icons.apps_rounded,
+        tip: 'All',
+        active: _filterMode == 'all' && _selectedGroup == 'All',
+      ),
+      (icon: Icons.schedule_rounded, tip: 'Recent', active: _filterMode == 'recent'),
+      (icon: Icons.star_rounded, tip: 'Favorites', active: _filterMode == 'favorites'),
+      (
+        icon: Icons.visibility_off_outlined,
+        tip: 'Hidden',
+        active: _filterMode == 'hidden',
+      ),
+      (
+        icon: _isRefreshingCategories ? Icons.sync_rounded : Icons.refresh_rounded,
+        tip: 'Refresh',
+        active: _isRefreshingCategories,
+      ),
+    ];
+
+    return ExcludeFocus(
+      excluding: true,
+      child: Container(
+        width: 58,
+        decoration: BoxDecoration(
+          color: _navRailDark,
+          border: Border(
+            right: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+          ),
+        ),
+        child: Column(
+          children: [
+            const SizedBox(height: 12),
+            for (int i = 0; i < items.length; i++) ...[
+              if (i == items.length - 1) const Spacer(),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: _RailIconButton(
+                  icon: items[i].icon,
+                  tooltip: items[i].tip,
+                  active: items[i].active,
+                  focused: !_isEditingSearch &&
+                      _zone == _BrowserZone.rail &&
+                      _focusedRailIndex == i,
+                  onTap: () {
+                    setState(() {
+                      _zone = _BrowserZone.rail;
+                      _focusedRailIndex = i;
+                    });
+                    unawaited(_activateRailIndex(i));
+                    if (i != 1 && i != 0) _requestRootFocus();
                   },
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    sectionTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: _accentCyan,
-                      fontSize: FloxTypography.sectionHeaderSize,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 1.2,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  '$_totalCount',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.6),
-                    fontSize: FloxTypography.badgeSize,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ExcludeFocus(
-              excluding: true,
-              child: ListView.builder(
-                controller: _sidebarScroll,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                itemCount: _sidebarCount,
-                itemBuilder: (context, idx) {
-                  final isFocused = !_isEditingSearch &&
-                      !_backButtonFocusNode.hasFocus &&
-                      _zone == _BrowserZone.sidebar &&
-                      _focusedSidebarIndex == idx;
-                  final isSelected = _selectedSidebarIndex == idx ||
-                      (idx == 0 &&
-                          (_showSearchBar || _searchQuery.isNotEmpty));
-
-                  IconData icon;
-                  String label;
-                  String? countText;
-                  bool indent = false;
-                  bool isAdultLocked = false;
-                  bool isParentPill = false;
-                  if (idx == 0) {
-                    icon = Icons.search;
-                    label = 'Search';
-                  } else if (idx == 1) {
-                    icon = _kind == 'series' ? Icons.tv : Icons.movie_outlined;
-                    label = kindLabel;
-                    countText = '${_kind == 'series' ? _seriesTotalCount : _movieTotalCount}';
-                    isParentPill = true;
-                  } else if (idx == 2) {
-                    icon = Icons.schedule;
-                    label = 'Recently added';
-                  } else if (idx == 3) {
-                    icon = Icons.star_outline;
-                    label = 'Favorites';
-                    countText = _favoriteIds.isNotEmpty
-                        ? '${_favoriteIds.length}'
-                        : null;
-                  } else if (idx == 4) {
-                    icon = Icons.visibility_off_outlined;
-                    label = 'Hidden';
-                  } else {
-                    final entry = _sidebarEntries[idx - 5];
-                    icon = entry.isPrefixGroup
-                        ? (entry.isExpanded
-                            ? Icons.keyboard_arrow_up_rounded
-                            : Icons.keyboard_arrow_down_rounded)
-                        : (entry.isChild
-                            ? Icons.subdirectory_arrow_right_rounded
-                            : Icons.folder_outlined);
-                    label = entry.isPrefixGroup || !entry.isChild
-                        ? entry.label.toUpperCase()
-                        : entry.label;
-                    countText = '${entry.count}';
-                    indent = entry.isChild;
-                    isAdultLocked = entry.isAdult;
-                    isParentPill = entry.isPrefixGroup || !entry.isChild;
-                  }
-
-                  final row = _BrowserSidebarRow(
-                    icon: icon,
-                    label: label,
-                    countText: countText,
-                    indent: indent,
-                    isParentPill: isParentPill,
-                    isAdultLocked: isAdultLocked,
-                    selected: isSelected,
-                    focused: isFocused,
-                    onTap: () {
-                      setState(() {
-                        _zone = _BrowserZone.sidebar;
-                        _focusedSidebarIndex = idx;
-                      });
-                      _activateSidebarIndex(idx);
-                      if (idx != 0) _requestRootFocus();
-                    },
-                    onLongPress: idx >= 5
-                        ? () => _showCategoryContextMenu(idx)
-                        : null,
-                  );
-
-                  if (idx == 5) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const SizedBox(
-                          height: _categoriesHeaderHeight,
-                          child: Padding(
-                            padding: EdgeInsets.fromLTRB(8, 6, 8, 4),
-                            child: Text(
-                              'CATEGORIES',
-                              style: TextStyle(
-                                color: Colors.white38,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 1.1,
-                              ),
-                            ),
-                          ),
-                        ),
-                        SizedBox(height: _sidebarRowHeight, child: row),
-                      ],
-                    );
-                  }
-                  return SizedBox(height: _sidebarRowHeight, child: row);
-                },
               ),
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.35),
-              border: Border(
-                top: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-              ),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                Text(
-                  'Hold OK: Menu',
-                  style: TextStyle(
-                    color: _accentCyan.withValues(alpha: 0.85),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
+              if (i == 0)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  child: Container(
+                    height: 1,
+                    color: Colors.white.withValues(alpha: 0.08),
                   ),
                 ),
-              ],
-            ),
-          ),
-        ],
+            ],
+            const SizedBox(height: 12),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildFilterBar() {
+  /// Column 2: Collapsible language/region category accordion.
+  Widget _buildCategoryAccordion() {
+    final screenW = MediaQuery.sizeOf(context).width;
+    final accordionWidth = (screenW * 0.25).clamp(245.0, 315.0);
+
+    return ExcludeFocus(
+      excluding: true,
+      child: Container(
+        width: accordionWidth,
+        decoration: BoxDecoration(
+          color: _accordionDark,
+          border: Border(
+            right: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 14, 12, 10),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.video_library_rounded,
+                    size: 18,
+                    color: _accentCyan,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _kind == 'series' ? 'VOD • SERIES' : 'VOD • MOVIES',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: _accentCyan,
+                        fontSize: FloxTypography.sectionHeaderSize,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1.0,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0x1E00D4FF),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: _accentCyan.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Text(
+                      '${_groups.length}',
+                      style: const TextStyle(
+                        color: _accentCyan,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: _accordionEntries.isEmpty && _loading
+                  ? const Center(
+                      child: SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.4,
+                          color: _accentCyan,
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      controller: _sidebarScroll,
+                      padding: const EdgeInsets.fromLTRB(10, 2, 10, 12),
+                      itemCount: _accordionEntries.length,
+                      itemBuilder: (context, idx) {
+                        final entry = _accordionEntries[idx];
+                        final isFocused = !_isEditingSearch &&
+                            _zone == _BrowserZone.sidebar &&
+                            _focusedSidebarIndex == idx;
+                        final isSelected = _selectedSidebarIndex == idx ||
+                            (entry.isAll &&
+                                _selectedGroup == 'All' &&
+                                _filterMode == 'all');
+                        return SizedBox(
+                          height: _sidebarRowHeight,
+                          child: _AccordionCategoryRow(
+                            entry: entry,
+                            selected: isSelected,
+                            focused: isFocused,
+                            isLoading: _carouselLoading.contains(
+                              '${_kind}::${_sortBy}::${entry.groupQuery}',
+                            ),
+                            onTap: () {
+                              setState(() {
+                                _zone = _BrowserZone.sidebar;
+                                _focusedSidebarIndex = idx;
+                              });
+                              unawaited(_activateSidebarIndex(idx));
+                              _requestRootFocus();
+                            },
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopBar() {
     final sortLabel = _sortOptions
         .firstWhere((s) => s.id == _sortBy, orElse: () => _sortOptions.first)
         .label;
@@ -1836,49 +2122,34 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     final chips = <({String label, bool active, IconData? icon})>[
       (label: 'Sort: $sortLabel', active: _sortBy != 'recent', icon: Icons.sort),
       (
-        label: _selectedGenre == 'All' ? 'Genre: All Genres' : 'Genre: $_selectedGenre',
+        label: _selectedGenre == 'All' ? 'Genre' : _selectedGenre,
         active: _selectedGenre != 'All',
         icon: Icons.category_outlined,
       ),
       (
-        label: _selectedYear == 'All' ? 'Year: All' : 'Year: $_selectedYear',
+        label: _selectedYear == 'All' ? 'Year' : _selectedYear,
         active: _selectedYear != 'All',
         icon: Icons.calendar_today_outlined,
       ),
       (
         label: _minRating < 0
-            ? 'Score: Unrated / No Score'
-            : (_minRating > 0
-                ? 'Score: ★ ${_minRating.toInt()}+'
-                : 'Score: All Scores'),
+            ? 'Unrated'
+            : (_minRating > 0 ? '★ ${_minRating.toInt()}+' : 'Score'),
         active: _minRating != 0,
         icon: Icons.star_outline,
       ),
       (
-        label: _selectedLanguage == 'All'
-            ? 'Language: All'
-            : 'Lang: $_selectedLanguage',
+        label: _selectedLanguage == 'All' ? 'Lang' : _selectedLanguage,
         active: _selectedLanguage != 'All',
         icon: Icons.translate,
       ),
-      (
-        label: 'Reset',
-        active: hasNonDefaultFilter,
-        icon: Icons.restart_alt,
-      ),
-      (
-        label: _searchQuery.isNotEmpty ? 'Search: $_searchQuery' : 'Search',
-        active: _searchQuery.isNotEmpty || _showSearchBar,
-        icon: Icons.search,
-      ),
+      (label: 'Reset', active: hasNonDefaultFilter, icon: Icons.restart_alt),
       (
         label: FloxRatingsFilterChip.currentLabel(),
         active: ParentalControlService.instance.effectiveMaxRating.isNotEmpty,
         icon: FloxRatingsFilterChip.isMatureTierLocked()
             ? Icons.lock_outline_rounded
-            : ((FloxProfileStorage.activeProfileNotifier.value?.hasPin == true)
-                ? Icons.lock_open_rounded
-                : Icons.shield_outlined),
+            : Icons.shield_outlined,
       ),
       (
         label: 'Text: ${FloxExtendedSettingsStore.appFontSize}',
@@ -1886,29 +2157,20 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         icon: Icons.format_size_rounded,
       ),
       (
-        label: _kind == 'movie' ? 'Switch to Series' : 'Switch to Movies',
-        active: false,
-        icon: _kind == 'movie' ? Icons.tv_rounded : Icons.movie_outlined,
-      ),
-      (
-        label: _isSyncingCatalog ? 'Syncing...' : 'Refresh Catalog',
-        active: _isSyncingCatalog,
+        label: _isRefreshingCategories ? 'Syncing...' : 'Refresh',
+        active: _isRefreshingCategories,
         icon: Icons.refresh_rounded,
       ),
-      if (_hasBackToAllChip)
-        (
-          label: 'Back to Carousels',
-          active: true,
-          icon: Icons.arrow_back_rounded,
-        ),
+      if (_hasBackToRowsChip)
+        (label: 'Back to Rows', active: true, icon: Icons.view_carousel_outlined),
     ];
 
     return ExcludeFocus(
       excluding: true,
       child: Container(
-        padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
         decoration: BoxDecoration(
-          color: const Color(0xFF0C1220),
+          color: const Color(0xFF0A1120),
           border: Border(
             bottom: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
           ),
@@ -1917,6 +2179,31 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
+              // Compact Movies | Series segmented toggle pill
+              _VodModeTogglePill(
+                kind: _kind,
+                moviesCount: _cachedMovieCount,
+                seriesCount: _cachedSeriesCount,
+                zoneFocused: !_isEditingSearch && _zone == _BrowserZone.modeToggle,
+                focusedIndex: _focusedModeIndex,
+                onSelectMovies: () {
+                  setState(() {
+                    _zone = _BrowserZone.modeToggle;
+                    _focusedModeIndex = 0;
+                  });
+                  unawaited(_switchKind('movie'));
+                  _requestRootFocus();
+                },
+                onSelectSeries: () {
+                  setState(() {
+                    _zone = _BrowserZone.modeToggle;
+                    _focusedModeIndex = 1;
+                  });
+                  unawaited(_switchKind('series'));
+                  _requestRootFocus();
+                },
+              ),
+              const SizedBox(width: 12),
               for (int i = 0; i < chips.length; i++) ...[
                 _VodFilterChip(
                   icon: chips[i].icon,
@@ -1933,7 +2220,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                     unawaited(_activateFilterChip(i));
                   },
                 ),
-                if (i < chips.length - 1) const SizedBox(width: 8),
+                if (i < chips.length - 1) const SizedBox(width: 7),
               ],
             ],
           ),
@@ -1942,44 +2229,37 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     );
   }
 
-  String _formatLastSynced(DateTime? dt) {
-    if (dt == null) return 'Cached';
-    final local = dt.toLocal();
-    final hh = local.hour.toString().padLeft(2, '0');
-    final mm = local.minute.toString().padLeft(2, '0');
-    return '${local.year}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')} $hh:$mm';
-  }
-
-  Widget _buildCatalogParityBar() {
+  Widget _buildStatusBar() {
+    final activeLabel = _selectedGroup == 'All'
+        ? 'All Categories'
+        : (_selectedGroup.startsWith('__GROUP__:')
+            ? _selectedGroup.substring('__GROUP__:'.length)
+            : _selectedGroup);
     return Container(
-      padding: const EdgeInsets.fromLTRB(18, 6, 18, 6),
+      padding: const EdgeInsets.fromLTRB(16, 5, 16, 5),
       decoration: BoxDecoration(
-        color: const Color(0xFF0A111E),
+        color: const Color(0xFF080E1A),
         border: Border(
-          bottom: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
+          bottom: BorderSide(color: Colors.white.withValues(alpha: 0.05)),
         ),
       ),
       child: Row(
         children: [
           Icon(
-            _isSyncingCatalog ? Icons.sync_rounded : Icons.storage_rounded,
+            _isRefreshingCategories ? Icons.sync_rounded : Icons.bolt_rounded,
             size: 13,
-            color: _isSyncingCatalog
-                ? kFloxTvAccent
-                : Colors.white.withValues(alpha: 0.5),
+            color: _isRefreshingCategories
+                ? _accentCyan
+                : _accentCyan.withValues(alpha: 0.72),
           ),
-          const SizedBox(width: 7),
+          const SizedBox(width: 6),
           Expanded(
             child: Text(
-              _isSyncingCatalog && _syncProgressText.isNotEmpty
-                  ? _syncProgressText
-                  : 'Categories: ${_groups.length}  •  Movies: $_movieTotalCount  •  Series: $_seriesTotalCount  •  Last Synced: ${_formatLastSynced(_lastSyncedAt)}',
+              '$_statusText  •  $activeLabel',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: _isSyncingCatalog
-                    ? kFloxTvAccent
-                    : Colors.white.withValues(alpha: 0.62),
+                color: Colors.white.withValues(alpha: 0.65),
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
               ),
@@ -1994,15 +2274,15 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildFilterBar(),
-        _buildCatalogParityBar(),
+        _buildTopBar(),
+        _buildStatusBar(),
         if (_showSearchBar)
           ExcludeFocus(
             excluding: !_isEditingSearch,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
               child: Container(
-                height: 42,
+                height: 40,
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 decoration: BoxDecoration(
                   color: const Color(0xFF141D2F),
@@ -2037,11 +2317,11 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                         textInputAction: TextInputAction.search,
                         onChanged: (val) {
                           setState(() => _searchQuery = val.trim());
-                          _reloadItems(resetOffset: true);
+                          unawaited(_reloadItems(resetOffset: true));
                         },
                         onSubmitted: (val) {
                           setState(() => _searchQuery = val.trim());
-                          _reloadItems(resetOffset: true);
+                          unawaited(_reloadItems(resetOffset: true));
                           _exitSearchEditing();
                         },
                       ),
@@ -2054,14 +2334,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                             _searchQuery = '';
                             _showSearchBar = false;
                           });
-                          _reloadItems(resetOffset: true);
+                          unawaited(_reloadItems(resetOffset: true));
                           _exitSearchEditing();
                         },
-                        child: const Icon(
-                          Icons.close,
-                          size: 18,
-                          color: Colors.white60,
-                        ),
+                        child: const Icon(Icons.close, size: 18, color: Colors.white60),
                       ),
                   ],
                 ),
@@ -2077,103 +2353,133 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
             excluding: true,
             child: _loading
                 ? const Center(
-                    child: CircularProgressIndicator(color: Color(0xFF00D4FF)),
+                    child: CircularProgressIndicator(color: _accentCyan),
                   )
                 : _isCarouselMode
                     ? _buildCarouselPane()
                     : _items.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.video_library_outlined,
-                              size: 46,
-                              color: Colors.white.withValues(alpha: 0.35),
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              'No ${_kind == 'series' ? 'series' : 'movies'} match this filter',
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              'Update your IPTV playlist in Settings -> IPTV or pick another category.',
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.45),
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
-                        ),
-                      )
-                    : LayoutBuilder(
-                        builder: (context, constraints) {
-                          _gridViewportWidth = constraints.maxWidth;
-                          return GridView.builder(
-                            controller: _gridScroll,
-                            padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
-                            gridDelegate:
-                                const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: _gridColumns,
-                              childAspectRatio: 0.67,
-                              crossAxisSpacing: 14,
-                              mainAxisSpacing: 14,
-                            ),
-                            itemCount: _items.length,
-                            itemBuilder: (context, idx) {
-                              final item = _items[idx];
-                              final isFocused = !_isEditingSearch &&
-                                  _zone == _BrowserZone.grid &&
-                                  _focusedGridIndex == idx;
-                              return _BrowserPosterCard(
-                                item: item,
-                                isFavorite: _favoriteIds.contains(item.id),
-                                focused: isFocused,
-                                onTap: () {
-                                  _openItemDetails(item, gridIndex: idx);
-                                },
-                                onLongPress: () {
-                                  setState(() {
-                                    _zone = _BrowserZone.grid;
-                                    _focusedGridIndex = idx;
-                                    _setFocusedItem(item);
-                                  });
-                                  _showItemActionMenu(item);
-                                },
-                              );
-                            },
-                          );
-                        },
-                      ),
+                        ? _buildEmptyState()
+                        : _buildPosterGrid(),
           ),
         ),
       ],
     );
   }
 
+  Widget _buildEmptyState() {
+    final hasProfile = _primeProfile != null;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.video_library_outlined,
+              size: 46,
+              color: Colors.white.withValues(alpha: 0.32),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              hasProfile
+                  ? 'No ${_kind == 'series' ? 'series' : 'movies'} match this selection'
+                  : 'No primary Xtream profile found',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white70,
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              hasProfile
+                  ? 'Select a category from the left accordion or tap Refresh.'
+                  : 'Pin your primary Xtream playlist in Settings → IPTV.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.45),
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPosterGrid() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _gridViewportWidth = constraints.maxWidth;
+        return GridView.builder(
+          controller: _gridScroll,
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: _gridColumns,
+            childAspectRatio: 0.67,
+            crossAxisSpacing: 14,
+            mainAxisSpacing: 14,
+          ),
+          itemCount: _items.length,
+          itemBuilder: (context, idx) {
+            final item = _items[idx];
+            final isFocused = !_isEditingSearch &&
+                _zone == _BrowserZone.grid &&
+                _focusedGridIndex == idx;
+            return _BrowserPosterCard(
+              item: item,
+              isFavorite: _favoriteIds.contains(item.id),
+              focused: isFocused,
+              onTap: () => _openItemDetails(item, gridIndex: idx),
+              onLongPress: () {
+                setState(() {
+                  _zone = _BrowserZone.grid;
+                  _focusedGridIndex = idx;
+                  _setFocusedItem(item);
+                });
+                unawaited(_showItemActionMenu(item));
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
+  /// Stacked horizontal poster rows for the selected group or sub-category.
   Widget _buildCarouselPane() {
     final cats = _carouselCategories;
+    if (cats.isEmpty) return _buildEmptyState();
+
     return ListView.builder(
       controller: _carouselVerticalScroll,
-      padding: const EdgeInsets.fromLTRB(18, 10, 18, 28),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
       itemCount: cats.length,
       itemBuilder: (context, rowIdx) {
         final cat = cats[rowIdx];
-        final cacheKey = '${_kind}::${_sortBy}::${cat.name}';
+        final cacheKey = _rowCacheKey(cat);
         final rowItems = _carouselItemsCache[cacheKey];
-        if (rowItems == null) {
+        final isRowLoading = _carouselLoading.contains(cacheKey);
+        final rowError = _carouselErrors[cacheKey];
+        final displayCount = _itemCountByCategory[cat.name] ?? cat.count;
+
+        if (rowItems == null &&
+            !isRowLoading &&
+            !_carouselQueued.contains(cacheKey) &&
+            !_carouselFailed.contains(cacheKey)) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) unawaited(_ensureCarouselLoaded(cat));
+            if (mounted) _scheduleCarouselLoad(cat);
           });
         }
+
         final hCtrl = _carouselRowScroll(rowIdx);
+        final isRowFocused = !_isEditingSearch &&
+            _zone == _BrowserZone.grid &&
+            _focusedCarouselRow == rowIdx;
+
         return SizedBox(
-          height: 266,
+          height: _carouselRowHeight,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -2181,55 +2487,67 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Row(
                   children: [
+                    Container(
+                      width: 3,
+                      height: 15,
+                      margin: const EdgeInsets.only(right: 8),
+                      decoration: BoxDecoration(
+                        color: isRowFocused
+                            ? _accentCyan
+                            : _accentCyan.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
                     Expanded(
                       child: Text(
                         cat.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 15,
+                        style: TextStyle(
+                          color: isRowFocused ? Colors.white : Colors.white.withValues(alpha: 0.9),
+                          fontSize: 14.5,
                           fontWeight: FontWeight.w800,
                           letterSpacing: 0.2,
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0x2400D4FF),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: const Color(0x6600D4FF),
+                    if (displayCount > 0) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0x2200D4FF),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: const Color(0x5500D4FF)),
+                        ),
+                        child: Text(
+                          '$displayCount',
+                          style: const TextStyle(
+                            color: _accentCyan,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
-                      child: Text(
-                        '${cat.count}',
-                        style: const TextStyle(
-                          color: Color(0xFF00D4FF),
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
+                    ],
                     const SizedBox(width: 10),
                     GestureDetector(
                       onTap: () {
                         setState(() {
                           _selectedGroup = cat.name;
+                          _expandGridView = true;
                           _filterMode = 'all';
                           _focusedGridIndex = 0;
                         });
-                        _reloadItems(resetOffset: true);
+                        unawaited(_reloadItems(resetOffset: true));
                       },
                       child: const Text(
                         'View All →',
                         style: TextStyle(
-                          color: Color(0xFF00D4FF),
+                          color: _accentCyan,
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
                         ),
@@ -2239,25 +2557,60 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                 ),
               ),
               Expanded(
-                child: rowItems == null
-                    ? const Center(
-                        child: SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.2,
-                            color: Color(0xFF00D4FF),
+                child: (rowItems == null || isRowLoading) && (rowItems?.isEmpty ?? true)
+                    ? const Align(
+                        alignment: Alignment.centerLeft,
+                        child: Padding(
+                          padding: EdgeInsets.only(left: 14),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.0,
+                                  color: _accentCyan,
+                                ),
+                              ),
+                              SizedBox(width: 10),
+                              Text(
+                                'Loading category...',
+                                style: TextStyle(
+                                  color: Colors.white54,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       )
-                    : rowItems.isEmpty
-                        ? const Align(
+                    : (rowItems == null || rowItems.isEmpty)
+                        ? Align(
                             alignment: Alignment.centerLeft,
-                            child: Text(
-                              'No titles in this category',
-                              style: TextStyle(
-                                color: Colors.white54,
-                                fontSize: 12,
+                            child: GestureDetector(
+                              onTap: () => _scheduleCarouselLoad(cat, force: true),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.04),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.1),
+                                  ),
+                                ),
+                                child: Text(
+                                  rowError != null
+                                      ? '$rowError • Tap to retry'
+                                      : 'No titles in this category',
+                                  style: const TextStyle(
+                                    color: Colors.white60,
+                                    fontSize: 12,
+                                  ),
+                                ),
                               ),
                             ),
                           )
@@ -2274,20 +2627,16 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                               return Padding(
                                 padding: const EdgeInsets.only(right: 12),
                                 child: SizedBox(
-                                  width: 136,
+                                  width: 138,
                                   child: _BrowserPosterCard(
                                     item: item,
                                     isFavorite: _favoriteIds.contains(item.id),
                                     focused: isFocused,
-                                    onTap: () {
-                                      setState(() {
-                                        _zone = _BrowserZone.grid;
-                                        _focusedCarouselRow = rowIdx;
-                                        _focusedCarouselCol = colIdx;
-                                        _setFocusedItem(item);
-                                      });
-                                      _openItemDetails(item, gridIndex: colIdx);
-                                    },
+                                    onTap: () => _openItemDetails(
+                                      item,
+                                      rowIndex: rowIdx,
+                                      colIndex: colIdx,
+                                    ),
                                     onLongPress: () {
                                       setState(() {
                                         _zone = _BrowserZone.grid;
@@ -2295,7 +2644,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                                         _focusedCarouselCol = colIdx;
                                         _setFocusedItem(item);
                                       });
-                                      _showItemActionMenu(item);
+                                      unawaited(_showItemActionMenu(item));
                                     },
                                   ),
                                 ),
@@ -2303,7 +2652,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                             },
                           ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
             ],
           ),
         );
@@ -2314,16 +2663,16 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   Widget _buildTopSynopsisBanner() {
     final item = _focusedItem;
     if (item == null || item.id != _focusedItemKey) {
-      return const SizedBox(height: 12);
+      return const SizedBox(height: 6);
     }
     final isGridFocused = _zone == _BrowserZone.grid;
     return Container(
-      padding: const EdgeInsets.fromLTRB(18, 12, 18, 10),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: [
-            const Color(0xFF131B2E),
-            _bgDark.withValues(alpha: 0.9),
+            const Color(0xFF121B2E),
+            _bgDark.withValues(alpha: 0.92),
           ],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
@@ -2338,7 +2687,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           Row(
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 margin: const EdgeInsets.only(right: 8),
                 decoration: BoxDecoration(
                   color: isGridFocused
@@ -2355,9 +2704,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                   isGridFocused ? 'FOCUSED' : 'PREVIEW',
                   style: TextStyle(
                     color: isGridFocused ? _accentCyan : Colors.white70,
-                    fontSize: 10,
+                    fontSize: 9.5,
                     fontWeight: FontWeight.w800,
-                    letterSpacing: 0.8,
+                    letterSpacing: 0.7,
                   ),
                 ),
               ),
@@ -2368,37 +2717,201 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: Colors.white,
-                    fontSize: 17,
+                    fontSize: 15.5,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
               ),
               if (item.releaseDate.isNotEmpty) ...[
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 VodMetaBadge(item.releaseDate),
               ],
               if (item.rating.isNotEmpty) ...[
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 VodMetaBadge('★ ${item.rating}', highlight: true),
-              ],
-              if (item.genre.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                VodMetaBadge(item.genre),
               ],
             ],
           ),
-          const SizedBox(height: 5),
-          Text(
-            item.plot.isNotEmpty
-                ? item.plot
-                : '${item.group} • Press OK for details & playback, or Hold OK for options.',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.72),
-              fontSize: 12.5,
-              height: 1.35,
+          if (item.plot.isNotEmpty) ...[
+            const SizedBox(height: 3),
+            Text(
+              item.plot,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.7),
+                fontSize: 12,
+              ),
             ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _RailIconButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final bool active;
+  final bool focused;
+  final VoidCallback onTap;
+
+  const _RailIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.active,
+    required this.focused,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = focused
+        ? kFloxTvInvertedText
+        : (active ? kFloxTvAccent : Colors.white70);
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: AnimatedScale(
+          scale: focused ? 1.08 : 1.0,
+          duration: const Duration(milliseconds: 90),
+          child: Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: focused
+                  ? kFloxTvFocusFill
+                  : (active
+                      ? const Color(0x2200D4FF)
+                      : Colors.white.withValues(alpha: 0.04)),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: focused
+                    ? kFloxTvAccent
+                    : (active
+                        ? kFloxTvAccent.withValues(alpha: 0.48)
+                        : Colors.white12),
+                width: focused ? 2.0 : 1.0,
+              ),
+              boxShadow: focused ? kFloxTvDoubleRingShadows : const [],
+            ),
+            child: Icon(icon, size: 19, color: fg),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VodModeTogglePill extends StatelessWidget {
+  final String kind;
+  final int moviesCount;
+  final int seriesCount;
+  final bool zoneFocused;
+  final int focusedIndex;
+  final VoidCallback onSelectMovies;
+  final VoidCallback onSelectSeries;
+
+  const _VodModeTogglePill({
+    required this.kind,
+    required this.moviesCount,
+    required this.seriesCount,
+    required this.zoneFocused,
+    required this.focusedIndex,
+    required this.onSelectMovies,
+    required this.onSelectSeries,
+  });
+
+  Widget _segment({
+    required String label,
+    required IconData icon,
+    required bool selected,
+    required bool focused,
+    required VoidCallback onTap,
+  }) {
+    final fg = focused
+        ? kFloxTvInvertedText
+        : (selected ? kFloxTvAccent : Colors.white70);
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 14, color: fg),
+        const SizedBox(width: 5),
+        Text(
+          label,
+          style: TextStyle(
+            color: fg,
+            fontSize: 12,
+            fontWeight: focused || selected ? FontWeight.w800 : FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 90),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: focused
+              ? kFloxTvFocusFill
+              : (selected ? const Color(0x2800D4FF) : Colors.transparent),
+          borderRadius: BorderRadius.circular(16),
+          border: focused
+              ? Border.all(color: kFloxTvAccent, width: 1.8)
+              : null,
+          boxShadow: focused ? kFloxTvDoubleRingShadows : const [],
+        ),
+        child: focused
+            ? IconTheme.merge(
+                data: const IconThemeData(color: kFloxTvInvertedText),
+                child: DefaultTextStyle.merge(
+                  style: const TextStyle(
+                    color: kFloxTvInvertedText,
+                    fontWeight: FontWeight.w800,
+                  ),
+                  child: content,
+                ),
+              )
+            : content,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isMovies = kind != 'series';
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: const Color(0xFF101A2D),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: kFloxTvAccent.withValues(alpha: 0.35),
+          width: 1.1,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _segment(
+            label: moviesCount > 0 ? 'Movies ($moviesCount)' : 'Movies',
+            icon: Icons.movie_outlined,
+            selected: isMovies,
+            focused: zoneFocused && focusedIndex == 0,
+            onTap: onSelectMovies,
+          ),
+          const SizedBox(width: 2),
+          _segment(
+            label: seriesCount > 0 ? 'Series ($seriesCount)' : 'Series',
+            icon: Icons.tv_rounded,
+            selected: !isMovies,
+            focused: zoneFocused && focusedIndex == 1,
+            onTap: onSelectSeries,
           ),
         ],
       ),
@@ -2423,18 +2936,15 @@ class _VodFilterChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final fg = focused
+        ? kFloxTvInvertedText
+        : (active ? kFloxTvAccent : Colors.white70);
     final content = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (icon != null) ...[
-          Icon(
-            icon,
-            size: 14,
-            color: focused
-                ? kFloxTvInvertedText
-                : (active ? kFloxTvAccent : Colors.white70),
-          ),
-          const SizedBox(width: 6),
+          Icon(icon, size: 13.5, color: fg),
+          const SizedBox(width: 5),
         ],
         Text(
           label,
@@ -2442,7 +2952,7 @@ class _VodFilterChip extends StatelessWidget {
             color: focused
                 ? kFloxTvInvertedText
                 : (active ? Colors.white : Colors.white70),
-            fontSize: 12,
+            fontSize: 11.5,
             fontWeight: focused || active ? FontWeight.w800 : FontWeight.w600,
           ),
         ),
@@ -2456,15 +2966,14 @@ class _VodFilterChip extends StatelessWidget {
         scale: focused ? 1.04 : 1.0,
         duration: const Duration(milliseconds: 90),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6.5),
           decoration: BoxDecoration(
-            gradient: focused ? kTvFocusGradient : null,
             color: focused
                 ? kFloxTvFocusFill
                 : active
                     ? const Color(0xFF0E2A38)
                     : Colors.white.withValues(alpha: 0.06),
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(
               color: focused
                   ? kFloxTvAccent
@@ -2493,53 +3002,45 @@ class _VodFilterChip extends StatelessWidget {
   }
 }
 
-class _VodSidebarEntry {
+class _VodAccordionEntry {
   final String label;
   final String groupQuery;
-  final int count;
+  final int badgeCount;
+  final bool isAll;
   final bool isAdult;
-  final bool isPrefixGroup;
+  final bool isParentGroup;
   final bool isExpanded;
   final bool isChild;
-  final String prefixKey;
+  final String parentKey;
   final List<FloxGroupCount> subCategories;
 
-  const _VodSidebarEntry({
+  const _VodAccordionEntry({
     required this.label,
     required this.groupQuery,
-    required this.count,
+    required this.badgeCount,
+    this.isAll = false,
     this.isAdult = false,
-    this.isPrefixGroup = false,
+    this.isParentGroup = false,
     this.isExpanded = false,
     this.isChild = false,
-    this.prefixKey = '',
+    this.parentKey = '',
     this.subCategories = const [],
   });
 }
 
-class _BrowserSidebarRow extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String? countText;
-  final bool indent;
-  final bool isParentPill;
-  final bool isAdultLocked;
+class _AccordionCategoryRow extends StatelessWidget {
+  final _VodAccordionEntry entry;
   final bool selected;
   final bool focused;
+  final bool isLoading;
   final VoidCallback onTap;
-  final VoidCallback? onLongPress;
 
-  const _BrowserSidebarRow({
-    required this.icon,
-    required this.label,
-    this.countText,
-    this.indent = false,
-    this.isParentPill = false,
-    this.isAdultLocked = false,
+  const _AccordionCategoryRow({
+    required this.entry,
     required this.selected,
     required this.focused,
+    required this.isLoading,
     required this.onTap,
-    this.onLongPress,
   });
 
   @override
@@ -2548,60 +3049,92 @@ class _BrowserSidebarRow extends StatelessWidget {
         ? kFloxTvInvertedText
         : selected
             ? kFloxTvAccent
-            : Colors.white.withValues(alpha: 0.88);
+            : Colors.white.withValues(alpha: entry.isChild ? 0.8 : 0.92);
+
+    final IconData leadingIcon;
+    if (entry.isAll) {
+      leadingIcon = Icons.apps_rounded;
+    } else if (entry.isParentGroup) {
+      leadingIcon = entry.isExpanded
+          ? Icons.keyboard_arrow_up_rounded
+          : Icons.keyboard_arrow_down_rounded;
+    } else {
+      leadingIcon = Icons.subdirectory_arrow_right_rounded;
+    }
+
+    final showBadge = entry.badgeCount > 0 || entry.isParentGroup || entry.isAll;
+
     final rowContent = Row(
       children: [
-        Icon(
-          icon,
-          size: 16,
-          color: fg,
-        ),
-        const SizedBox(width: 9),
+        Icon(leadingIcon, size: entry.isParentGroup ? 18 : 15, color: fg),
+        const SizedBox(width: 8),
         Expanded(
           child: Text(
-            label,
+            entry.label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: fg,
-              fontSize: indent ? 12.5 : 13,
-              fontWeight: focused || isParentPill || selected
+              fontSize: entry.isChild ? 12 : 12.5,
+              fontWeight: focused || entry.isParentGroup || entry.isAll || selected
                   ? FontWeight.w800
                   : FontWeight.w600,
-              letterSpacing: isParentPill && !indent ? 0.3 : 0,
+              letterSpacing: entry.isParentGroup ? 0.4 : 0.1,
             ),
           ),
         ),
-        if (isAdultLocked && !ParentalControlService.instance.isAdultUnlocked) ...[
-          const Padding(
-            padding: EdgeInsets.only(right: 6),
+        if (entry.isAdult && !ParentalControlService.instance.isAdultUnlocked) ...[
+          Padding(
+            padding: const EdgeInsets.only(right: 5),
             child: Icon(
               Icons.lock_rounded,
-              size: 14,
-              color: Color(0xFFEF4444),
+              size: 13,
+              color: focused ? kFloxTvInvertedText : const Color(0xFFEF4444),
             ),
           ),
         ],
-        if (countText != null)
+        if (isLoading)
+          Padding(
+            padding: const EdgeInsets.only(left: 4),
+            child: SizedBox(
+              width: 12,
+              height: 12,
+              child: CircularProgressIndicator(
+                strokeWidth: 1.8,
+                color: focused ? kFloxTvInvertedText : kFloxTvAccent,
+              ),
+            ),
+          )
+        else if (showBadge)
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            constraints: const BoxConstraints(minWidth: 22),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            alignment: Alignment.center,
             decoration: BoxDecoration(
               color: focused
-                  ? kFloxTvInvertedText.withValues(alpha: 0.14)
+                  ? kFloxTvInvertedText.withValues(alpha: 0.16)
                   : selected
-                      ? kFloxTvAccent.withValues(alpha: 0.18)
-                      : const Color(0xFF132642),
+                      ? kFloxTvAccent.withValues(alpha: 0.2)
+                      : const Color(0xFF152947),
               borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: focused
+                    ? kFloxTvInvertedText.withValues(alpha: 0.28)
+                    : (entry.isParentGroup
+                        ? kFloxTvAccent.withValues(alpha: 0.35)
+                        : Colors.white12),
+                width: 0.8,
+              ),
             ),
             child: Text(
-              countText!,
+              '${entry.badgeCount}',
               style: TextStyle(
                 color: focused
                     ? kFloxTvInvertedText
                     : selected
                         ? kFloxTvAccent
                         : Colors.white70,
-                fontSize: 11,
+                fontSize: 10.5,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -2610,32 +3143,31 @@ class _BrowserSidebarRow extends StatelessWidget {
     );
 
     return Padding(
-      padding: EdgeInsets.only(bottom: 6, left: indent ? 16 : 0),
+      padding: EdgeInsets.only(bottom: 5, left: entry.isChild ? 16 : 0),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        onLongPress: onLongPress,
         child: AnimatedScale(
           scale: focused ? 1.02 : 1.0,
-          duration: const Duration(milliseconds: 120),
+          duration: const Duration(milliseconds: 100),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             decoration: BoxDecoration(
               color: focused
                   ? kFloxTvFocusFill
                   : selected
                       ? const Color(0x2200D4FF)
-                      : indent
-                          ? const Color(0xFF091426)
-                          : const Color(0xFF0D1B30),
-              borderRadius: BorderRadius.circular(indent ? 12 : 14),
+                      : entry.isChild
+                          ? const Color(0xFF091324)
+                          : const Color(0xFF0E1B31),
+              borderRadius: BorderRadius.circular(entry.isChild ? 10 : 12),
               border: Border.all(
                 color: focused
                     ? kFloxTvAccent
                     : selected
                         ? kFloxTvAccent.withValues(alpha: 0.5)
-                        : const Color(0xFF1E3454),
-                width: focused ? 2.0 : 1.1,
+                        : const Color(0xFF1C304E),
+                width: focused ? 2.0 : 1.0,
               ),
               boxShadow: focused ? kFloxTvDoubleRingShadows : const [],
             ),
@@ -2645,7 +3177,7 @@ class _BrowserSidebarRow extends StatelessWidget {
                     child: DefaultTextStyle.merge(
                       style: const TextStyle(
                         color: kFloxTvInvertedText,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w800,
                       ),
                       child: rowContent,
                     ),
@@ -2675,14 +3207,14 @@ class _BrowserPosterCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const cyan = Color(0xFF00D4FF);
+    const cyan = kFloxTvAccent;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       onLongPress: onLongPress,
       child: AnimatedScale(
         scale: focused ? 1.04 : 1.0,
-        duration: const Duration(milliseconds: 120),
+        duration: const Duration(milliseconds: 110),
         child: Container(
           decoration: BoxDecoration(
             color: const Color(0xFF131B2E),
@@ -2733,11 +3265,7 @@ class _BrowserPosterCard extends StatelessWidget {
                       ),
                       if (isFavorite) ...[
                         const SizedBox(width: 4),
-                        const Icon(
-                          Icons.star,
-                          size: 16,
-                          color: cyan,
-                        ),
+                        const Icon(Icons.star, size: 16, color: cyan),
                       ],
                     ],
                   ),
@@ -2779,7 +3307,6 @@ class _BrowserPosterCard extends StatelessWidget {
   }
 }
 
-
 class VodMetaBadge extends StatelessWidget {
   final String text;
   final bool highlight;
@@ -2792,19 +3319,19 @@ class VodMetaBadge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: highlight
-            ? const Color(0xFF00E5FF).withValues(alpha: 0.2)
+            ? const Color(0xFF00D4FF).withValues(alpha: 0.2)
             : Colors.white.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(6),
         border: Border.all(
           color: highlight
-              ? const Color(0xFF00E5FF).withValues(alpha: 0.6)
+              ? const Color(0xFF00D4FF).withValues(alpha: 0.6)
               : Colors.white12,
         ),
       ),
       child: Text(
         text,
         style: TextStyle(
-          color: highlight ? const Color(0xFF00E5FF) : Colors.white70,
+          color: highlight ? const Color(0xFF00D4FF) : Colors.white70,
           fontSize: 11.5,
           fontWeight: FontWeight.w700,
         ),

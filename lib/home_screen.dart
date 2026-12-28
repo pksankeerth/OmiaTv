@@ -584,15 +584,12 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
         });
       case FloxSubmenuTarget.iptvLive:
         _selectMenuIndex(3);
-      case FloxSubmenuTarget.iptvMovies:
-      case FloxSubmenuTarget.iptvSeries:
+      case FloxSubmenuTarget.iptvVod:
       case FloxSubmenuTarget.iptvCatchup:
       case FloxSubmenuTarget.iptvMultiView:
         final Widget routeScreen = switch (target) {
-          FloxSubmenuTarget.iptvMovies =>
+          FloxSubmenuTarget.iptvVod =>
             const FloxVodScreen(initialKind: 'movie'),
-          FloxSubmenuTarget.iptvSeries =>
-            const FloxVodScreen(initialKind: 'series'),
           FloxSubmenuTarget.iptvCatchup => const FloxCatchUpScreen(),
           _ => const FloxMultiviewScreen(sourceLabel: 'OmiaTV LIVE'),
         };

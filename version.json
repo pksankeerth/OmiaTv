@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.83",
-  "build_number": "216",
-  "buildNumber": 216,
+  "version": "1.7.84",
+  "build_number": "217",
+  "buildNumber": 217,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.83+216/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.84+217/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.83+216: Excluded pure ##### / divider / empty dummy channel rows from Xtream/M3U parsing, caches, counts, Search, Live TV, and SportsHub while preserving real channels wrapped in # symbols intact."
+  "notes": "v1.7.84+217: Consolidated IPTV sub-menu to 4 items (Live TV, VOD, Catchup, MultiView) and shipped the 3-column Accordion Category + Horizontal Poster-Row VOD Hub with Movies | Series toggle, PrimeReserve-only lazy Xtream caching, and strict D-pad Back focus restoration."
 }
