@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.67',
+      title: 'Player Overlay Cleanup, Live Edge Recovery & VOD/Live Buffering Tuning',
+      changes: [
+        'Removed redundant Volume + / - buttons from the in-player bottom control bar so Fire TV remote system volume controls remain unobstructed',
+        'Fixed Live TV 1-minute replay loop and long-session buffering by flushing/clearing Media3 media items, trimming allocator buffers on channel switch/reconnect, and snapping live streams to the live edge on reconnect and resume',
+        'Separated Live vs VOD buffering profiles in FloxAdaptiveLoadControl (30s-90s forward buffer with 96MB cap and time-prioritized thresholds for VOD Direct Streams; lean 10s-30s buffer for Live TV)',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.66',
       title: 'Fix: Skip Automatic Live TV Re-Fetch When Cache Is Already Loaded',
       changes: [

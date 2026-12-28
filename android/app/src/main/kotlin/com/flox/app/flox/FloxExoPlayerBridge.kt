@@ -60,12 +60,15 @@ private class FloxAdaptiveLoadControl : LoadControl {
     private val liveControl = DefaultLoadControl.Builder()
         .setAllocator(sharedAllocator)
         .setBufferDurationsMs(
-            15_000,  // minBufferMs (absorbs live sports HLS/TS segment jitter on 1.5-2GB Fire TV)
-            50_000,  // maxBufferMs
+    private val liveControl = DefaultLoadControl.Builder()
+        .setAllocator(sharedAllocator)
+        .setBufferDurationsMs(
+            10_000,  // minBufferMs (lean live buffer close to live edge)
+            30_000,  // maxBufferMs
             2_500,   // bufferForPlaybackMs
             5_000,   // bufferForPlaybackAfterRebufferMs
         )
-        .setTargetBufferBytes(56 * 1024 * 1024)
+        .setTargetBufferBytes(32 * 1024 * 1024)
         .setPrioritizeTimeOverSizeThresholds(true)
         .setBackBuffer(0, false)
         .build()
@@ -73,12 +76,12 @@ private class FloxAdaptiveLoadControl : LoadControl {
     private val vodControl = DefaultLoadControl.Builder()
         .setAllocator(sharedAllocator)
         .setBufferDurationsMs(
-            30_000,  // minBufferMs (smooth high-bitrate 4K/Debrid buffering on Fire TV Stick)
-            60_000,  // maxBufferMs
+            30_000,  // minBufferMs (healthy forward buffer for VOD Direct Stream MP4/MKV)
+            90_000,  // maxBufferMs
             2_500,   // bufferForPlaybackMs
-            6_000,   // bufferForPlaybackAfterRebufferMs
+            5_000,   // bufferForPlaybackAfterRebufferMs
         )
-        .setTargetBufferBytes(64 * 1024 * 1024)
+        .setTargetBufferBytes(96 * 1024 * 1024)
         .setPrioritizeTimeOverSizeThresholds(true)
         .setBackBuffer(15_000, false)
         .build()
@@ -102,11 +105,19 @@ private class FloxAdaptiveLoadControl : LoadControl {
     }
 
     override fun onStopped(playerId: PlayerId) {
-        active.onStopped(playerId)
+        liveControl.onStopped(playerId)
+        vodControl.onStopped(playerId)
+        sharedAllocator.trim()
     }
 
     override fun onReleased(playerId: PlayerId) {
-        active.onReleased(playerId)
+        liveControl.onReleased(playerId)
+        vodControl.onReleased(playerId)
+        sharedAllocator.trim()
+    }
+
+    fun trimBuffers() {
+        sharedAllocator.trim()
     }
 
     override fun getAllocator(playerId: PlayerId): Allocator = sharedAllocator
@@ -210,6 +221,7 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
             player.pause()
             player.stop()
             player.clearMediaItems()
+            adaptiveLoadControl?.trimBuffers()
         } catch (e: Exception) {
             Log.w(TAG, "Flush before reconnect ignored: ${e.message}")
         }
@@ -589,12 +601,7 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
                     mediaSessionId++
                     lastVideoWidth = 0
                     lastVideoHeight = 0
-                    if (hasActiveMedia) {
-                        flushPlayerForReconnect(player)
-                    } else {
-                        mainHandler.removeCallbacks(stallWatchdog)
-                        mainHandler.removeCallbacks(pendingReconnectRunnable)
-                    }
+                    flushPlayerForReconnect(player)
 
                     currentUrl = url
                     currentHeaders = headers
@@ -642,8 +649,16 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
 
             "play" -> {
                 try {
-                    exoPlayer?.playWhenReady = true
-                    exoPlayer?.play()
+                    val p = exoPlayer
+                    if (p != null && currentIsLive && p.isCurrentMediaItemLive) {
+                        val liveOffset = p.currentLiveOffset
+                        if (liveOffset == C.TIME_UNSET || liveOffset > 10_000L) {
+                            Log.i(TAG, "Resuming live stream at live edge (offset=${liveOffset}ms)")
+                            p.seekToDefaultPosition()
+                        }
+                    }
+                    p?.playWhenReady = true
+                    p?.play()
                     result.success(true)
                 } catch (e: Exception) {
                     result.error("PLAY_FAILED", e.message, null)
@@ -762,6 +777,10 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
                 if (player != null && hasActiveMedia && currentUrl.isNotEmpty()) {
                     val posMs = if (!currentIsLive) max(0L, player.currentPosition) else C.TIME_UNSET
                     val wasPlaying = player.playWhenReady
+                    flushPlayerForReconnect(player)
+                    if (currentIsLive) {
+                        needsLiveEdgeSeek = true
+                    }
                     loadCurrentSource(posMs, autoPlay = wasPlaying)
                 }
                 result.success(true)
@@ -936,10 +955,10 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
                 if (currentIsLive && needsLiveEdgeSeek) {
                     needsLiveEdgeSeek = false
                     val p = exoPlayer
-                    if (p != null && p.isCurrentMediaItemLive && p.isCurrentMediaItemSeekable) {
+                    if (p != null && p.isCurrentMediaItemLive) {
                         val liveOffset = p.currentLiveOffset
-                        if (liveOffset != C.TIME_UNSET && liveOffset > 15_000L) {
-                            Log.i(TAG, "Snapping live stream to live edge (was ${liveOffset}ms behind)")
+                        if (liveOffset == C.TIME_UNSET || liveOffset > 5_000L) {
+                            Log.i(TAG, "Snapping live stream to live edge (offset=${liveOffset}ms)")
                             p.seekToDefaultPosition()
                         }
                     }
@@ -1022,6 +1041,12 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
                 val isAdaptive = lower.contains(".m3u8") || lower.contains(".mpd") || lower.contains(".ism")
                 val posMs = if (!currentIsLive && player != null) max(0L, player.currentPosition) else C.TIME_UNSET
                 val wasPlaying = player?.playWhenReady ?: true
+                if (player != null) {
+                    flushPlayerForReconnect(player)
+                }
+                if (currentIsLive) {
+                    needsLiveEdgeSeek = true
+                }
                 currentAudioCompatMode = "pcm"
                 trackSelector?.let { ts ->
                     val builder = ts.buildUponParameters()

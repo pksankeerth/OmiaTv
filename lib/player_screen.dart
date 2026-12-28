@@ -272,8 +272,6 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   final FocusNode _osdPrevEpFocusNode = FocusNode(debugLabel: 'OsdPrevEpButton');
   final FocusNode _osdNextEpFocusNode = FocusNode(debugLabel: 'OsdNextEpButton');
   final FocusNode _osdMuteFocusNode = FocusNode(debugLabel: 'OsdMuteButton');
-  final FocusNode _osdVolDownFocusNode = FocusNode(debugLabel: 'OsdVolDownButton');
-  final FocusNode _osdVolUpFocusNode = FocusNode(debugLabel: 'OsdVolUpButton');
   final FocusNode _osdSourcesFocusNode = FocusNode(debugLabel: 'OsdSourcesButton');
   final FocusNode _osdPinVerifyFocusNode =
       FocusNode(debugLabel: 'OsdPinVerifyButton');
@@ -575,8 +573,6 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     _osdPrevEpFocusNode.dispose();
     _osdNextEpFocusNode.dispose();
     _osdMuteFocusNode.dispose();
-    _osdVolDownFocusNode.dispose();
-    _osdVolUpFocusNode.dispose();
     _osdSourcesFocusNode.dispose();
     _osdPinVerifyFocusNode.dispose();
     _osdFavFocusNode.dispose();
@@ -2680,19 +2676,6 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     }
   }
 
-  Future<void> _adjustVolume(double delta) async {
-    final next = (_volume + delta).clamp(0.0, 1.0);
-    setState(() {
-      _volume = next;
-      _isMuted = next <= 0.001;
-      if (next > 0.05) {
-        _preMuteVolume = next;
-      }
-    });
-    await _player.setVolume(next);
-    _scheduleOsdHide();
-  }
-
   List<String> _collectResolvedSources() {
     final seen = <String>{};
     final out = <String>[];
@@ -4180,8 +4163,6 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                         prevEpFocusNode: _osdPrevEpFocusNode,
                         nextEpFocusNode: _osdNextEpFocusNode,
                         muteFocusNode: _osdMuteFocusNode,
-                        volDownFocusNode: _osdVolDownFocusNode,
-                        volUpFocusNode: _osdVolUpFocusNode,
                         sourcesFocusNode: _osdSourcesFocusNode,
                         pinVerifyFocusNode: _osdPinVerifyFocusNode,
                         favoriteFocusNode: _osdFavFocusNode,
@@ -4234,8 +4215,6 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                         onPrevEpisode: _playPrevInQueue,
                         onNextEpisode: _playNextInQueue,
                         onToggleMute: _toggleMute,
-                        onVolumeDown: () => _adjustVolume(-0.1),
-                        onVolumeUp: () => _adjustVolume(0.1),
                         onOpenSources: _openSourcesPicker,
                         onTogglePinVerify: () => unawaited(_togglePinSportsMatch()),
                         onToggleFavorite: () => unawaited(_toggleChannelFavorite()),
@@ -4283,8 +4262,8 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
   final FocusNode prevEpFocusNode;
   final FocusNode nextEpFocusNode;
   final FocusNode muteFocusNode;
-  final FocusNode volDownFocusNode;
-  final FocusNode volUpFocusNode;
+  final FocusNode? volDownFocusNode;
+  final FocusNode? volUpFocusNode;
   final FocusNode sourcesFocusNode;
   final FocusNode? pinVerifyFocusNode;
   final FocusNode? favoriteFocusNode;
@@ -4305,8 +4284,8 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
   final VoidCallback onPrevEpisode;
   final VoidCallback onNextEpisode;
   final VoidCallback onToggleMute;
-  final VoidCallback onVolumeDown;
-  final VoidCallback onVolumeUp;
+  final VoidCallback? onVolumeDown;
+  final VoidCallback? onVolumeUp;
   final VoidCallback onOpenSources;
   final VoidCallback? onTogglePinVerify;
   final VoidCallback? onToggleFavorite;
@@ -4340,8 +4319,8 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
     required this.prevEpFocusNode,
     required this.nextEpFocusNode,
     required this.muteFocusNode,
-    required this.volDownFocusNode,
-    required this.volUpFocusNode,
+    this.volDownFocusNode,
+    this.volUpFocusNode,
     required this.sourcesFocusNode,
     this.pinVerifyFocusNode,
     this.favoriteFocusNode,
@@ -4361,8 +4340,8 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
     required this.onPrevEpisode,
     required this.onNextEpisode,
     required this.onToggleMute,
-    required this.onVolumeDown,
-    required this.onVolumeUp,
+    this.onVolumeDown,
+    this.onVolumeUp,
     required this.onOpenSources,
     this.onTogglePinVerify,
     this.onToggleFavorite,
@@ -4385,8 +4364,6 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
       if (showSeriesEp) prevEpFocusNode,
       if (showSeriesEp) nextEpFocusNode,
       if (showTransportAndVolume) muteFocusNode,
-      if (showTransportAndVolume) volDownFocusNode,
-      if (showTransportAndVolume) volUpFocusNode,
       sourcesFocusNode,
       if (showPinVerify && pinVerifyFocusNode != null) pinVerifyFocusNode!,
       if (showFavorite && favoriteFocusNode != null) favoriteFocusNode!,
@@ -4511,7 +4488,7 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
           ),
         ),
       ],
-      if (showTransportAndVolume) ...[
+      if (showTransportAndVolume)
         wrapOrder(
           _OsdChipButton(
             focusNode: muteFocusNode,
@@ -4522,25 +4499,6 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
             onPressed: onToggleMute,
           ),
         ),
-        wrapOrder(
-          _OsdChipButton(
-            focusNode: volDownFocusNode,
-            icon: Icons.volume_down,
-            label: 'Vol -',
-            onKeyEvent: (n, ev) => handleDeckKey(n, ev),
-            onPressed: onVolumeDown,
-          ),
-        ),
-        wrapOrder(
-          _OsdChipButton(
-            focusNode: volUpFocusNode,
-            icon: Icons.volume_up_rounded,
-            label: 'Vol +',
-            onKeyEvent: (n, ev) => handleDeckKey(n, ev),
-            onPressed: onVolumeUp,
-          ),
-        ),
-      ],
       wrapOrder(
         _OsdChipButton(
           focusNode: sourcesFocusNode,
