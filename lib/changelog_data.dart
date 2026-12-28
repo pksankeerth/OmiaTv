@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.76',
+      title: 'Unified Search + Filters & Auto-Hiding Bottom Hint Bar',
+      changes: [
+        'Retired the standalone Discover tab and IndexedStack from Explore so Fire TV mounts only one lightweight Search + Filters screen, eliminating duplicate poster grids and rapid-switch crashes',
+        'Added lightweight inline Genre, Year, and Rating/Score filter chips plus non-blocking deferred single-page browse filtering directly inside Search while preserving local-first first-frame rendering',
+        'Updated the bottom remote-navigation hint bar to auto-hide after 4s of inactivity, stay hidden during full-screen playback, briefly re-show on remote navigation or screen transitions, and cancel all timers cleanly on dispose',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.75',
       title: 'Fix: Cap Fire TV Image Cache & Eliminate Queued D-Pad Lag',
       changes: [

@@ -99,6 +99,7 @@ class FloxSearchScreen extends StatefulWidget {
   final String? initialProviderName;
   final List<int>? initialProviderIds;
   final String? initialProviderRegion;
+  final String? initialGenreId;
   final bool embeddedInExplore;
   final FocusNode? externalEntryFocusNode;
   final VoidCallback? onMoveUpToExploreTab;
@@ -108,6 +109,7 @@ class FloxSearchScreen extends StatefulWidget {
     this.initialProviderName,
     this.initialProviderIds,
     this.initialProviderRegion,
+    this.initialGenreId,
     this.embeddedInExplore = false,
     this.externalEntryFocusNode,
     this.onMoveUpToExploreTab,
@@ -170,6 +172,11 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
   bool _isNumericKeyboard = false;
   FloxSearchBucket _selectedBucket = FloxSearchBucket.all;
   FloxGenreOption _selectedGenre = FloxGenres.all;
+  FloxYearFilterOption _selectedYear = FloxDiscoverFilters.allYears;
+  FloxRatingFilterOption _selectedMinScore = FloxDiscoverFilters.allRatings;
+  bool _hasActiveBrowseMode = false;
+  bool _isDisposed = false;
+  final Set<String> _discoverMatchedKeys = <String>{};
   bool _isSearchingNetwork = false;
   int _searchSeq = 0;
   Timer? _debounceTimer;
@@ -215,31 +222,57 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     _scopedProviderIds = widget.initialProviderIds ?? const [];
     final rawRegion = (widget.initialProviderRegion ?? '').trim().toUpperCase();
     _scopedProviderRegion = rawRegion.isEmpty ? 'US' : rawRegion;
+    final initGenre = (widget.initialGenreId ?? '').trim();
+    if (initGenre.isNotEmpty) {
+      _selectedGenre = FloxGenres.byId(initGenre);
+      _hasActiveBrowseMode = !_selectedGenre.isAll;
+    }
     FloxTvBackCoordinator.register(_handleSearchBack);
     FloxNavShell.instance.registerTopLevelFocusAnchor(
-      isAtFirstItem: () => _searchBarFocus.hasFocus || _keyboardAnchorFocus.hasFocus,
-      focusFirstItem: () {
-        if (_searchBarFocus.canRequestFocus) {
-          _searchBarFocus.requestFocus();
-        } else if (_keyboardAnchorFocus.canRequestFocus) {
-          _keyboardAnchorFocus.requestFocus();
-        }
-      },
+      isAtFirstItem: () =>
+          _searchBarFocus.hasFocus || _keyboardAnchorFocus.hasFocus,
+      focusFirstItem: _focusFirstItem,
     );
     _loadRecentSearches();
-    unawaited(_discoverSearchableStremioCatalogs());
-    if (!widget.embeddedInExplore) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted &&
-            _searchBarFocus.canRequestFocus &&
-            _searchBarFocus.context != null) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_isDisposed || !mounted) return;
+      if (!widget.embeddedInExplore) {
+        if (_searchBarFocus.canRequestFocus && _searchBarFocus.context != null) {
           _searchBarFocus.requestFocus();
-        } else if (mounted &&
-            _keyboardAnchorFocus.canRequestFocus &&
+        } else if (_keyboardAnchorFocus.canRequestFocus &&
             _keyboardAnchorFocus.context != null) {
           _keyboardAnchorFocus.requestFocus();
         }
-      });
+      }
+      // Defer all network catalog discovery and optional initial filter fetch
+      // until after the first frame so D-pad input stays immediately responsive.
+      unawaited(_discoverSearchableStremioCatalogs());
+      if (_hasActiveBrowseMode) {
+        _triggerDiscoverBrowse();
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant FloxSearchScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialGenreId != oldWidget.initialGenreId) {
+      final nextGenre = (widget.initialGenreId ?? '').trim();
+      final resolved =
+          nextGenre.isNotEmpty ? FloxGenres.byId(nextGenre) : FloxGenres.all;
+      if (resolved.id != _selectedGenre.id) {
+        setState(() {
+          _selectedGenre = resolved;
+          _hasActiveBrowseMode =
+              _query.trim().isEmpty && _hasNonDefaultFilters;
+        });
+        if (_query.trim().isEmpty && _hasNonDefaultFilters) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (_isDisposed || !mounted) return;
+            _triggerDiscoverBrowse();
+          });
+        }
+      }
     }
   }
 
@@ -271,13 +304,14 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
 
   @override
   void dispose() {
+    _isDisposed = true;
     _searchSeq++;
     if (_subscribedRoute != null) {
       floxRouteObserver.unsubscribe(this);
       _subscribedRoute = null;
     }
     FloxTvBackCoordinator.unregister(_handleSearchBack);
-    FloxNavShell.instance.clearTopLevelFocusAnchor(_focusFirstFallback);
+    FloxNavShell.instance.clearTopLevelFocusAnchor(_focusFirstItem);
     _debounceTimer?.cancel();
     _debounceTimer = null;
     _searchController.dispose();
@@ -290,16 +324,33 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     super.dispose();
   }
 
-  void _focusFirstFallback() {}
+  void _focusFirstItem() {
+    if (_isDisposed || !mounted) return;
+    if (_searchBarFocus.canRequestFocus && _searchBarFocus.context != null) {
+      _searchBarFocus.requestFocus();
+    } else if (_keyboardAnchorFocus.canRequestFocus &&
+        _keyboardAnchorFocus.context != null) {
+      _keyboardAnchorFocus.requestFocus();
+    }
+  }
+
+  bool get _hasNonDefaultFilters =>
+      !_selectedGenre.isAll ||
+      !_selectedYear.isAll ||
+      !_selectedMinScore.isAll;
 
   bool _handleSearchBack() {
-    if (!mounted) return false;
+    if (_isDisposed || !mounted) return false;
     if (_selectedBucket != FloxSearchBucket.all) {
       setState(() => _selectedBucket = FloxSearchBucket.all);
       return true;
     }
     if (_query.isNotEmpty) {
       _clearQuery();
+      return true;
+    }
+    if (_hasNonDefaultFilters || _hasActiveBrowseMode) {
+      _clearAllFilters();
       return true;
     }
     return false;
@@ -466,11 +517,40 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     if (_searchController.text.isNotEmpty) {
       _searchController.clear();
     }
+    _discoverMatchedKeys.clear();
+    if (_hasNonDefaultFilters) {
+      setState(() {
+        _query = '';
+        _hasActiveBrowseMode = true;
+      });
+      _triggerDiscoverBrowse();
+      return;
+    }
     setState(() {
       _query = '';
+      _hasActiveBrowseMode = false;
       _isSearchingNetwork = false;
       for (final list in _resultsByBucket.values) {
         list.clear();
+      }
+    });
+  }
+
+  void _clearAllFilters() {
+    _debounceTimer?.cancel();
+    _searchSeq++;
+    _discoverMatchedKeys.clear();
+    setState(() {
+      _selectedBucket = FloxSearchBucket.all;
+      _selectedGenre = FloxGenres.all;
+      _selectedYear = FloxDiscoverFilters.allYears;
+      _selectedMinScore = FloxDiscoverFilters.allRatings;
+      if (_query.trim().isEmpty) {
+        _hasActiveBrowseMode = false;
+        _isSearchingNetwork = false;
+        for (final list in _resultsByBucket.values) {
+          list.clear();
+        }
       }
     });
   }
@@ -513,6 +593,10 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     final seq = ++_searchSeq;
 
     if (clean.isEmpty) {
+      if (_hasNonDefaultFilters || _hasActiveBrowseMode) {
+        _triggerDiscoverBrowse();
+        return;
+      }
       setState(() {
         _isSearchingNetwork = false;
         for (final list in _resultsByBucket.values) {
@@ -522,15 +606,290 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
       return;
     }
 
+    _discoverMatchedKeys.clear();
+    _hasActiveBrowseMode = false;
+
     // Debounce both local SQLite and federated network search by 350ms so
     // rapid typing or D-pad key presses never trigger continuous rebuilds.
     _debounceTimer = Timer(const Duration(milliseconds: 350), () {
-      if (!mounted || seq != _searchSeq) return;
+      if (_isDisposed || !mounted || seq != _searchSeq) return;
       if (!_isSearchingNetwork) {
         setState(() => _isSearchingNetwork = true);
       }
       unawaited(_runInstantLocalSqliteSearch(clean, seq));
       unawaited(_runFederatedNetworkSearch(clean, seq));
+    });
+  }
+
+  void _triggerDiscoverBrowse() {
+    _debounceTimer?.cancel();
+    _discoverMatchedKeys.clear();
+    final seq = ++_searchSeq;
+    setState(() {
+      _hasActiveBrowseMode = true;
+      _isSearchingNetwork = true;
+    });
+    _debounceTimer = Timer(const Duration(milliseconds: 120), () {
+      if (_isDisposed || !mounted || seq != _searchSeq) return;
+      unawaited(_runDiscoverBrowse(seq));
+    });
+  }
+
+  Future<void> _runDiscoverBrowse(int seq) async {
+    final db = FloxIptvDatabase.instance;
+    final genreLabel = _selectedGenre.isAll ? 'All' : _selectedGenre.label;
+    final yearStr =
+        _selectedYear.exactYear != null ? '${_selectedYear.exactYear}' : 'All';
+    final minVote = _selectedMinScore.minVoteAverage ?? 0.0;
+    final localVodMatchedKeys = <String>{};
+
+    // 1. Immediate local-first IPTV VOD match so posters appear with zero freeze.
+    try {
+      final localMovies = await db.queryVodItems(
+        kind: 'movie',
+        genre: genreLabel,
+        year: yearStr,
+        minRating: minVote,
+        limit: 24,
+      );
+      final localSeries = await db.queryVodItems(
+        kind: 'series',
+        genre: genreLabel,
+        year: yearStr,
+        minRating: minVote,
+        limit: 24,
+      );
+      if (_isDisposed || !mounted || seq != _searchSeq) return;
+
+      final localVodItems = <FloxFederatedSearchItem>[];
+      final seenVod = <String>{};
+      for (final v in [...localMovies.items, ...localSeries.items]) {
+        if (!seenVod.add(v.id)) continue;
+        if (!ParentalControlService.instance.isAdultUnlocked &&
+            (ParentalControlService.instance.isAdultIptvText(v.name) ||
+                ParentalControlService.instance.isAdultIptvText(v.group))) {
+          continue;
+        }
+        final cat = FloxMediaTaxonomy.classify(
+          mediaType: v.isSeries ? 'series' : 'movie',
+          genreNames: [v.group],
+          title: v.name,
+        );
+        final item = FloxFederatedSearchItem(
+          id: v.id,
+          title: v.name,
+          year: v.releaseDate,
+          rating: v.rating,
+          meta: '${cat.cardBadge} • ${v.group}',
+          synopsis: v.plot.isNotEmpty ? v.plot : v.group,
+          posterUrl: v.posterUrl,
+          backdropUrl: v.backdropUrl.isNotEmpty ? v.backdropUrl : v.posterUrl,
+          sourceBadge: 'IPTV VOD',
+          bucket: FloxSearchBucket.iptvVod,
+          mediaType: v.isSeries ? 'series' : 'movie',
+          vodItem: v,
+        );
+        localVodItems.add(item);
+        localVodMatchedKeys.add(item.dedupeKey);
+      }
+      _discoverMatchedKeys
+        ..clear()
+        ..addAll(localVodMatchedKeys);
+      setState(() {
+        _resultsByBucket[FloxSearchBucket.iptvVod] = localVodItems;
+      });
+    } catch (_) {}
+
+    if (_isDisposed || !mounted || seq != _searchSeq) return;
+
+    // 2. Single-page lightweight TMDB discover fetch (deferred, non-blocking).
+    final apiKey = FloxSettingsStore.tmdbApiKey.trim();
+    if (apiKey.isEmpty) {
+      if (!_isDisposed && mounted && seq == _searchSeq) {
+        setState(() => _isSearchingNetwork = false);
+      }
+      return;
+    }
+
+    final wantMovie = !_selectedGenre.forceTv &&
+        (_selectedBucket == FloxSearchBucket.all ||
+            _selectedBucket == FloxSearchBucket.movies);
+    final wantTv = _selectedBucket == FloxSearchBucket.all ||
+        _selectedBucket == FloxSearchBucket.series ||
+        _selectedBucket == FloxSearchBucket.soap ||
+        _selectedBucket == FloxSearchBucket.shows;
+
+    final movieItems = <FloxFederatedSearchItem>[];
+    final seriesItems = <FloxFederatedSearchItem>[];
+    final soapItems = <FloxFederatedSearchItem>[];
+    final showsItems = <FloxFederatedSearchItem>[];
+    final fetchedMatchedKeys = <String>{};
+    final dateRange = _selectedYear.resolveDateRange();
+    final parental = ParentalControlService.instance;
+
+    Future<void> fetchDiscover(bool isTv) async {
+      final params = <String, String>{
+        'language': 'en-US',
+        'sort_by': 'popularity.desc',
+        'page': '1',
+        'include_adult':
+            parental.isAdultUnlocked && _selectedGenre.includeAdult
+                ? 'true'
+                : 'false',
+      };
+      final genreQuery = isTv
+          ? (_selectedBucket == FloxSearchBucket.soap
+              ? FloxMediaTaxonomy.soapGenreId
+              : _selectedBucket == FloxSearchBucket.shows
+                  ? FloxMediaTaxonomy.showsGenreQuery
+                  : _selectedGenre.tvGenreQuery)
+          : _selectedGenre.movieGenreQuery;
+      if (genreQuery.isNotEmpty) {
+        params['with_genres'] = genreQuery;
+      }
+      if (_selectedYear.exactYear != null) {
+        params[isTv ? 'first_air_date_year' : 'primary_release_year'] =
+            '${_selectedYear.exactYear}';
+      } else {
+        if (dateRange.gte != null && dateRange.gte!.isNotEmpty) {
+          params[isTv ? 'first_air_date.gte' : 'primary_release_date.gte'] =
+              dateRange.gte!;
+        }
+        if (dateRange.lte != null && dateRange.lte!.isNotEmpty) {
+          params[isTv ? 'first_air_date.lte' : 'primary_release_date.lte'] =
+              dateRange.lte!;
+        }
+      }
+      if (_selectedMinScore.minVoteAverage != null) {
+        params['vote_average.gte'] =
+            _selectedMinScore.minVoteAverage!.toStringAsFixed(1);
+        params['vote_count.gte'] = '15';
+      } else if (_selectedMinScore.isUnrated) {
+        params['vote_count.lte'] = '0';
+      }
+
+      final enforced = parental.enforceTmdbDiscoverParams(
+        params,
+        isDiscoverEndpoint: true,
+        isTv: isTv,
+      );
+      try {
+        final req = FloxIptvIngestionService.buildTmdbRequest(
+          isTv ? '/3/discover/tv' : '/3/discover/movie',
+          queryParameters: enforced,
+          apiKeyOrToken: apiKey,
+        );
+        final res = await FloxIptvIngestionService.resilientGet(
+          req.uri.toString(),
+          extraHeaders: req.headers,
+          timeout: const Duration(seconds: 8),
+        );
+        if (res.statusCode != 200) return;
+        final decoded =
+            jsonDecode(utf8.decode(res.bodyBytes, allowMalformed: true));
+        final list =
+            (decoded is Map ? decoded['results'] as List? : null) ?? const [];
+        for (final raw in list) {
+          if (raw is! Map) continue;
+          final rawMap = Map<String, dynamic>.from(raw);
+          if (!parental.isAdultUnlocked && parental.isAdultTmdbItem(rawMap)) {
+            continue;
+          }
+          final id = (raw['id'] ?? '').toString().trim();
+          final title = (isTv
+                  ? (raw['name'] ?? raw['original_name'] ?? '')
+                  : (raw['title'] ?? raw['original_title'] ?? ''))
+              .toString()
+              .trim();
+          if (id.isEmpty || title.isEmpty) continue;
+          final release = (isTv
+                  ? (raw['first_air_date'] ?? '')
+                  : (raw['release_date'] ?? ''))
+              .toString()
+              .trim();
+          final year = release.length >= 4 ? release.substring(0, 4) : '';
+          final vote = raw['vote_average'] is num
+              ? (raw['vote_average'] as num).toStringAsFixed(1)
+              : '';
+          final posterPath = (raw['poster_path'] ?? '').toString().trim();
+          final backdropPath = (raw['backdrop_path'] ?? '').toString().trim();
+          final posterUrl = posterPath.isNotEmpty
+              ? 'https://image.tmdb.org/t/p/w500$posterPath'
+              : (backdropPath.isNotEmpty
+                  ? 'https://image.tmdb.org/t/p/w500$backdropPath'
+                  : '');
+          final backdropUrl = backdropPath.isNotEmpty
+              ? 'https://image.tmdb.org/t/p/w780$backdropPath'
+              : posterUrl;
+          final rawGenreIds = (raw['genre_ids'] as List?) ?? const [];
+          final cat = isTv
+              ? FloxMediaTaxonomy.classify(
+                  mediaType: 'series',
+                  genreIds: rawGenreIds,
+                  title: title,
+                )
+              : FloxMediaCategory.movies;
+          final bucket = switch (cat) {
+            FloxMediaCategory.soap => FloxSearchBucket.soap,
+            FloxMediaCategory.shows => FloxSearchBucket.shows,
+            FloxMediaCategory.series => FloxSearchBucket.series,
+            _ => FloxSearchBucket.movies,
+          };
+          final item = FloxFederatedSearchItem(
+            id: id,
+            title: title,
+            year: year,
+            rating: vote == '0.0' ? '' : vote,
+            meta: [
+              cat.cardBadge,
+              if (year.isNotEmpty) year,
+              'TMDB',
+            ].join(' • '),
+            synopsis: (raw['overview'] ?? '').toString().trim(),
+            posterUrl: posterUrl,
+            backdropUrl: backdropUrl,
+            sourceBadge: cat.label,
+            bucket: bucket,
+            mediaType: isTv ? 'series' : 'movie',
+          );
+          fetchedMatchedKeys.add(item.dedupeKey);
+          switch (bucket) {
+            case FloxSearchBucket.soap:
+              soapItems.add(item);
+              break;
+            case FloxSearchBucket.shows:
+              showsItems.add(item);
+              break;
+            case FloxSearchBucket.series:
+              seriesItems.add(item);
+              break;
+            default:
+              movieItems.add(item);
+              break;
+          }
+        }
+      } catch (_) {}
+    }
+
+    await Future.wait([
+      if (wantMovie) fetchDiscover(false),
+      if (wantTv) fetchDiscover(true),
+    ]);
+
+    if (_isDisposed || !mounted || seq != _searchSeq) return;
+
+    _discoverMatchedKeys
+      ..clear()
+      ..addAll(localVodMatchedKeys)
+      ..addAll(fetchedMatchedKeys);
+    setState(() {
+      _resultsByBucket[FloxSearchBucket.movies] = movieItems;
+      _resultsByBucket[FloxSearchBucket.series] = seriesItems;
+      _resultsByBucket[FloxSearchBucket.soap] = soapItems;
+      _resultsByBucket[FloxSearchBucket.shows] = showsItems;
+      _resultsByBucket[FloxSearchBucket.liveTv] = [];
+      _resultsByBucket[FloxSearchBucket.addons] = [];
+      _isSearchingNetwork = false;
     });
   }
 
@@ -1301,11 +1660,47 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
 
   List<FloxFederatedSearchItem> _itemsForBucket(FloxSearchBucket bucket) {
     final raw = _resultsByBucket[bucket] ?? const [];
-    if (_selectedGenre.isAll) return raw;
-    final aliases = FloxGenres.matchAliasesFor(_selectedGenre.label);
+    final hasGenre = !_selectedGenre.isAll;
+    final hasYear = !_selectedYear.isAll;
+    final hasScore = !_selectedMinScore.isAll;
+    if (!hasGenre && !hasYear && !hasScore) return raw;
+
+    final aliases =
+        hasGenre ? FloxGenres.matchAliasesFor(_selectedGenre.label) : const <String>[];
+    final dateRange = hasYear ? _selectedYear.resolveDateRange() : null;
+    final gteYear = dateRange?.gte != null && dateRange!.gte!.length >= 4
+        ? int.tryParse(dateRange.gte!.substring(0, 4))
+        : null;
+    final lteYear = dateRange?.lte != null && dateRange!.lte!.length >= 4
+        ? int.tryParse(dateRange.lte!.substring(0, 4))
+        : null;
+
     return raw.where((item) {
-      final hay = '${item.meta} ${item.synopsis} ${item.title}'.toLowerCase();
-      return aliases.any(hay.contains);
+      if (hasGenre && !_discoverMatchedKeys.contains(item.dedupeKey)) {
+        final hay = '${item.meta} ${item.synopsis} ${item.title}'.toLowerCase();
+        if (!aliases.any(hay.contains)) return false;
+      }
+      if (hasYear) {
+        final yStr = item.year.trim();
+        final y = yStr.length >= 4 ? int.tryParse(yStr.substring(0, 4)) : null;
+        if (y == null) return false;
+        if (_selectedYear.exactYear != null && y != _selectedYear.exactYear) {
+          return false;
+        }
+        if (gteYear != null && y < gteYear) return false;
+        if (lteYear != null && y > lteYear) return false;
+      }
+      if (hasScore) {
+        final parsed = double.tryParse(item.rating.trim());
+        if (_selectedMinScore.isUnrated) {
+          if (parsed != null && parsed > 0) return false;
+        } else if (_selectedMinScore.minVoteAverage != null) {
+          if (parsed == null || parsed < _selectedMinScore.minVoteAverage!) {
+            return false;
+          }
+        }
+      }
+      return true;
     }).toList(growable: false);
   }
 
@@ -1348,15 +1743,82 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
           ),
       ],
     );
-    if (chosen != null && chosen.id != _selectedGenre.id && mounted) {
+    if (chosen != null && chosen.id != _selectedGenre.id && !_isDisposed && mounted) {
       if (FloxRatingsFilterChip.isGenreLocked(chosen)) {
         final ok = await FloxRatingsFilterChip.ensureGenreUnlocked(
           context,
           chosen.label,
         );
-        if (!ok || !mounted) return;
+        if (!ok || _isDisposed || !mounted) return;
       }
       setState(() => _selectedGenre = chosen);
+      if (_query.trim().isEmpty) {
+        if (_hasNonDefaultFilters) {
+          _triggerDiscoverBrowse();
+        } else if (_hasActiveBrowseMode) {
+          _clearAllFilters();
+        }
+      }
+    }
+  }
+
+  Future<void> _openYearPicker() async {
+    final chosen = await showFloxFilterBoxDialog<FloxYearFilterOption>(
+      context: context,
+      title: 'Filter by Year',
+      currentValue: _selectedYear,
+      equals: (a, b) => a.id == b.id,
+      columns: 2,
+      options: [
+        for (final y in FloxDiscoverFilters.years)
+          FloxFilterBoxOption<FloxYearFilterOption>(
+            value: y,
+            label: y.label,
+          ),
+      ],
+    );
+    if (chosen != null &&
+        chosen.id != _selectedYear.id &&
+        !_isDisposed &&
+        mounted) {
+      setState(() => _selectedYear = chosen);
+      if (_query.trim().isEmpty) {
+        if (_hasNonDefaultFilters) {
+          _triggerDiscoverBrowse();
+        } else if (_hasActiveBrowseMode) {
+          _clearAllFilters();
+        }
+      }
+    }
+  }
+
+  Future<void> _openScorePicker() async {
+    final chosen = await showFloxFilterBoxDialog<FloxRatingFilterOption>(
+      context: context,
+      title: 'Filter by Score',
+      currentValue: _selectedMinScore,
+      equals: (a, b) => a.id == b.id,
+      columns: 2,
+      options: [
+        for (final r in FloxDiscoverFilters.ratings)
+          FloxFilterBoxOption<FloxRatingFilterOption>(
+            value: r,
+            label: r.label,
+          ),
+      ],
+    );
+    if (chosen != null &&
+        chosen.id != _selectedMinScore.id &&
+        !_isDisposed &&
+        mounted) {
+      setState(() => _selectedMinScore = chosen);
+      if (_query.trim().isEmpty) {
+        if (_hasNonDefaultFilters) {
+          _triggerDiscoverBrowse();
+        } else if (_hasActiveBrowseMode) {
+          _clearAllFilters();
+        }
+      }
     }
   }
 
@@ -1492,7 +1954,6 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                                 return _SearchKeyTile(
                                   focusNode:
                                       idx == 0 ? _keyboardAnchorFocus : null,
-                                  autofocus: !widget.embeddedInExplore && idx == 0,
                                   label: ch,
                                   onArrowRight: isRightEdge
                                       ? () {
@@ -1601,73 +2062,130 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                       RepaintBoundary(
                         child: FocusTraversalGroup(
                           policy: OrderedTraversalPolicy(),
-                          child: SizedBox(
-                            height: 40,
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: ListView.separated(
-                                    scrollDirection: Axis.horizontal,
-                                    itemCount: _sourceTabs.length,
-                                    separatorBuilder: (_, _) =>
-                                        const SizedBox(width: 8),
-                                    itemBuilder: (context, idx) {
-                                      final tab = _sourceTabs[idx];
-                                      final count = _countForBucket(tab.bucket);
-                                      final label = _query.trim().isEmpty
-                                          ? tab.label
-                                          : '${tab.label} ($count)';
-                                      return _SearchPillButton(
-                                        focusNode: idx == 0
-                                            ? _resultsAnchorFocus
-                                            : null,
-                                        label: label,
-                                        selected: _selectedBucket == tab.bucket,
-                                        onArrowLeft: idx == 0
-                                            ? () {
-                                                if (_keyboardAnchorFocus
-                                                    .canRequestFocus) {
-                                                  _keyboardAnchorFocus
-                                                      .requestFocus();
-                                                }
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox(
+                                height: 38,
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: _sourceTabs.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(width: 8),
+                                  itemBuilder: (context, idx) {
+                                    final tab = _sourceTabs[idx];
+                                    final count = _countForBucket(tab.bucket);
+                                    final showCount = _query.trim().isNotEmpty ||
+                                        _hasActiveBrowseMode;
+                                    final label = showCount
+                                        ? '${tab.label} ($count)'
+                                        : tab.label;
+                                    return _SearchPillButton(
+                                      focusNode: idx == 0
+                                          ? _resultsAnchorFocus
+                                          : null,
+                                      label: label,
+                                      selected: _selectedBucket == tab.bucket,
+                                      onArrowLeft: idx == 0
+                                          ? () {
+                                              if (_keyboardAnchorFocus
+                                                  .canRequestFocus) {
+                                                _keyboardAnchorFocus
+                                                    .requestFocus();
                                               }
-                                            : null,
-                                        onTap: () => setState(
-                                            () => _selectedBucket = tab.bucket),
-                                      );
-                                    },
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                _SearchPillButton(
-                                  label: _selectedGenre.isAll
-                                      ? 'All Genres'
-                                      : _selectedGenre.label,
-                                  compact: true,
-                                  selected: !_selectedGenre.isAll,
-                                  onTap: _openGenrePicker,
-                                ),
-                                const SizedBox(width: 8),
-                                FloxRatingsFilterChip(
-                                  height: 36,
-                                  onChanged: () {
-                                    if (mounted && _query.trim().isNotEmpty) {
-                                      _triggerFederatedSearch(_query);
-                                    }
+                                            }
+                                          : null,
+                                      onTap: () {
+                                        setState(
+                                          () => _selectedBucket = tab.bucket,
+                                        );
+                                        if (_query.trim().isEmpty &&
+                                            _hasActiveBrowseMode &&
+                                            tab.bucket != FloxSearchBucket.all) {
+                                          _triggerDiscoverBrowse();
+                                        }
+                                      },
+                                    );
                                   },
                                 ),
-                                const SizedBox(width: 8),
-                                const FloxFontSizeFilterChip(height: 36),
-                              ],
-                            ),
+                              ),
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                height: 36,
+                                child: ListView(
+                                  scrollDirection: Axis.horizontal,
+                                  children: [
+                                    _SearchPillButton(
+                                      icon: Icons.category_rounded,
+                                      label: _selectedGenre.isAll
+                                          ? 'Genre: All'
+                                          : _selectedGenre.label,
+                                      compact: true,
+                                      selected: !_selectedGenre.isAll,
+                                      onArrowLeft: () {
+                                        if (_keyboardAnchorFocus
+                                            .canRequestFocus) {
+                                          _keyboardAnchorFocus.requestFocus();
+                                        }
+                                      },
+                                      onTap: _openGenrePicker,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _SearchPillButton(
+                                      icon: Icons.calendar_today_rounded,
+                                      label: _selectedYear.isAll
+                                          ? 'Year: All'
+                                          : _selectedYear.label,
+                                      compact: true,
+                                      selected: !_selectedYear.isAll,
+                                      onTap: _openYearPicker,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _SearchPillButton(
+                                      icon: Icons.star_rounded,
+                                      label: _selectedMinScore.isAll
+                                          ? 'Rating: All'
+                                          : _selectedMinScore.label,
+                                      compact: true,
+                                      selected: !_selectedMinScore.isAll,
+                                      onTap: _openScorePicker,
+                                    ),
+                                    if (_hasNonDefaultFilters) ...[
+                                      const SizedBox(width: 8),
+                                      _SearchPillButton(
+                                        icon: Icons.clear_all_rounded,
+                                        label: 'Clear Filters',
+                                        compact: true,
+                                        selected: false,
+                                        onTap: _clearAllFilters,
+                                      ),
+                                    ],
+                                    const SizedBox(width: 8),
+                                    FloxRatingsFilterChip(
+                                      height: 34,
+                                      onChanged: () {
+                                        if (_isDisposed || !mounted) return;
+                                        if (_query.trim().isNotEmpty) {
+                                          _triggerFederatedSearch(_query);
+                                        } else if (_hasActiveBrowseMode) {
+                                          _triggerDiscoverBrowse();
+                                        }
+                                      },
+                                    ),
+                                    const SizedBox(width: 8),
+                                    const FloxFontSizeFilterChip(height: 34),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
                       const SizedBox(height: 12),
 
-                      // Body: Empty State (Recent + Trending) vs Federated Results
+                      // Body: Empty State (Recent + Trending) vs Unified Results
                       Expanded(
-                        child: _query.trim().isEmpty
+                        child: (_query.trim().isEmpty && !_hasActiveBrowseMode)
                             ? _buildInitialEmptyState()
                             : _selectedBucket == FloxSearchBucket.all
                                 ? _buildAllSourceShelves()
@@ -1730,13 +2248,25 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
             ),
             const SizedBox(height: 24),
           ],
-          const Text(
-            'Trending Searches',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: FloxTypography.sectionHeaderSize,
-              fontWeight: FontWeight.w800,
-            ),
+          Row(
+            children: [
+              const Text(
+                'Trending Searches',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: FloxTypography.sectionHeaderSize,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(width: 12),
+              _SearchPillButton(
+                icon: Icons.explore_rounded,
+                label: 'Browse Trending',
+                compact: true,
+                selected: false,
+                onTap: _triggerDiscoverBrowse,
+              ),
+            ],
           ),
           const SizedBox(height: 10),
           Wrap(
@@ -1769,11 +2299,16 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
         .toList();
 
     if (shelves.isEmpty) {
+      final hasQuery = _query.trim().isNotEmpty;
       return Center(
         child: Text(
           _isSearchingNetwork
-              ? 'Searching TMDB, Stremio addons, IPTV VOD & My Media for "$_query"...'
-              : 'No matches found for "$_query".',
+              ? (hasQuery
+                  ? 'Searching TMDB, Stremio addons, IPTV VOD & My Media for "$_query"...'
+                  : 'Loading filtered titles...')
+              : (hasQuery
+                  ? 'No matches found for "$_query".'
+                  : 'No titles match the active filters. Try clearing a filter or typing a search.'),
           textAlign: TextAlign.center,
           style: const TextStyle(
             color: Colors.white70,
@@ -1862,11 +2397,16 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
         (bucket == FloxSearchBucket.series && _loadingMoreSeries);
 
     if (items.isEmpty) {
+      final hasQuery = _query.trim().isNotEmpty;
+      final bucketLabel =
+          _sourceTabs.firstWhere((t) => t.bucket == bucket).label;
       return Center(
         child: Text(
           _isSearchingNetwork
-              ? 'Searching...'
-              : 'No matches in ${_sourceTabs.firstWhere((t) => t.bucket == bucket).label} for "$_query".',
+              ? 'Loading...'
+              : (hasQuery
+                  ? 'No matches in $bucketLabel for "$_query".'
+                  : 'No titles in $bucketLabel match the active filters.'),
           style: const TextStyle(
             color: Colors.white70,
             fontSize: 15,

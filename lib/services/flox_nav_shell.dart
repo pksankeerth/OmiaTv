@@ -671,11 +671,14 @@ class FloxBottomHintBar extends StatefulWidget {
 }
 
 class _FloxBottomHintBarState extends State<FloxBottomHintBar> {
-  static const Duration _autoHideDuration = Duration(milliseconds: 3500);
+  static const Duration _autoHideDuration = Duration(seconds: 4);
 
   bool _visible = false;
   bool _collapsed = true;
   bool _wasFullScreen = false;
+  bool _wasShellVisible = false;
+  bool _wasSubScreen = false;
+  int _lastMenuIndex = -1;
   Timer? _hideTimer;
   Timer? _collapseTimer;
 
@@ -687,8 +690,12 @@ class _FloxBottomHintBarState extends State<FloxBottomHintBar> {
     FloxNavShell.instance.addListener(_onShellChanged);
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
     GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointerRoute);
-    _wasFullScreen = FloxNavShell.instance.isFullScreenVideo;
-    if (FloxNavShell.instance.shellVisible && !_wasFullScreen) {
+    final shell = FloxNavShell.instance;
+    _wasFullScreen = shell.isFullScreenVideo;
+    _wasShellVisible = shell.shellVisible;
+    _wasSubScreen = shell.isSubScreen;
+    _lastMenuIndex = shell.selectedMenuIndex;
+    if (shell.shellVisible && !_wasFullScreen) {
       _showTemporarily();
     }
   }
@@ -712,12 +719,13 @@ class _FloxBottomHintBarState extends State<FloxBottomHintBar> {
   }
 
   void _onPointerRoute(PointerEvent event) {
-    if (event is PointerDownEvent) {
+    if (event is PointerDownEvent && !FloxNavShell.instance.isFullScreenVideo) {
       _showTemporarily();
     }
   }
 
   void _onPulse() {
+    if (FloxNavShell.instance.isFullScreenVideo) return;
     _showTemporarily();
   }
 
@@ -725,17 +733,22 @@ class _FloxBottomHintBarState extends State<FloxBottomHintBar> {
     final shell = FloxNavShell.instance;
     final blocked = !shell.shellVisible ||
         shell.isExitDialogOpen ||
-        shell.isModalPopupOpen;
-    if (blocked && _visible) {
+        shell.isModalPopupOpen ||
+        shell.isFullScreenVideo;
+    final becameVisible = shell.shellVisible && !_wasShellVisible;
+    final routeChanged = shell.isSubScreen != _wasSubScreen ||
+        shell.selectedMenuIndex != _lastMenuIndex;
+    _wasFullScreen = shell.isFullScreenVideo;
+    _wasShellVisible = shell.shellVisible;
+    _wasSubScreen = shell.isSubScreen;
+    _lastMenuIndex = shell.selectedMenuIndex;
+
+    if (blocked) {
       _hideNow();
       return;
     }
-    if (shell.isFullScreenVideo != _wasFullScreen) {
-      _wasFullScreen = shell.isFullScreenVideo;
-      if (_wasFullScreen) {
-        // Hide smoothly during uninterrupted playback; reappear briefly on key/controls.
-        _hideNow();
-      }
+    if (becameVisible || routeChanged) {
+      _showTemporarily();
     }
   }
 
@@ -744,7 +757,8 @@ class _FloxBottomHintBarState extends State<FloxBottomHintBar> {
     final shell = FloxNavShell.instance;
     if (!shell.shellVisible ||
         shell.isExitDialogOpen ||
-        shell.isModalPopupOpen) {
+        shell.isModalPopupOpen ||
+        shell.isFullScreenVideo) {
       return false;
     }
     final key = event.logicalKey;
@@ -775,7 +789,8 @@ class _FloxBottomHintBarState extends State<FloxBottomHintBar> {
     final shell = FloxNavShell.instance;
     if (!shell.shellVisible ||
         shell.isExitDialogOpen ||
-        shell.isModalPopupOpen) {
+        shell.isModalPopupOpen ||
+        shell.isFullScreenVideo) {
       return;
     }
     _hideTimer?.cancel();
@@ -827,7 +842,8 @@ class _FloxBottomHintBarState extends State<FloxBottomHintBar> {
         final shell = FloxNavShell.instance;
         final canShow = shell.shellVisible &&
             !shell.isExitDialogOpen &&
-            !shell.isModalPopupOpen;
+            !shell.isModalPopupOpen &&
+            !shell.isFullScreenVideo;
         final isShown = canShow && _visible;
 
         final String hintText;
@@ -850,7 +866,7 @@ class _FloxBottomHintBarState extends State<FloxBottomHintBar> {
           child: IgnorePointer(
             ignoring: true,
             child: Visibility(
-              visible: isShown || !_collapsed,
+              visible: canShow && (isShown || !_collapsed),
               child: AnimatedSlide(
                 offset: isShown ? Offset.zero : const Offset(0, 1),
                 duration: const Duration(milliseconds: 220),
