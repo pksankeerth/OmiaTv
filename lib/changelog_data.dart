@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.83',
+      title: 'Fix: Exclude Dummy Separator Channels From Lists & Counts',
+      changes: [
+        'Added linear O(n) isDummySeparatorChannelName() and isDummySeparatorLiveRow() helpers (no nested regex quantifiers) to drop pure divider/empty rows (e.g., #####, -----, =====, ***, |, •, _) while keeping real channels wrapped in # symbols intact with their original streamUrl, id, tvgId, and epgChannelId',
+        'Filtered pure separator rows during Xtream/M3U parsing, disk/SQLite category caching, _memLive fallbacks, Search/Live TV queries, category/provider counts, and SportsHub candidate queries, plus added a one-time-per-session SQLite purge for legacy cached divider rows',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.82',
       title: 'SportsHub Multi-Provider Grouping & Diverse Multiview',
       changes: [

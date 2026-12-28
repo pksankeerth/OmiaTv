@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.82",
-  "build_number": "215",
-  "buildNumber": 215,
+  "version": "1.7.83",
+  "build_number": "216",
+  "buildNumber": 216,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.82+215/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.83+216/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.82+215: Grouped SportsHub duplicate feeds under cleaned channel names sorted by pinned/primary provider priority, highlighted provider badges, and preferred distinct saved providers in SportsHub Multiview panes."
+  "notes": "v1.7.83+216: Excluded pure ##### / divider / empty dummy channel rows from Xtream/M3U parsing, caches, counts, Search, Live TV, and SportsHub while preserving real channels wrapped in # symbols intact."
 }

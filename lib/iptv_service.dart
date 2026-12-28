@@ -454,6 +454,41 @@ Map<String, dynamic>? _decodeJsonMapIsolate(String raw) {
   return null;
 }
 
+/// Linear O(n) check (no regex backtracking / no nested quantifiers) returning
+/// `true` when [rawName] is empty or consists only of divider/separator
+/// characters (`#`, `-`, `*`, `=`, `|`, `•`, `_`, whitespace, and box-drawing
+/// punctuation). Real channels wrapped in `#` (such as
+/// `##### F1 - SKY SPORTS F1 HD #####`) contain letters/digits and return
+/// `false`.
+bool isDummySeparatorChannelName(String rawName) {
+  if (rawName.isEmpty) return true;
+  for (int i = 0; i < rawName.length; i++) {
+    final code = rawName.codeUnitAt(i);
+    final isDigit = code >= 0x30 && code <= 0x39;
+    final isUpper = code >= 0x41 && code <= 0x5A;
+    final isLower = code >= 0x61 && code <= 0x7A;
+    if (isDigit || isUpper || isLower) return false;
+    // Allow non-ASCII letters/digits (e.g., accented Latin, Arabic, Cyrillic,
+    // Indic, CJK) while ignoring punctuation and box-drawing divider blocks.
+    if (code >= 0x00C0 && code != 0x2022) {
+      final isDividerBlock = (code >= 0x2000 && code <= 0x206F) ||
+          (code >= 0x2500 && code <= 0x259F);
+      if (!isDividerBlock) return false;
+    }
+  }
+  return true;
+}
+
+/// Returns `true` when a raw SQLite/cache live-channel row is a pure separator
+/// row or has no playable stream URL.
+bool isDummySeparatorLiveRow(Map<String, Object?> row) {
+  final name = (row['name'] ?? '').toString();
+  if (isDummySeparatorChannelName(name)) return true;
+  final url = (row['stream_url'] ?? '').toString().trim();
+  if (url.isEmpty) return true;
+  return false;
+}
+
 List<Map<String, Object?>> _parseXtreamLiveSqlRowsIsolate(Map<String, Object> args) {
   final bytes = args['bytes'] as List<int>? ?? const [];
   final list = FloxIptvIngestionService.decodeJsonListStatic(bytes);
@@ -480,6 +515,7 @@ List<Map<String, Object?>> _parseXtreamLiveSqlRowsIsolate(Map<String, Object> ar
     final streamId = (item['stream_id'] ?? '').toString().trim();
     if (streamId.isEmpty) continue;
     final name = (item['name'] ?? 'Channel ${i + 1}').toString().trim();
+    if (isDummySeparatorChannelName(name)) continue;
     final cid = (item['category_id'] ?? '').toString().trim();
     final group = catMap[cid] ?? 'Live TV';
     final icon = (item['stream_icon'] ?? '').toString().trim();
@@ -773,6 +809,9 @@ List<Map<String, Object?>> _parseM3uLiveSqlRowsIsolate(Map<String, Object> args)
   for (int i = 0; i < entries.length; i++) {
     final e = entries[i];
     if (e.mediaKind != 'live') continue;
+    if (isDummySeparatorChannelName(e.name) || e.streamUrl.trim().isEmpty) {
+      continue;
+    }
     final cls = computeSportsClassification(e.name, e.group);
     rows.add({
       'id': e.id,
@@ -955,6 +994,61 @@ class FloxIptvDatabase {
   final Map<String, Future<({int liveCount, int vodCount, int seriesCount, int epgCount, String? error})>>
       _inFlightPlaylistSyncs = {};
   IptvSyncCancellationToken? _activeSyncCancelToken;
+  bool _separatorRowsPurged = false;
+  Future<void>? _purgeSeparatorInFlight;
+
+  Future<void> _purgeLegacySeparatorRowsIfNeeded(Database db) async {
+    if (_separatorRowsPurged) return;
+    final existing = _purgeSeparatorInFlight;
+    if (existing != null) {
+      await existing;
+      return;
+    }
+    final future = () async {
+      try {
+        final candidates = await db.rawQuery('''
+          SELECT id, name, stream_url FROM live_channels
+          WHERE TRIM(name) = ''
+             OR TRIM(stream_url) = ''
+             OR name LIKE '%#%'
+             OR name LIKE '%---%'
+             OR name LIKE '%===%'
+             OR name LIKE '%***%'
+             OR name LIKE '%|||%'
+             OR name LIKE '%___%'
+             OR name LIKE '%•%'
+             OR name LIKE '%─%'
+        ''');
+        final idsToDelete = <String>[];
+        for (final row in candidates) {
+          if (isDummySeparatorLiveRow(row)) {
+            final id = (row['id'] ?? '').toString();
+            if (id.isNotEmpty) idsToDelete.add(id);
+          }
+        }
+        if (idsToDelete.isNotEmpty) {
+          await db.transaction((txn) async {
+            final batch = txn.batch();
+            for (final id in idsToDelete) {
+              batch.delete(
+                'live_channels',
+                where: 'id = ?',
+                whereArgs: [id],
+              );
+            }
+            await batch.commit(noResult: true);
+          });
+        }
+        _separatorRowsPurged = true;
+      } catch (_) {}
+    }();
+    _purgeSeparatorInFlight = future;
+    try {
+      await future;
+    } finally {
+      _purgeSeparatorInFlight = null;
+    }
+  }
 
   void cancelActiveSync() {
     _activeSyncCancelToken?.cancel();
@@ -1714,6 +1808,7 @@ class FloxIptvDatabase {
         final rows = rawRows
             .whereType<Map>()
             .map((m) => Map<String, Object?>.from(m))
+            .where((r) => !isDummySeparatorLiveRow(r))
             .toList();
         if (rows.isNotEmpty) {
           await _replaceProviderCategoryRows(
@@ -1739,13 +1834,15 @@ class FloxIptvDatabase {
     required String groupLower,
     required List<Map<String, Object?>> rows,
   }) async {
-    if (rows.isEmpty) return;
+    final cleanRows =
+        rows.where((r) => !isDummySeparatorLiveRow(r)).toList(growable: false);
+    if (cleanRows.isEmpty) return;
     final db = await _getDb();
     if (db == null) {
       _memLive.removeWhere((r) =>
           (r['source_name'] ?? '').toString() == sourceName &&
           (r['group_lower'] ?? '').toString() == groupLower);
-      _memLive.addAll(rows);
+      _memLive.addAll(cleanRows);
       return;
     }
     await db.transaction((txn) async {
@@ -1755,7 +1852,7 @@ class FloxIptvDatabase {
         whereArgs: [sourceName, groupLower],
       );
       final batch = txn.batch();
-      for (final row in rows) {
+      for (final row in cleanRows) {
         batch.insert(
           'live_channels',
           row,
@@ -3326,13 +3423,15 @@ class FloxIptvDatabase {
   Future<({int live, int movies, int series, int epg})> getCounts() async {
     final db = await _getDb();
     if (db == null) {
+      final liveCount = _memLive.where((r) => !isDummySeparatorLiveRow(r)).length;
       return (
-        live: _memLive.length,
+        live: liveCount,
         movies: _memMovies.length,
         series: _memSeries.length,
         epg: _memEpg.length,
       );
     }
+    await _purgeLegacySeparatorRowsIfNeeded(db);
     final l = Sqflite.firstIntValue(
             await db.rawQuery('SELECT COUNT(*) FROM live_channels')) ??
         0;
@@ -3354,6 +3453,7 @@ class FloxIptvDatabase {
     if (db == null) {
       final counts = <String, int>{};
       for (final row in _memLive) {
+        if (isDummySeparatorLiveRow(row)) continue;
         final src = (row['source_name'] ?? 'OmiaTV IPTV').toString().trim();
         final label = src.isEmpty ? 'OmiaTV IPTV' : src;
         counts[label] = (counts[label] ?? 0) + 1;
@@ -3365,6 +3465,7 @@ class FloxIptvDatabase {
       return list;
     }
 
+    await _purgeLegacySeparatorRowsIfNeeded(db);
     final rows = await db.rawQuery('''
       SELECT source_name, COUNT(*) AS cnt
       FROM live_channels
@@ -3391,6 +3492,7 @@ class FloxIptvDatabase {
       final counts = <String, int>{};
       final display = <String, String>{};
       for (final row in _memLive) {
+        if (isDummySeparatorLiveRow(row)) continue;
         if (filterProvider &&
             (row['source_name'] ?? '').toString().trim() != normProvider) {
           continue;
@@ -3420,6 +3522,7 @@ class FloxIptvDatabase {
       return list;
     }
 
+    await _purgeLegacySeparatorRowsIfNeeded(db);
     final rows = filterProvider
         ? await db.rawQuery('''
             SELECT group_name, group_lower, COUNT(*) AS cnt
@@ -3510,7 +3613,7 @@ class FloxIptvDatabase {
     }
 
     if (db == null) {
-      var list = List<Map<String, Object?>>.from(_memLive);
+      var list = _memLive.where((r) => !isDummySeparatorLiveRow(r)).toList();
       if (!ParentalControlService.instance.isAdultUnlocked) {
         list = list.where((r) {
           if (((r['is_restricted'] as num?)?.toInt() ?? 0) == 1) return false;
@@ -3602,6 +3705,7 @@ class FloxIptvDatabase {
       args.add('%$normSearch%');
     }
 
+    await _purgeLegacySeparatorRowsIfNeeded(db);
     final whereSql = whereParts.isEmpty ? '' : 'WHERE ${whereParts.join(' AND ')}';
     final total = Sqflite.firstIntValue(
           await db.rawQuery('SELECT COUNT(*) FROM live_channels $whereSql', args),
@@ -3657,7 +3761,13 @@ class FloxIptvDatabase {
 
     final rawChannels = [
       for (final r in rows) _mapLiveRowToEntry(r, epgMap, nowUtc),
-    ];
+    ]
+        .where(
+          (c) =>
+              !isDummySeparatorChannelName(c.name) &&
+              c.streamUrl.trim().isNotEmpty,
+        )
+        .toList();
     if (!ParentalControlService.instance.isAdultUnlocked) {
       final filtered = rawChannels.where((c) {
         if (c.maturity == 'TV-MA') return false;
@@ -5754,6 +5864,7 @@ class FloxIptvDatabase {
     final adultUnlocked = ParentalControlService.instance.isAdultUnlocked;
 
     bool isAllowedRow(Map<String, Object?> r) {
+      if (isDummySeparatorLiveRow(r)) return false;
       final grp = (r['group_name'] ?? '').toString();
       if (SportsChannelMatcher.isVodLikeGroup(grp)) return false;
       if (!adultUnlocked) {

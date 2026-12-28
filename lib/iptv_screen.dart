@@ -151,14 +151,14 @@ String cleanChannelDisplayName(
 /// Returns true if [ch] is a pure separator/divider row (no text after
 /// cleaning or wrapped in `###`/`***`/`===` with no playable stream URL).
 bool isChannelSeparatorHeader(IptvChannelEntry ch) {
+  if (isDummySeparatorChannelName(ch.name)) return true;
+  if (ch.streamUrl.trim().isEmpty) return true;
   final cleaned = cleanChannelDisplayName(
     ch.name,
     group: ch.group,
     sourceName: ch.sourceName,
   );
-  if (cleaned.isEmpty) return true;
-  if (ch.streamUrl.trim().isEmpty) return true;
-  return false;
+  return cleaned.isEmpty;
 }
 
 /// Multi-level Sports filter constants (`Sports` -> `Region` -> `Sport/League`).
