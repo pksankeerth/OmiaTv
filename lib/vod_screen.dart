@@ -3436,7 +3436,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
             final isFocused = !_isEditingSearch &&
                 _zone == _BrowserZone.grid &&
                 _focusedGridIndex == idx;
-            return _BrowserPosterCard(
+            return FloxVodPosterCard(
               item: item,
               isFavorite: _favoriteIds.contains(item.id),
               focused: isFocused,
@@ -3672,7 +3672,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                                   child: SizedBox(
                                     width: _carouselCardWidth,
                                     height: _carouselCardHeight,
-                                    child: _BrowserPosterCard(
+                                    child: FloxVodPosterCard(
                                       item: item,
                                       isFavorite: _favoriteIds.contains(item.id),
                                       focused: isFocused,
@@ -4311,21 +4311,22 @@ class _AccordionCategoryRow extends StatelessWidget {
   }
 }
 
-class _BrowserPosterCard extends StatelessWidget {
+class FloxVodPosterCard extends StatelessWidget {
   final FloxVodItem item;
   final bool isFavorite;
   final bool focused;
   final VideoPlayerController? inlineTrailerController;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
+  final VoidCallback? onLongPress;
 
-  const _BrowserPosterCard({
+  const FloxVodPosterCard({
+    super.key,
     required this.item,
-    required this.isFavorite,
+    this.isFavorite = false,
     required this.focused,
     this.inlineTrailerController,
     required this.onTap,
-    required this.onLongPress,
+    this.onLongPress,
   });
 
   String _extractYear(String raw) {

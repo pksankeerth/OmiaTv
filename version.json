@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.98",
-  "build_number": "231",
-  "buildNumber": 231,
+  "version": "1.7.99",
+  "build_number": "232",
+  "buildNumber": 232,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.98+231/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.99+232/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.98+231: Added client-side smart sub-buckets under HINDI and ENGLISH (All, Latest / Upcoming, 4K / UHD, Classics / Old Collection, Web Series & Serials / Series) derived strictly from already-cached PrimeReserve streams with zero extra API calls, auto-hiding empty buckets and preserving exact get_vod_info / get_series_info routing."
+  "notes": "v1.7.99+232: Added client-side More Like This row on Movie & Series detail pages (Wave 1 16:9 card, max 15, smooth D-pad Up/Down), watch-history-driven Suggested For You row on Home with View All grid (Back + Home header), and Reorder/Toggle visibility in Reorder Home Screen Rows."
 }

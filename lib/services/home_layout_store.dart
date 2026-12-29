@@ -22,6 +22,7 @@ class FloxHomeLayoutStore extends ChangeNotifier {
   static const String _prefsKey = 'flox_home_layout_v2';
 
   static const List<FloxHomeRowMeta> allRows = [
+    FloxHomeRowMeta('suggested_for_you', 'Suggested For You'),
     FloxHomeRowMeta('popular_movies', 'Popular Movies'),
     FloxHomeRowMeta('popular_series', 'Popular Series'),
     FloxHomeRowMeta('popular_soap', 'Popular Soap'),
@@ -47,12 +48,15 @@ class FloxHomeLayoutStore extends ChangeNotifier {
   }
 
   List<String> _homeRowOrder = List<String>.from(defaultRowIds);
+  Set<String> _hiddenRowIds = <String>{};
   List<String> _indianOttOrder = const [];
   List<String> _worldOttOrder = const [];
   List<String> _genreOrder = const [];
   bool _loaded = false;
 
   List<String> get homeRowOrder => List<String>.unmodifiable(_homeRowOrder);
+  Set<String> get hiddenRowIds => Set<String>.unmodifiable(_hiddenRowIds);
+  bool isRowVisible(String rowId) => !_hiddenRowIds.contains(rowId);
   List<String> get indianOttOrder => List<String>.unmodifiable(_indianOttOrder);
   List<String> get worldOttOrder => List<String>.unmodifiable(_worldOttOrder);
   List<String> get genreOrder => List<String>.unmodifiable(_genreOrder);
@@ -119,6 +123,13 @@ class FloxHomeLayoutStore extends ChangeNotifier {
         (map['homeRowOrder'] as List).map((e) => e.toString()).toList(),
       );
     }
+    if (map['hiddenRowIds'] is List) {
+      final valid = defaultRowIds.toSet();
+      _hiddenRowIds = (map['hiddenRowIds'] as List)
+          .map((e) => e.toString())
+          .where(valid.contains)
+          .toSet();
+    }
     if (map['indianOttOrder'] is List) {
       _indianOttOrder = migrateIndianOttOrder(
         (map['indianOttOrder'] as List).map((e) => e.toString()).toList(),
@@ -178,8 +189,19 @@ class FloxHomeLayoutStore extends ChangeNotifier {
     await _persist();
   }
 
+  Future<void> toggleRowVisibility(String rowId) async {
+    if (!defaultRowIds.contains(rowId)) return;
+    if (_hiddenRowIds.contains(rowId)) {
+      _hiddenRowIds.remove(rowId);
+    } else {
+      _hiddenRowIds.add(rowId);
+    }
+    await _persist();
+  }
+
   Future<void> resetToDefaults() async {
     _homeRowOrder = List<String>.from(defaultRowIds);
+    _hiddenRowIds = <String>{};
     _indianOttOrder = const [];
     _worldOttOrder = const [];
     _genreOrder = const [];
@@ -188,6 +210,7 @@ class FloxHomeLayoutStore extends ChangeNotifier {
 
   Map<String, dynamic> toJson() => {
         'homeRowOrder': _homeRowOrder,
+        'hiddenRowIds': _hiddenRowIds.toList(),
         'indianOttOrder': _indianOttOrder,
         'worldOttOrder': _worldOttOrder,
         'genreOrder': _genreOrder,

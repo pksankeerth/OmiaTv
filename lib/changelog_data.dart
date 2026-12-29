@@ -13,6 +13,16 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.99',
+      title: 'More Like This (Details) & Suggested For You (Home)',
+      changes: [
+        'Added a client-side horizontal More Like This row directly below the action buttons on Movie & Series detail pages using already-cached items from the same category, language, or genre (capped at 15, excluding the current title and adult content, reusing the Wave 1 16:9 widescreen card with smooth D-pad Up/Down navigation)',
+        'Added a watch-history-driven Suggested For You row on Home ranked by recently watched categories, languages, and genres across the loaded catalog (excluding finished titles and adult content, gracefully hidden when no watch history exists)',
+        'Added a View All button on Suggested For You opening a full 16:9 suggestion grid with the universal Back + Home header',
+        'Registered Suggested For You in Reorder Home Screen Rows and added per-row visibility toggles synced to Cloud Vault',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.98',
       title: 'Smart Hindi & English Sub-Buckets in VOD Hub',
       changes: [

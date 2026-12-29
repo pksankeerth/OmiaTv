@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'flox_media_engine.dart';
 import 'iptv_service.dart';
 import 'player_screen.dart';
 import 'services/hybrid_source_engine.dart';
+import 'services/parental_control_service.dart';
 import 'services/watchlist_repository.dart';
 import 'tv_focus.dart';
-import 'vod_screen.dart' show VodMetaBadge;
+import 'vod_screen.dart' show FloxVodPosterCard, VodMetaBadge;
 import 'widgets/flox_poster_artwork.dart';
 
 /// Two-column Series / Movie Details Screen with Poster Art on the left and
@@ -35,6 +37,12 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
   bool _inWatchlist = false;
   final FocusNode _primaryPlayFocusNode =
       FocusNode(debugLabel: 'vod_play_direct');
+  final FocusNode _moreLikeThisFirstNode =
+      FocusNode(debugLabel: 'vod_more_like_this_0');
+  final FocusNode _actionFallbackFocusNode =
+      FocusNode(debugLabel: 'vod_all_sources_btn');
+  List<FloxVodItem> _moreLikeThis = const [];
+  Set<String> _moreLikeThisFavIds = const {};
   String _directQualityLabel = '';
   FloxHybridProbeResult? _hybridProbe;
 
@@ -74,6 +82,8 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
   @override
   void dispose() {
     _primaryPlayFocusNode.dispose();
+    _moreLikeThisFirstNode.dispose();
+    _actionFallbackFocusNode.dispose();
     FloxWatchlistRepository.instance.removeListener(_syncWatchlistState);
     super.dispose();
   }
@@ -138,6 +148,234 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
         _loadingDetails = false;
       });
     }
+    unawaited(_loadMoreLikeThis());
+  }
+
+  static Set<String> _tokenizeGenres(String raw) {
+    return raw
+        .toLowerCase()
+        .split(RegExp(r'[,/|•]+'))
+        .map((e) => e.trim())
+        .where((e) => e.length >= 3)
+        .toSet();
+  }
+
+  static String _normalizedTitleKey(String raw) {
+    return raw
+        .toLowerCase()
+        .replaceAll(RegExp(r'\(\s*(?:19|20)\d{2}\s*\)'), '')
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .trim();
+  }
+
+  Future<void> _loadMoreLikeThis() async {
+    try {
+      final item = widget.item;
+      final db = FloxIptvDatabase.instance;
+      final sourceName = item.sourceName.trim();
+      final currentTitleKey = _normalizedTitleKey(item.name);
+      final currentLang = _extractLanguageLabel(item.group, item.name).toLowerCase();
+      final currentGroupLower = item.group.trim().toLowerCase();
+      final currentGenreRaw =
+          (item.isSeries ? _seriesDetails?.genre : _movieDetails?.genre) ??
+              item.genre;
+      final currentGenres = _tokenizeGenres(currentGenreRaw);
+      final primaryKind = item.isSeries ? 'series' : 'movie';
+      final secondaryKind = item.isSeries ? 'movie' : 'series';
+
+      final futures = await Future.wait<({List<FloxVodItem> items, int total})>([
+        if (item.group.trim().isNotEmpty && item.group.trim() != 'All')
+          db.queryVodItems(
+            kind: primaryKind,
+            group: item.group,
+            sourceName: sourceName,
+            limit: 40,
+          ),
+        db.queryVodItems(
+          kind: primaryKind,
+          group: 'All',
+          sourceName: sourceName,
+          sortBy: 'rating_desc',
+          limit: 120,
+        ),
+        db.queryVodItems(
+          kind: secondaryKind,
+          group: 'All',
+          sourceName: sourceName,
+          sortBy: 'rating_desc',
+          limit: 60,
+        ),
+      ]);
+
+      final movieFavs = await db.getFavoriteIds('movie');
+      final seriesFavs = await db.getFavoriteIds('series');
+      final seen = <String>{};
+      final scored = <({FloxVodItem item, double score})>[];
+
+      for (final res in futures) {
+        for (final cand in res.items) {
+          if (cand.isHidden) continue;
+          if (cand.id == item.id && cand.kind == item.kind) continue;
+          final key = '${cand.kind}::${cand.id}';
+          if (!seen.add(key)) continue;
+
+          final candTitleKey = _normalizedTitleKey(cand.name);
+          if (currentTitleKey.isNotEmpty && candTitleKey == currentTitleKey) {
+            continue;
+          }
+
+          if (ParentalControlService.instance.isAdultIptvText(cand.group) ||
+              ParentalControlService.instance.isAdultIptvText(cand.name) ||
+              ParentalControlService.instance.isAdultIptvText(cand.genre)) {
+            continue;
+          }
+
+          double score = 0.0;
+          final candGroupLower = cand.group.trim().toLowerCase();
+          if (currentGroupLower.isNotEmpty && candGroupLower == currentGroupLower) {
+            score += 5.0;
+          }
+          if (currentLang.isNotEmpty) {
+            final candLang = _extractLanguageLabel(cand.group, cand.name).toLowerCase();
+            if (candLang == currentLang) {
+              score += 4.0;
+            }
+          }
+          if (currentGenres.isNotEmpty && cand.genre.trim().isNotEmpty) {
+            final overlap = _tokenizeGenres(cand.genre)
+                .intersection(currentGenres)
+                .length;
+            if (overlap > 0) score += overlap * 2.5;
+          }
+          if (score <= 0) continue;
+          if (cand.kind == item.kind) score += 1.0;
+          final ratingVal = double.tryParse(cand.rating.trim()) ?? 0.0;
+          score += ratingVal * 0.1;
+
+          scored.add((item: cand, score: score));
+        }
+      }
+
+      scored.sort((a, b) {
+        final sCmp = b.score.compareTo(a.score);
+        if (sCmp != 0) return sCmp;
+        final ra = double.tryParse(a.item.rating.trim()) ?? 0.0;
+        final rb = double.tryParse(b.item.rating.trim()) ?? 0.0;
+        final rCmp = rb.compareTo(ra);
+        if (rCmp != 0) return rCmp;
+        return b.item.addedTs.compareTo(a.item.addedTs);
+      });
+
+      final top = scored.take(15).map((e) => e.item).toList(growable: false);
+      if (!mounted) return;
+      setState(() {
+        _moreLikeThis = top;
+        _moreLikeThisFavIds = {...movieFavs, ...seriesFavs};
+      });
+    } catch (_) {
+      // Never block or surface provider errors for client-side suggestions.
+    }
+  }
+
+  void _focusActionRow() {
+    if (_primaryPlayFocusNode.context != null &&
+        _primaryPlayFocusNode.canRequestFocus) {
+      _primaryPlayFocusNode.requestFocus();
+    } else if (_actionFallbackFocusNode.context != null &&
+        _actionFallbackFocusNode.canRequestFocus) {
+      _actionFallbackFocusNode.requestFocus();
+    }
+  }
+
+  void _focusMoreLikeThisRow() {
+    if (_moreLikeThis.isEmpty) return;
+    if (_moreLikeThisFirstNode.context != null &&
+        _moreLikeThisFirstNode.canRequestFocus) {
+      _moreLikeThisFirstNode.requestFocus();
+    }
+  }
+
+  Widget _buildMoreLikeThisSection() {
+    if (_moreLikeThis.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 18),
+        Row(
+          children: [
+            Container(
+              width: 3,
+              height: 16,
+              margin: const EdgeInsets.only(right: 8),
+              decoration: BoxDecoration(
+                color: kFloxTvAccent,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const Text(
+              'More Like This',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.3,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0x2200D4FF),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: const Color(0x5500D4FF)),
+              ),
+              child: Text(
+                '${_moreLikeThis.length}',
+                style: const TextStyle(
+                  color: kFloxTvAccent,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 158,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            clipBehavior: Clip.none,
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+            itemCount: _moreLikeThis.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 12),
+            itemBuilder: (context, idx) {
+              final cand = _moreLikeThis[idx];
+              return FocusTraversalOrder(
+                order: NumericFocusOrder(20.0 + idx),
+                child: _MoreLikeThisVodCard(
+                  focusNode: idx == 0 ? _moreLikeThisFirstNode : null,
+                  item: cand,
+                  isFavorite: _moreLikeThisFavIds.contains(cand.id),
+                  onMoveUp: _focusActionRow,
+                  onTap: () {
+                    Navigator.of(context)
+                        .push(
+                          MaterialPageRoute(
+                            builder: (_) => FloxVodDetailsScreen(item: cand),
+                          ),
+                        )
+                        .then((_) {
+                          if (mounted) unawaited(_loadDetails());
+                        });
+                  },
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
   }
 
   Future<void> _playMovie({bool restart = false}) async {
@@ -584,248 +822,269 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
                   ),
                 ),
                 const SizedBox(width: 30),
-                // Right Column: Title, Metadata, Synopsis, Cast/Director, Uniform Action Row, Seasons & Episodes
+                // Right Column: Title, Metadata, Synopsis, Cast/Director, Uniform Action Row, More Like This, Seasons & Episodes
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        displayTitle,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 28,
-                          fontWeight: FontWeight.w900,
-                          height: 1.15,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          if (displayYear.isNotEmpty) VodMetaBadge(displayYear),
-                          if (duration.isNotEmpty) VodMetaBadge(duration),
-                          if (languageLabel.isNotEmpty)
-                            VodMetaBadge(languageLabel),
-                          if (rating.isNotEmpty)
-                            VodMetaBadge('★ $rating', highlight: true),
-                          if (maturity.isNotEmpty) VodMetaBadge(maturity),
-                          if (item.isSeries && seriesDetails != null)
-                            VodMetaBadge(
-                              '${seasons.length} Season${seasons.length == 1 ? '' : 's'} • ${seriesDetails.totalEpisodes} Episodes',
-                              highlight: true,
-                            ),
-                          for (final g in genre
-                              .split(',')
-                              .map((e) => e.trim())
-                              .where((e) => e.isNotEmpty)
-                              .take(3))
-                            VodMetaBadge(g),
-                        ],
-                      ),
-                      if (plot.trim().isNotEmpty) ...[
-                        const SizedBox(height: 14),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.only(bottom: 18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
-                          plot.trim(),
-                          maxLines: 4,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.84),
-                            fontSize: 14.5,
-                            height: 1.5,
-                          ),
-                        ),
-                      ] else if (_loadingDetails) ...[
-                        const SizedBox(height: 14),
-                        Text(
-                          'Loading synopsis & metadata…',
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.45),
-                            fontSize: 13.5,
-                            fontStyle: FontStyle.italic,
-                          ),
-                        ),
-                      ],
-                      if (cast.trim().isNotEmpty ||
-                          director.trim().isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        Text(
-                          [
-                            if (director.trim().isNotEmpty)
-                              'Director: ${director.trim()}',
-                            if (cast.trim().isNotEmpty) 'Cast: ${cast.trim()}',
-                          ].join('   •   '),
+                          displayTitle,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.65),
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 28,
+                            fontWeight: FontWeight.w900,
+                            height: 1.15,
                           ),
                         ),
-                      ],
-                      const SizedBox(height: 16),
-                      // Single Uniform Horizontal Action Row (equal 46px height pills)
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 10,
-                        children: [
-                          if (!item.isSeries)
-                            FocusTraversalOrder(
-                              order: const NumericFocusOrder(1),
-                              child: _DetailsActionButton(
-                                focusNode: _primaryPlayFocusNode,
-                                autofocus: true,
-                                icon: Icons.play_arrow_rounded,
-                                label: () {
-                                  final base = (_itemHistory != null &&
-                                          !isWatched &&
-                                          _itemHistory!.positionMs > 10000)
-                                      ? 'Resume Direct'
-                                      : 'Play Direct';
-                                  return _directQualityLabel.isNotEmpty
-                                      ? '$base • $_directQualityLabel'
-                                      : base;
-                                }(),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            if (displayYear.isNotEmpty) VodMetaBadge(displayYear),
+                            if (duration.isNotEmpty) VodMetaBadge(duration),
+                            if (languageLabel.isNotEmpty)
+                              VodMetaBadge(languageLabel),
+                            if (rating.isNotEmpty)
+                              VodMetaBadge('★ $rating', highlight: true),
+                            if (maturity.isNotEmpty) VodMetaBadge(maturity),
+                            if (item.isSeries && seriesDetails != null)
+                              VodMetaBadge(
+                                '${seasons.length} Season${seasons.length == 1 ? '' : 's'} • ${seriesDetails.totalEpisodes} Episodes',
                                 highlight: true,
-                                onPressed: () => _playMovie(restart: false),
+                              ),
+                            for (final g in genre
+                                .split(',')
+                                .map((e) => e.trim())
+                                .where((e) => e.isNotEmpty)
+                                .take(3))
+                              VodMetaBadge(g),
+                          ],
+                        ),
+                        if (plot.trim().isNotEmpty) ...[
+                          const SizedBox(height: 14),
+                          Text(
+                            plot.trim(),
+                            maxLines: 4,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.84),
+                              fontSize: 14.5,
+                              height: 1.5,
+                            ),
+                          ),
+                        ] else if (_loadingDetails) ...[
+                          const SizedBox(height: 14),
+                          Text(
+                            'Loading synopsis & metadata…',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.45),
+                              fontSize: 13.5,
+                              fontStyle: FontStyle.italic,
+                            ),
+                          ),
+                        ],
+                        if (cast.trim().isNotEmpty ||
+                            director.trim().isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            [
+                              if (director.trim().isNotEmpty)
+                                'Director: ${director.trim()}',
+                              if (cast.trim().isNotEmpty) 'Cast: ${cast.trim()}',
+                            ].join('   •   '),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.65),
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        // Single Uniform Horizontal Action Row (equal 46px height pills)
+                        Focus(
+                          skipTraversal: true,
+                          onKeyEvent: (_, event) {
+                            if (event is KeyDownEvent &&
+                                event.logicalKey == LogicalKeyboardKey.arrowDown &&
+                                _moreLikeThis.isNotEmpty) {
+                              _focusMoreLikeThisRow();
+                              return KeyEventResult.handled;
+                            }
+                            return KeyEventResult.ignored;
+                          },
+                          child: Wrap(
+                            spacing: 10,
+                            runSpacing: 10,
+                            children: [
+                              if (!item.isSeries)
+                                FocusTraversalOrder(
+                                  order: const NumericFocusOrder(1),
+                                  child: _DetailsActionButton(
+                                    focusNode: _primaryPlayFocusNode,
+                                    autofocus: true,
+                                    icon: Icons.play_arrow_rounded,
+                                    label: () {
+                                      final base = (_itemHistory != null &&
+                                              !isWatched &&
+                                              _itemHistory!.positionMs > 10000)
+                                          ? 'Resume Direct'
+                                          : 'Play Direct';
+                                      return _directQualityLabel.isNotEmpty
+                                          ? '$base • $_directQualityLabel'
+                                          : base;
+                                    }(),
+                                    highlight: true,
+                                    onPressed: () => _playMovie(restart: false),
+                                  ),
+                                )
+                              else if (firstEp != null && activeSeason != null)
+                                FocusTraversalOrder(
+                                  order: const NumericFocusOrder(1),
+                                  child: _DetailsActionButton(
+                                    focusNode: _primaryPlayFocusNode,
+                                    autofocus: true,
+                                    icon: Icons.play_arrow_rounded,
+                                    label: 'Play ${firstEp.formattedCode}',
+                                    highlight: true,
+                                    onPressed: () =>
+                                        _playEpisode(activeSeason, firstEp),
+                                  ),
+                                ),
+                              FocusTraversalOrder(
+                                order: const NumericFocusOrder(2),
+                                child: _DetailsActionButton(
+                                  focusNode: _actionFallbackFocusNode,
+                                  icon: Icons.layers_rounded,
+                                  label: 'All Sources',
+                                  badgeText: _hybridProbe?.upgradeBadge,
+                                  onPressed: () => _openAllSources(
+                                    season: firstEp?.seasonNumber,
+                                    episode: firstEp?.episodeNumber,
+                                    ep: firstEp,
+                                  ),
+                                ),
+                              ),
+                              FocusTraversalOrder(
+                                order: const NumericFocusOrder(3),
+                                child: _DetailsActionButton(
+                                  icon: _inWatchlist
+                                      ? Icons.bookmark_added_rounded
+                                      : Icons.bookmark_add_outlined,
+                                  label: _inWatchlist
+                                      ? 'In Watchlist'
+                                      : '+ Watchlist',
+                                  highlight: _inWatchlist,
+                                  onPressed: _toggleWatchlist,
+                                ),
+                              ),
+                              FocusTraversalOrder(
+                                order: const NumericFocusOrder(4),
+                                child: _DetailsActionButton(
+                                  icon: isWatched
+                                      ? Icons.check_circle_rounded
+                                      : Icons.check_circle_outline_rounded,
+                                  label: isWatched ? 'Watched' : '✓ Mark Watched',
+                                  highlight: isWatched,
+                                  onPressed: _toggleWatched,
+                                ),
+                              ),
+                              if (!item.isSeries &&
+                                  _itemHistory != null &&
+                                  !isWatched &&
+                                  _itemHistory!.positionMs > 10000)
+                                FocusTraversalOrder(
+                                  order: const NumericFocusOrder(5),
+                                  child: _DetailsActionButton(
+                                    icon: Icons.replay_rounded,
+                                    label: 'Start from Beginning',
+                                    onPressed: () => _playMovie(restart: true),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        _buildMoreLikeThisSection(),
+                        if (item.isSeries) ...[
+                          const SizedBox(height: 18),
+                          if (_loadingDetails)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 28),
+                              child: Center(
+                                child: CircularProgressIndicator(
+                                    color: _accentCyan),
                               ),
                             )
-                          else if (firstEp != null && activeSeason != null)
-                            FocusTraversalOrder(
-                              order: const NumericFocusOrder(1),
-                              child: _DetailsActionButton(
-                                focusNode: _primaryPlayFocusNode,
-                                autofocus: true,
-                                icon: Icons.play_arrow_rounded,
-                                label: 'Play ${firstEp.formattedCode}',
-                                highlight: true,
-                                onPressed: () =>
-                                    _playEpisode(activeSeason, firstEp),
+                          else ...[
+                            if (seasons.isNotEmpty)
+                              SizedBox(
+                                height: 40,
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: seasons.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(width: 8),
+                                  itemBuilder: (context, idx) {
+                                    final s = seasons[idx];
+                                    return _VodTogglePill(
+                                      label: s.title,
+                                      selected: _selectedSeasonIdx == idx,
+                                      onPressed: () =>
+                                          setState(() => _selectedSeasonIdx = idx),
+                                    );
+                                  },
+                                ),
                               ),
-                            ),
-                          FocusTraversalOrder(
-                            order: const NumericFocusOrder(2),
-                            child: _DetailsActionButton(
-                              icon: Icons.layers_rounded,
-                              label: 'All Sources',
-                              badgeText: _hybridProbe?.upgradeBadge,
-                              onPressed: () => _openAllSources(
-                                season: firstEp?.seasonNumber,
-                                episode: firstEp?.episodeNumber,
-                                ep: firstEp,
-                              ),
-                            ),
-                          ),
-                          FocusTraversalOrder(
-                            order: const NumericFocusOrder(3),
-                            child: _DetailsActionButton(
-                              icon: _inWatchlist
-                                  ? Icons.bookmark_added_rounded
-                                  : Icons.bookmark_add_outlined,
-                              label: _inWatchlist
-                                  ? 'In Watchlist'
-                                  : '+ Watchlist',
-                              highlight: _inWatchlist,
-                              onPressed: _toggleWatchlist,
-                            ),
-                          ),
-                          FocusTraversalOrder(
-                            order: const NumericFocusOrder(4),
-                            child: _DetailsActionButton(
-                              icon: isWatched
-                                  ? Icons.check_circle_rounded
-                                  : Icons.check_circle_outline_rounded,
-                              label: isWatched ? 'Watched' : '✓ Mark Watched',
-                              highlight: isWatched,
-                              onPressed: _toggleWatched,
-                            ),
-                          ),
-                          if (!item.isSeries &&
-                              _itemHistory != null &&
-                              !isWatched &&
-                              _itemHistory!.positionMs > 10000)
-                            FocusTraversalOrder(
-                              order: const NumericFocusOrder(5),
-                              child: _DetailsActionButton(
-                                icon: Icons.replay_rounded,
-                                label: 'Start from Beginning',
-                                onPressed: () => _playMovie(restart: true),
-                              ),
-                            ),
-                        ],
-                      ),
-                      if (item.isSeries) ...[
-                        const SizedBox(height: 16),
-                        if (_loadingDetails)
-                          const Expanded(
-                            child: Center(
-                              child: CircularProgressIndicator(
-                                  color: _accentCyan),
-                            ),
-                          )
-                        else ...[
-                          if (seasons.isNotEmpty)
-                            SizedBox(
-                              height: 40,
-                              child: ListView.separated(
-                                scrollDirection: Axis.horizontal,
-                                itemCount: seasons.length,
+                            const SizedBox(height: 12),
+                            if (activeSeason == null ||
+                                activeSeason.episodes.isEmpty)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 24),
+                                child: Center(
+                                  child: Text(
+                                    'No episodes returned by provider for this series.',
+                                    style: TextStyle(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.55),
+                                    ),
+                                  ),
+                                ),
+                              )
+                            else
+                              ListView.separated(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                itemCount: activeSeason.episodes.length,
                                 separatorBuilder: (_, _) =>
-                                    const SizedBox(width: 8),
+                                    const SizedBox(height: 8),
                                 itemBuilder: (context, idx) {
-                                  final s = seasons[idx];
-                                  return _VodTogglePill(
-                                    label: s.title,
-                                    selected: _selectedSeasonIdx == idx,
+                                  final ep = activeSeason.episodes[idx];
+                                  final epHist = _episodeHistory[
+                                      '${item.id}::${ep.id}'];
+                                  return _EpisodeFocusRow(
+                                    index: idx + 1,
+                                    seriesTitle: displayTitle,
+                                    seriesPosterUrl:
+                                        item.posterUrl.isNotEmpty
+                                            ? item.posterUrl
+                                            : item.backdropUrl,
+                                    episode: ep,
+                                    history: epHist,
                                     onPressed: () =>
-                                        setState(() => _selectedSeasonIdx = idx),
+                                        _playEpisode(activeSeason, ep),
                                   );
                                 },
                               ),
-                            ),
-                          const SizedBox(height: 12),
-                          Expanded(
-                            child: activeSeason == null ||
-                                    activeSeason.episodes.isEmpty
-                                ? Center(
-                                    child: Text(
-                                      'No episodes returned by provider for this series.',
-                                      style: TextStyle(
-                                        color:
-                                            Colors.white.withValues(alpha: 0.55),
-                                      ),
-                                    ),
-                                  )
-                                : ListView.separated(
-                                    itemCount: activeSeason.episodes.length,
-                                    separatorBuilder: (_, _) =>
-                                        const SizedBox(height: 8),
-                                    itemBuilder: (context, idx) {
-                                      final ep = activeSeason.episodes[idx];
-                                      final epHist = _episodeHistory[
-                                          '${item.id}::${ep.id}'];
-                                      return _EpisodeFocusRow(
-                                        index: idx + 1,
-                                        seriesTitle: displayTitle,
-                                        seriesPosterUrl:
-                                            item.posterUrl.isNotEmpty
-                                                ? item.posterUrl
-                                                : item.backdropUrl,
-                                        episode: ep,
-                                        history: epHist,
-                                        onPressed: () =>
-                                            _playEpisode(activeSeason, ep),
-                                      );
-                                    },
-                                  ),
-                          ),
+                          ],
                         ],
-                      ] else
-                        const Spacer(),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -1145,6 +1404,69 @@ class _DetailsActionButtonState extends State<_DetailsActionButton> {
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MoreLikeThisVodCard extends StatefulWidget {
+  final FocusNode? focusNode;
+  final FloxVodItem item;
+  final bool isFavorite;
+  final VoidCallback? onMoveUp;
+  final VoidCallback onTap;
+
+  const _MoreLikeThisVodCard({
+    this.focusNode,
+    required this.item,
+    this.isFavorite = false,
+    this.onMoveUp,
+    required this.onTap,
+  });
+
+  @override
+  State<_MoreLikeThisVodCard> createState() => _MoreLikeThisVodCardState();
+}
+
+class _MoreLikeThisVodCardState extends State<_MoreLikeThisVodCard> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      focusNode: widget.focusNode,
+      onFocusChange: (hasFocus) {
+        if (mounted) setState(() => _focused = hasFocus);
+        if (hasFocus) {
+          Scrollable.ensureVisible(
+            context,
+            alignment: 0.35,
+            duration: const Duration(milliseconds: 140),
+          );
+        }
+      },
+      onKeyEvent: (_, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.arrowUp &&
+            widget.onMoveUp != null) {
+          widget.onMoveUp!();
+          return KeyEventResult.handled;
+        }
+        if (event is KeyDownEvent && isTvSelectKey(event.logicalKey)) {
+          widget.onTap();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: SizedBox(
+        width: 260,
+        height: 146,
+        child: FloxVodPosterCard(
+          item: widget.item,
+          isFavorite: widget.isFavorite,
+          focused: _focused,
+          onTap: widget.onTap,
         ),
       ),
     );

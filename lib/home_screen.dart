@@ -364,6 +364,11 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   List<_CinemetaItem> _rawComingSoonMovies = [];
   List<_CinemetaItem> _rawComingSoonSeries = [];
 
+  List<FloxWatchHistoryItem> _recentWatchHistory = const [];
+  List<_CinemetaItem> _allSuggestedForYou = const [];
+  List<_CinemetaItem> _suggestedForYou = const [];
+  bool _hasWatchHistoryForSuggestions = false;
+
   List<_CinemetaItem> heroItems = [];
   List<_CinemetaItem> popularMovies = [];
   List<_CinemetaItem> newMovies = [];
@@ -403,6 +408,8 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     unawaited(FloxHomeLayoutStore.instance.load());
     unawaited(_loadHomeLiveChannels());
     unawaited(_loadHomeGenreBackdrops());
+    unawaited(_loadSuggestedForYou());
+    FloxIptvDatabase.instance.revision.addListener(_onIptvDbRevisionChanged);
     unawaited(FloxVersionService.instance.load(forceRefresh: kIsWeb));
     FloxProfileStorage.activeProfileNotifier.addListener(
       _onActiveProfileChanged,
@@ -702,6 +709,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     _homeDisposed = true;
     _stopSharedInlineTrailer(notify: false);
     FloxNavShell.instance.removeListener(_onNavShellChanged);
+    FloxIptvDatabase.instance.revision.removeListener(_onIptvDbRevisionChanged);
     FloxProfileStorage.activeProfileNotifier.removeListener(
       _onActiveProfileChanged,
     );
@@ -2021,9 +2029,247 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     }
   }
 
+  void _onIptvDbRevisionChanged() {
+    if (!mounted) return;
+    unawaited(_loadSuggestedForYou());
+  }
+
+  static String _normalizeSuggestionKey(String raw) {
+    return raw
+        .toLowerCase()
+        .replaceAll(RegExp(r'\(\s*(?:19|20)\d{2}\s*\)'), '')
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .trim();
+  }
+
+  List<_CinemetaItem> _allLoadedHomeCatalogItems() {
+    return <_CinemetaItem>[
+      ..._rawPopularMovies,
+      ..._rawPopularSeries,
+      ..._rawNewMovies,
+      ..._rawNewSeries,
+      ..._rawPopularSoap,
+      ..._rawPopularShows,
+      ..._rawFreshGlobalMovies,
+      ..._rawFreshGlobalSeries,
+      ..._rawComingSoonMovies,
+      ..._rawComingSoonSeries,
+    ];
+  }
+
+  Future<void> _loadSuggestedForYou() async {
+    try {
+      final hist = await FloxIptvDatabase.instance
+          .getContinueWatchingItems(limit: 40)
+          .timeout(const Duration(seconds: 3), onTimeout: () => const []);
+      if (!mounted) return;
+      final validHist = hist
+          .where((h) => h.kind != 'live' && h.title.trim().isNotEmpty)
+          .toList(growable: false);
+      _recentWatchHistory = validHist;
+      _hasWatchHistoryForSuggestions = validHist.isNotEmpty;
+      final next = _computeSuggestedForYou(validHist);
+      setState(() {
+        _allSuggestedForYou = next;
+        _suggestedForYou = next.take(18).toList(growable: false);
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _hasWatchHistoryForSuggestions = false;
+        _allSuggestedForYou = const [];
+        _suggestedForYou = const [];
+      });
+    }
+  }
+
+  List<_CinemetaItem> _computeSuggestedForYou(
+    List<FloxWatchHistoryItem> history,
+  ) {
+    if (history.isEmpty) return const [];
+    final catalog = _allLoadedHomeCatalogItems();
+    if (catalog.isEmpty) return const [];
+
+    final finishedIds = <String>{};
+    final finishedTitles = <String>{};
+    final genreWeights = <String, double>{};
+    final langWeights = <String, double>{};
+    final categoryWeights = <String, double>{};
+    final mediaTypeWeights = <String, double>{};
+
+    const knownLangs = <String>[
+      'malayalam',
+      'tamil',
+      'telugu',
+      'kannada',
+      'hindi',
+      'english',
+      'punjabi',
+      'bengali',
+      'marathi',
+      'korean',
+      'japanese',
+      'spanish',
+      'french',
+      'urdu',
+      'gujarati',
+      'sinhala',
+    ];
+
+    final catalogById = <String, _CinemetaItem>{};
+    final catalogByTitle = <String, _CinemetaItem>{};
+    for (final c in catalog) {
+      final cid = c.id.trim().toLowerCase();
+      if (cid.isNotEmpty) catalogById.putIfAbsent(cid, () => c);
+      final ct = _normalizeSuggestionKey(c.title);
+      if (ct.isNotEmpty) catalogByTitle.putIfAbsent(ct, () => c);
+    }
+
+    for (int i = 0; i < history.length; i++) {
+      final h = history[i];
+      // Recency weight decays smoothly from 3.0 (most recent) down to 1.0.
+      final recencyWeight =
+          history.length <= 1 ? 3.0 : (3.0 - (2.0 * (i / (history.length - 1))));
+
+      final isFinished = h.watched || h.progress >= 0.9;
+      final cleanId = (h.parentId.trim().isNotEmpty ? h.parentId : h.itemId)
+          .trim()
+          .toLowerCase();
+      final cleanTitle = _normalizeSuggestionKey(h.title);
+      if (isFinished) {
+        if (cleanId.isNotEmpty) finishedIds.add(cleanId);
+        if (cleanTitle.isNotEmpty) finishedTitles.add(cleanTitle);
+      }
+
+      final mt = h.kind.toLowerCase().contains('series') ? 'series' : 'movie';
+      mediaTypeWeights[mt] = (mediaTypeWeights[mt] ?? 0) + recencyWeight;
+
+      final matched = catalogById[cleanId] ?? catalogByTitle[cleanTitle];
+      if (matched != null) {
+        for (final g in matched.genres) {
+          final gk = g.trim().toLowerCase();
+          if (gk.length >= 3) {
+            genreWeights[gk] = (genreWeights[gk] ?? 0) + recencyWeight;
+          }
+        }
+        final ml = matched.languageLabel.trim().toLowerCase();
+        if (ml.isNotEmpty) {
+          langWeights[ml] = (langWeights[ml] ?? 0) + recencyWeight;
+        }
+        final mc = matched.categoryTag.trim().toLowerCase();
+        if (mc.isNotEmpty) {
+          categoryWeights[mc] = (categoryWeights[mc] ?? 0) + recencyWeight;
+        }
+      }
+
+      final subLower = '${h.subtitle} ${h.title}'.toLowerCase();
+      for (final lang in knownLangs) {
+        if (subLower.contains(lang)) {
+          langWeights[lang] = (langWeights[lang] ?? 0) + recencyWeight;
+        }
+      }
+      for (final tok in h.subtitle.toLowerCase().split(RegExp(r'[,|•/]+'))) {
+        final t = tok.trim();
+        if (t.length >= 3 && t != 'vod' && t != 'srs' && t != 'all') {
+          categoryWeights[t] = (categoryWeights[t] ?? 0) + recencyWeight * 0.7;
+        }
+      }
+    }
+
+    final seenIds = <String>{};
+    final seenTitles = <String>{};
+    final scored = <({_CinemetaItem item, double score})>[];
+
+    for (final c in _filterForProfile(catalog)) {
+      if (c.isRestricted) continue;
+      if (!ParentalControlService.instance.isAdultUnlocked &&
+          ParentalControlService.instance.isAdultIptvText(
+            '${c.title} ${c.categoryTag} ${c.meta}',
+          )) {
+        continue;
+      }
+      final cid = c.id.trim().toLowerCase();
+      final ct = _normalizeSuggestionKey(c.title);
+      if (cid.isEmpty || ct.isEmpty) continue;
+      if (finishedIds.contains(cid) || finishedTitles.contains(ct)) continue;
+      if (!seenIds.add(cid) || !seenTitles.add(ct)) continue;
+
+      double score = 0.0;
+      final langKey = c.languageLabel.trim().toLowerCase();
+      if (langKey.isNotEmpty && langWeights.containsKey(langKey)) {
+        score += (langWeights[langKey] ?? 0) * 4.0;
+      }
+      for (final g in c.genres) {
+        final gk = g.trim().toLowerCase();
+        if (genreWeights.containsKey(gk)) {
+          score += (genreWeights[gk] ?? 0) * 3.0;
+        }
+      }
+      final catKey = c.categoryTag.trim().toLowerCase();
+      if (catKey.isNotEmpty && categoryWeights.containsKey(catKey)) {
+        score += (categoryWeights[catKey] ?? 0) * 2.0;
+      }
+      final metaLower = c.meta.toLowerCase();
+      for (final entry in categoryWeights.entries) {
+        if (metaLower.contains(entry.key)) {
+          score += entry.value * 1.2;
+        }
+      }
+      final mt = c.mediaType.toLowerCase() == 'series' ? 'series' : 'movie';
+      if (mediaTypeWeights.containsKey(mt)) {
+        score += (mediaTypeWeights[mt] ?? 0) * 0.6;
+      }
+      final ratingVal = double.tryParse(c.rating.trim()) ?? 0.0;
+      score += ratingVal * 0.25;
+
+      scored.add((item: c, score: score));
+    }
+
+    scored.sort((a, b) {
+      final sCmp = b.score.compareTo(a.score);
+      if (sCmp != 0) return sCmp;
+      final ra = double.tryParse(a.item.rating.trim()) ?? 0.0;
+      final rb = double.tryParse(b.item.rating.trim()) ?? 0.0;
+      return rb.compareTo(ra);
+    });
+
+    return scored.take(40).map((e) => e.item).toList(growable: false);
+  }
+
+  List<_CinemetaItem> _filteredSuggestionsForHomeCategory({bool full = false}) {
+    final base = full ? _allSuggestedForYou : _suggestedForYou;
+    if (_homeCategory == FloxMediaCategory.all) return base;
+    return base.where((item) {
+      final isTv = item.mediaType.toLowerCase() == 'series';
+      return switch (_homeCategory) {
+        FloxMediaCategory.movies => !isTv,
+        FloxMediaCategory.series => isTv,
+        FloxMediaCategory.soap =>
+          item.genres.any((g) => g.toLowerCase().contains('soap')),
+        FloxMediaCategory.shows => isTv,
+        FloxMediaCategory.all => true,
+      };
+    }).toList(growable: false);
+  }
+
+  void _openSuggestedForYouViewAll() {
+    _stopSharedInlineTrailer();
+    final items = _filteredSuggestionsForHomeCategory(full: true);
+    if (items.isEmpty) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => _SuggestedForYouAllScreen(
+          items: items,
+          onOpenDetails: openDetails,
+        ),
+      ),
+    );
+  }
+
   List<String> _visibleHomeRowIds() {
     final baseOrder = FloxHomeLayoutStore.instance.homeRowOrder;
-    const wave25Ids = [
+    const requiredIds = [
+      'suggested_for_you',
       'fresh_global_movies',
       'fresh_global_series',
       'coming_soon_movies',
@@ -2031,29 +2277,36 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     ];
     final order = <String>[
       ...baseOrder,
-      for (final wId in wave25Ids)
-        if (!baseOrder.contains(wId)) wId,
+      for (final rId in requiredIds)
+        if (!baseOrder.contains(rId)) rId,
     ];
     return order.where((id) {
+      if (!FloxHomeLayoutStore.instance.isRowVisible(id)) return false;
       if (_homeCategory != FloxMediaCategory.all) {
         final allowed = switch (_homeCategory) {
           FloxMediaCategory.movies =>
-            id == 'popular_movies' ||
+            id == 'suggested_for_you' ||
+                id == 'popular_movies' ||
                 id == 'new_movies' ||
                 id == 'fresh_global_movies' ||
                 id == 'coming_soon_movies',
           FloxMediaCategory.series =>
-            id == 'popular_series' ||
+            id == 'suggested_for_you' ||
+                id == 'popular_series' ||
                 id == 'new_series' ||
                 id == 'fresh_global_series' ||
                 id == 'coming_soon_series',
-          FloxMediaCategory.soap => id == 'popular_soap',
-          FloxMediaCategory.shows => id == 'popular_shows',
+          FloxMediaCategory.soap =>
+            id == 'suggested_for_you' || id == 'popular_soap',
+          FloxMediaCategory.shows =>
+            id == 'suggested_for_you' || id == 'popular_shows',
           FloxMediaCategory.all => true,
         };
         if (!allowed) return false;
       }
       return switch (id) {
+        'suggested_for_you' => _hasWatchHistoryForSuggestions &&
+            _filteredSuggestionsForHomeCategory().isNotEmpty,
         'popular_movies' => popularMovies.isNotEmpty,
         'popular_series' => popularSeries.isNotEmpty,
         'popular_soap' => popularSoap.isNotEmpty,
@@ -2083,6 +2336,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   }
 
   int _itemCountForRow(String rowId) => switch (rowId) {
+        'suggested_for_you' => _filteredSuggestionsForHomeCategory().length,
         'popular_movies' => popularMovies.length,
         'popular_series' => popularSeries.length,
         'popular_soap' => popularSoap.length,
@@ -2211,6 +2465,11 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     freshGlobalSeries = _filterForProfile(_rawFreshGlobalSeries);
     comingSoonMovies = _filterForProfile(_rawComingSoonMovies);
     comingSoonSeries = _filterForProfile(_rawComingSoonSeries);
+    if (_hasWatchHistoryForSuggestions && _recentWatchHistory.isNotEmpty) {
+      final ranked = _computeSuggestedForYou(_recentWatchHistory);
+      _allSuggestedForYou = ranked;
+      _suggestedForYou = ranked.take(18).toList(growable: false);
+    }
 
     final combinedHeroes = <_CinemetaItem>[];
     final seenIds = <String>{};
@@ -4913,6 +5172,17 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     final downCb = nextRowId != null ? () => _focusHomeRowById(nextRowId) : null;
 
     switch (rowId) {
+      case 'suggested_for_you':
+        return buildMediaRow(
+          'Suggested For You',
+          _filteredSuggestionsForHomeCategory(),
+          rowId: rowId,
+          visualIndex: visualIndex,
+          isFirstRow: isFirst,
+          prevRowId: prevRowId,
+          nextRowId: nextRowId,
+          onViewAll: _openSuggestedForYouViewAll,
+        );
       case 'popular_movies':
         return buildMediaRow(
           'Popular Movies',
@@ -5174,6 +5444,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     bool isFirstRow = false,
     String? prevRowId,
     String? nextRowId,
+    VoidCallback? onViewAll,
   }) {
     return Padding(
       padding: const EdgeInsets.only(top: 18),
@@ -5184,16 +5455,57 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
           children: [
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 44),
-              child: GestureDetector(
-                onLongPress: _openReorderHomeRowsDialog,
-                child: Text(
-                  sectionTitle,
-                  style: const TextStyle(
-                    fontSize: FloxTypography.sectionHeaderSize,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
+              child: Row(
+                children: [
+                  GestureDetector(
+                    onLongPress: _openReorderHomeRowsDialog,
+                    child: Text(
+                      sectionTitle,
+                      style: const TextStyle(
+                        fontSize: FloxTypography.sectionHeaderSize,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
                   ),
-                ),
+                  if (onViewAll != null) ...[
+                    const SizedBox(width: 14),
+                    FloxTvFocusable(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: onViewAll,
+                      builder: (_, focused) => Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: focused
+                              ? kFloxTvFocusFill
+                              : const Color(0x1E00D4FF),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: focused
+                                ? kFloxTvAccent
+                                : kFloxTvAccent.withValues(alpha: 0.48),
+                            width: focused ? 2.0 : 1.0,
+                          ),
+                          boxShadow:
+                              focused ? kFloxTvDoubleRingShadows : const [],
+                        ),
+                        child: Text(
+                          'View All →',
+                          style: TextStyle(
+                            color: focused
+                                ? kFloxTvInvertedText
+                                : kFloxTvAccent,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
             const SizedBox(height: 6),
@@ -5533,6 +5845,158 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   }
 }
 
+class _SuggestedForYouAllScreen extends StatelessWidget {
+  final List<_CinemetaItem> items;
+  final void Function(_CinemetaItem item) onOpenDetails;
+
+  const _SuggestedForYouAllScreen({
+    required this.items,
+    required this.onOpenDetails,
+  });
+
+  FloxVodItem _toVodCardItem(_CinemetaItem c) {
+    return FloxVodItem(
+      id: c.id,
+      kind: c.mediaType.toLowerCase() == 'series' ? 'series' : 'movie',
+      name: c.title,
+      group: c.languageLabel.isNotEmpty ? c.languageLabel : c.categoryTag,
+      posterUrl: c.posterUrl.isNotEmpty ? c.posterUrl : c.backdropUrl,
+      backdropUrl: c.backdropUrl,
+      rating: c.rating,
+      releaseDate: c.year.isNotEmpty ? c.year : c.releaseDate,
+      tmdbId: c.id,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF060B14),
+      body: SafeArea(
+        child: FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+                child: Row(
+                  children: [
+                    FloxInnerBackHomeHeader(
+                      onBack: () => Navigator.of(context).maybePop(),
+                      onHome: () => Navigator.of(context)
+                          .popUntil((route) => route.isFirst),
+                    ),
+                    const SizedBox(width: 14),
+                    const Text(
+                      'Suggested For You',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0x2200D4FF),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: const Color(0x5500D4FF)),
+                      ),
+                      child: Text(
+                        '${items.length}',
+                        style: const TextStyle(
+                          color: kFloxTvAccent,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 340,
+                    childAspectRatio: 16 / 9,
+                    crossAxisSpacing: 16,
+                    mainAxisSpacing: 16,
+                  ),
+                  itemCount: items.length,
+                  itemBuilder: (context, idx) {
+                    final item = items[idx];
+                    final vodItem = _toVodCardItem(item);
+                    return _SuggestedGridCard(
+                      autofocus: idx == 0,
+                      item: vodItem,
+                      onTap: () => onOpenDetails(item),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SuggestedGridCard extends StatefulWidget {
+  final bool autofocus;
+  final FloxVodItem item;
+  final VoidCallback onTap;
+
+  const _SuggestedGridCard({
+    this.autofocus = false,
+    required this.item,
+    required this.onTap,
+  });
+
+  @override
+  State<_SuggestedGridCard> createState() => _SuggestedGridCardState();
+}
+
+class _SuggestedGridCardState extends State<_SuggestedGridCard> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      autofocus: widget.autofocus,
+      onFocusChange: (hasFocus) {
+        if (mounted) setState(() => _focused = hasFocus);
+        if (hasFocus) {
+          Scrollable.ensureVisible(
+            context,
+            alignment: 0.35,
+            duration: const Duration(milliseconds: 140),
+          );
+        }
+      },
+      onKeyEvent: (_, event) {
+        if (event is KeyDownEvent && isTvSelectKey(event.logicalKey)) {
+          widget.onTap();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: FloxVodPosterCard(
+        item: widget.item,
+        focused: _focused,
+        onTap: widget.onTap,
+      ),
+    );
+  }
+}
+
 class _ReorderHomeRowsDialog extends StatefulWidget {
   const _ReorderHomeRowsDialog();
 
@@ -5631,6 +6095,8 @@ class _ReorderHomeRowsDialogState extends State<_ReorderHomeRowsDialog> {
                             final rowId = rows[idx];
                             final label =
                                 FloxHomeLayoutStore.labelForRow(rowId);
+                            final isVisible =
+                                FloxHomeLayoutStore.instance.isRowVisible(rowId);
                             return Padding(
                               padding: const EdgeInsets.only(bottom: 8),
                               child: Container(
@@ -5641,7 +6107,11 @@ class _ReorderHomeRowsDialogState extends State<_ReorderHomeRowsDialog> {
                                 decoration: BoxDecoration(
                                   color: const Color(0xFF141824),
                                   borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: Colors.white12),
+                                  border: Border.all(
+                                    color: isVisible
+                                        ? Colors.white12
+                                        : Colors.white.withValues(alpha: 0.06),
+                                  ),
                                 ),
                                 child: Row(
                                   children: [
@@ -5649,8 +6119,10 @@ class _ReorderHomeRowsDialogState extends State<_ReorderHomeRowsDialog> {
                                       width: 28,
                                       child: Text(
                                         '${idx + 1}.',
-                                        style: const TextStyle(
-                                          color: kFloxTvAccent,
+                                        style: TextStyle(
+                                          color: isVisible
+                                              ? kFloxTvAccent
+                                              : Colors.white38,
                                           fontWeight: FontWeight.w900,
                                         ),
                                       ),
@@ -5658,22 +6130,64 @@ class _ReorderHomeRowsDialogState extends State<_ReorderHomeRowsDialog> {
                                     Expanded(
                                       child: Text(
                                         label,
-                                        style: const TextStyle(
-                                          color: Colors.white,
+                                        style: TextStyle(
+                                          color: isVisible
+                                              ? Colors.white
+                                              : Colors.white38,
                                           fontSize:
                                               FloxTypography.bodyTitleSize,
                                           fontWeight: FontWeight.w700,
+                                          decoration: isVisible
+                                              ? null
+                                              : TextDecoration.lineThrough,
                                         ),
                                       ),
                                     ),
                                     FocusTraversalOrder(
                                       order: NumericFocusOrder(
-                                        (idx * 2).toDouble(),
+                                        (idx * 3).toDouble(),
                                       ),
                                       child: FloxTvFocusable(
                                         focusNode: idx == 0
                                             ? _firstArrowFocusNode
                                             : null,
+                                        borderRadius: BorderRadius.circular(8),
+                                        onTap: () => FloxHomeLayoutStore.instance
+                                            .toggleRowVisibility(rowId),
+                                        builder: (_, focused) => Container(
+                                          padding: const EdgeInsets.all(6),
+                                          decoration: BoxDecoration(
+                                            color: focused
+                                                ? kFloxTvFocusFill
+                                                : (isVisible
+                                                    ? const Color(0x2200D4FF)
+                                                    : const Color(0xFF1E293B)),
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                            boxShadow: focused
+                                                ? kFloxTvDoubleRingShadows
+                                                : null,
+                                          ),
+                                          child: Icon(
+                                            isVisible
+                                                ? Icons.visibility_rounded
+                                                : Icons.visibility_off_rounded,
+                                            size: 16,
+                                            color: focused
+                                                ? kFloxTvInvertedText
+                                                : (isVisible
+                                                    ? kFloxTvAccent
+                                                    : Colors.white38),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    FocusTraversalOrder(
+                                      order: NumericFocusOrder(
+                                        (idx * 3 + 1).toDouble(),
+                                      ),
+                                      child: FloxTvFocusable(
                                         borderRadius: BorderRadius.circular(8),
                                         onTap: idx > 0
                                             ? () => FloxHomeLayoutStore.instance
@@ -5706,7 +6220,7 @@ class _ReorderHomeRowsDialogState extends State<_ReorderHomeRowsDialog> {
                                     const SizedBox(width: 6),
                                     FocusTraversalOrder(
                                       order: NumericFocusOrder(
-                                        (idx * 2 + 1).toDouble(),
+                                        (idx * 3 + 2).toDouble(),
                                       ),
                                       child: FloxTvFocusable(
                                         borderRadius: BorderRadius.circular(8),
@@ -5752,7 +6266,7 @@ class _ReorderHomeRowsDialogState extends State<_ReorderHomeRowsDialog> {
                       children: [
                         FocusTraversalOrder(
                           order: NumericFocusOrder(
-                            (rows.length * 2 + 1).toDouble(),
+                            (rows.length * 3 + 1).toDouble(),
                           ),
                           child: FloxTvFocusable(
                             borderRadius: BorderRadius.circular(9),
@@ -5790,7 +6304,7 @@ class _ReorderHomeRowsDialogState extends State<_ReorderHomeRowsDialog> {
                         const SizedBox(width: 10),
                         FocusTraversalOrder(
                           order: NumericFocusOrder(
-                            (rows.length * 2 + 2).toDouble(),
+                            (rows.length * 3 + 2).toDouble(),
                           ),
                           child: FloxTvFocusable(
                             borderRadius: BorderRadius.circular(9),
