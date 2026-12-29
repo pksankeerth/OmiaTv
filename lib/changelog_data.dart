@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.89',
+      title: 'UI: Slanted Cyan Update Available Dialog & Status Toasts',
+      changes: [
+        'Restyled the Update Available / Update Now dialog and Home update banner with curved-rectangle dark glass, slanted #00D4FF cyan version badge, and #00D4FF/#06121E primary action pills with 1-step Back dismissal',
+        'Restyled non-focusable background sync/status toasts as compact dark slanted pills with thin #00D4FF borders',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.88',
       title: 'UI: Slanted Pill & Curved-Rectangle Design Across OmiaTV',
       changes: [

@@ -13,6 +13,7 @@ import 'flox_platform_io.dart' as flox_io;
 import 'flox_typography.dart';
 import 'settings_screen.dart';
 import 'tv_focus.dart';
+import 'widgets/flox_slanted_ui.dart';
 
 class FloxOtaReleaseInfo {
   final String version;
@@ -60,8 +61,8 @@ class FloxVersionService {
   FloxVersionService._();
   static final FloxVersionService instance = FloxVersionService._();
 
-  static const String appVersion = '1.7.88';
-  static const String appBuildNumber = '221';
+  static const String appVersion = '1.7.89';
+  static const String appBuildNumber = '222';
   static const String publicReleasesRepo = 'pksankeerth/flox';
   static const String downloadShortCode = '1699207';
   static const String downloadShortUrl = 'aftv.news/1699207';
@@ -582,238 +583,210 @@ class FloxVersionService {
 
         return StatefulBuilder(
           builder: (ctx, setDialogState) {
-            return FocusTraversalGroup(
-              policy: OrderedTraversalPolicy(),
-              child: Dialog(
-                backgroundColor: const Color(0xFF0E1420),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18),
-                  side: BorderSide(
-                    color: kFloxTvAccent.withValues(alpha: 0.65),
-                    width: 1.4,
+            return Focus(
+              canRequestFocus: false,
+              onKeyEvent: (_, event) {
+                if (event is KeyDownEvent &&
+                    isTvBackKey(event.logicalKey) &&
+                    !isInstalling) {
+                  Navigator.of(dialogCtx).pop();
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
+              child: FocusTraversalGroup(
+                policy: OrderedTraversalPolicy(),
+                child: Dialog(
+                  backgroundColor: kFloxGlassSurface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                    side: BorderSide(
+                      color: kFloxTvAccent.withValues(alpha: 0.45),
+                      width: 1.2,
+                    ),
                   ),
-                ),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 540),
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: FloxBrandColors.mint.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color:
-                                      FloxBrandColors.mint.withValues(alpha: 0.5),
-                                ),
-                              ),
-                              child: const Icon(
-                                Icons.system_update_rounded,
-                                color: FloxBrandColors.mint,
-                                size: 24,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            const Expanded(
-                              child: Text(
-                                'Update Available',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: FloxTypography.sectionHeaderSize,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color:
-                                    FloxBrandColors.softBlue.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                  color: FloxBrandColors.softBlue
-                                      .withValues(alpha: 0.5),
-                                ),
-                              ),
-                              child: Text(
-                                'v$currentTag → v$targetTag',
-                                style: const TextStyle(
-                                  color: FloxBrandColors.mint,
-                                  fontSize: FloxTypography.badgeSize,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxHeight: 190),
-                          child: Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.04),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.white12),
-                            ),
-                            child: SingleChildScrollView(
-                              child: Text(
-                                highlights,
-                                style: TextStyle(
-                                  color: Colors.white.withValues(alpha: 0.85),
-                                  fontSize: FloxTypography.subtitleSize,
-                                  height: 1.45,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        if (isInstalling && downloadFraction != null) ...[
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(6),
-                            child: LinearProgressIndicator(
-                              value: downloadFraction,
-                              minHeight: 6,
-                              backgroundColor: Colors.white12,
-                              color: FloxBrandColors.mint,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-                        Text(
-                          statusText,
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.72),
-                            fontSize: FloxTypography.subtitleSize,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            FloxTvFocusable(
-                              borderRadius: BorderRadius.circular(10),
-                              onTap: isInstalling
-                                  ? null
-                                  : () => Navigator.of(dialogCtx).pop(),
-                              builder: (_, focused) => Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 18,
-                                  vertical: 11,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: focused
-                                      ? Colors.white.withValues(alpha: 0.14)
-                                      : Colors.white.withValues(alpha: 0.06),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: focused
-                                        ? kFloxTvAccent
-                                        : Colors.white24,
-                                    width: focused ? 2.0 : 1.0,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 540),
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: ShapeDecoration(
+                                  color: kFloxTvAccent.withValues(alpha: 0.14),
+                                  shape: FloxSlantedRoundedBorder(
+                                    radius: 11,
+                                    slant: kFloxSlantFactor,
+                                    side: BorderSide(
+                                      color:
+                                          kFloxTvAccent.withValues(alpha: 0.55),
+                                    ),
                                   ),
                                 ),
-                                child: const Text(
-                                  'Later',
+                                child: const Icon(
+                                  Icons.system_update_rounded,
+                                  color: kFloxTvAccent,
+                                  size: 22,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              const Expanded(
+                                child: Text(
+                                  'Update Available',
                                   style: TextStyle(
                                     color: Colors.white,
-                                    fontSize: FloxTypography.bodyTitleSize,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            FloxTvFocusable(
-                              autofocus: true,
-                              borderRadius: BorderRadius.circular(10),
-                              onTap: isInstalling
-                                  ? null
-                                  : () async {
-                                      setDialogState(() {
-                                        isInstalling = true;
-                                        downloadFraction = kIsWeb ? null : 0.0;
-                                        statusText = kIsWeb
-                                            ? 'Refreshing OmiaTV Web to v$targetTag...'
-                                            : 'Starting OmiaTV v$targetTag update...';
-                                      });
-                                      try {
-                                        final result =
-                                            await downloadAndInstallPlatformUpdate(
-                                          release: release,
-                                          onProgress: (frac, msg) {
-                                            if (!ctx.mounted) return;
-                                            setDialogState(() {
-                                              downloadFraction = frac;
-                                              statusText = msg;
-                                            });
-                                          },
-                                        );
-                                        if (!ctx.mounted) return;
-                                        if (result.launched) {
-                                          Navigator.of(dialogCtx).pop();
-                                        } else {
-                                          setDialogState(() {
-                                            isInstalling = false;
-                                            statusText = result.message;
-                                          });
-                                        }
-                                      } catch (e) {
-                                        if (!ctx.mounted) return;
-                                        setDialogState(() {
-                                          isInstalling = false;
-                                          statusText =
-                                              'Update could not complete: $e';
-                                        });
-                                      }
-                                    },
-                              builder: (_, focused) => Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 20,
-                                  vertical: 11,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: focused
-                                      ? FloxBrandColors.mint
-                                      : FloxBrandColors.mint
-                                          .withValues(alpha: 0.85),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: focused
-                                        ? Colors.white
-                                        : FloxBrandColors.mint,
-                                    width: focused ? 2.2 : 1.0,
-                                  ),
-                                ),
-                                child: Text(
-                                  isInstalling
-                                      ? (kIsWeb
-                                          ? 'Updating...'
-                                          : 'Downloading...')
-                                      : actionButtonLabel,
-                                  style: const TextStyle(
-                                    color: Color(0xFF09101A),
-                                    fontSize: FloxTypography.bodyTitleSize,
+                                    fontSize: FloxTypography.sectionHeaderSize,
                                     fontWeight: FontWeight.w800,
                                   ),
                                 ),
                               ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 5,
+                                ),
+                                decoration: const ShapeDecoration(
+                                  color: kFloxTvAccent,
+                                  shape: FloxSlantedRoundedBorder(
+                                    radius: 11,
+                                    slant: kFloxSlantFactor,
+                                  ),
+                                ),
+                                child: Text(
+                                  'v$currentTag → v$targetTag',
+                                  style: const TextStyle(
+                                    color: kFloxTvInvertedText,
+                                    fontSize: FloxTypography.badgeSize,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 16),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxHeight: 160),
+                            child: Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: kFloxGlassSurfaceSubtle,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: kFloxHairlineBorder),
+                              ),
+                              child: SingleChildScrollView(
+                                child: Text(
+                                  highlights,
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.85),
+                                    fontSize: FloxTypography.subtitleSize,
+                                    height: 1.45,
+                                  ),
+                                ),
+                              ),
                             ),
+                          ),
+                          const SizedBox(height: 14),
+                          if (isInstalling && downloadFraction != null) ...[
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(6),
+                              child: LinearProgressIndicator(
+                                value: downloadFraction,
+                                minHeight: 5,
+                                backgroundColor: Colors.white12,
+                                color: kFloxTvAccent,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
                           ],
-                        ),
-                      ],
+                          Text(
+                            statusText,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.72),
+                              fontSize: FloxTypography.subtitleSize,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              FloxSlantedPill(
+                                label: 'Later',
+                                fontSize: 13,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                  vertical: 11,
+                                ),
+                                inactiveColor: kFloxGlassSurfaceSubtle,
+                                onTap: isInstalling
+                                    ? null
+                                    : () => Navigator.of(dialogCtx).pop(),
+                              ),
+                              const SizedBox(width: 12),
+                              FloxSlantedPill(
+                                autofocus: true,
+                                isSelected: true,
+                                label: isInstalling
+                                    ? (kIsWeb
+                                        ? 'Updating...'
+                                        : 'Downloading...')
+                                    : actionButtonLabel,
+                                fontSize: 13,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 20,
+                                  vertical: 11,
+                                ),
+                                onTap: isInstalling
+                                    ? null
+                                    : () async {
+                                        setDialogState(() {
+                                          isInstalling = true;
+                                          downloadFraction = kIsWeb ? null : 0.0;
+                                          statusText = kIsWeb
+                                              ? 'Refreshing OmiaTV Web to v$targetTag...'
+                                              : 'Starting OmiaTV v$targetTag update...';
+                                        });
+                                        try {
+                                          final result =
+                                              await downloadAndInstallPlatformUpdate(
+                                            release: release,
+                                            onProgress: (frac, msg) {
+                                              if (!ctx.mounted) return;
+                                              setDialogState(() {
+                                                downloadFraction = frac;
+                                                statusText = msg;
+                                              });
+                                            },
+                                          );
+                                          if (!ctx.mounted) return;
+                                          if (result.launched) {
+                                            Navigator.of(dialogCtx).pop();
+                                          } else {
+                                            setDialogState(() {
+                                              isInstalling = false;
+                                              statusText = result.message;
+                                            });
+                                          }
+                                        } catch (e) {
+                                          if (!ctx.mounted) return;
+                                          setDialogState(() {
+                                            isInstalling = false;
+                                            statusText =
+                                                'Update could not complete: $e';
+                                          });
+                                        }
+                                      },
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),

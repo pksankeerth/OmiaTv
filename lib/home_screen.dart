@@ -3544,15 +3544,17 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                           ignoring: true,
                           child: Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
+                              horizontal: 14,
                               vertical: 7,
                             ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xCC0D1528),
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                color: const Color(0xFF00D4FF)
-                                    .withValues(alpha: 0.35),
+                            decoration: ShapeDecoration(
+                              color: kFloxGlassSurface,
+                              shape: FloxSlantedRoundedBorder(
+                                radius: 12,
+                                slant: kFloxSlantFactor,
+                                side: BorderSide(
+                                  color: kFloxTvAccent.withValues(alpha: 0.45),
+                                ),
                               ),
                             ),
                             child: Row(
@@ -6480,17 +6482,17 @@ class _HomeUpdateBanner extends StatelessWidget {
         return FocusTraversalGroup(
           policy: OrderedTraversalPolicy(),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
             decoration: BoxDecoration(
-              color: const Color(0xF5101929),
-              borderRadius: BorderRadius.circular(14),
+              color: kFloxGlassSurface,
+              borderRadius: BorderRadius.circular(18),
               border: Border.all(
-                color: const Color(0xFF34D399).withValues(alpha: 0.78),
-                width: 1.6,
+                color: kFloxTvAccent.withValues(alpha: 0.45),
+                width: 1.2,
               ),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF38BDF8).withValues(alpha: 0.18),
+                  color: kFloxTvAccent.withValues(alpha: 0.16),
                   blurRadius: 18,
                   offset: const Offset(0, 6),
                 ),
@@ -6504,17 +6506,19 @@ class _HomeUpdateBanner extends StatelessWidget {
                   children: [
                     Container(
                       padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF34D399).withValues(alpha: 0.16),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color:
-                              const Color(0xFF34D399).withValues(alpha: 0.55),
+                      decoration: ShapeDecoration(
+                        color: kFloxTvAccent.withValues(alpha: 0.16),
+                        shape: FloxSlantedRoundedBorder(
+                          radius: 10,
+                          slant: kFloxSlantFactor,
+                          side: BorderSide(
+                            color: kFloxTvAccent.withValues(alpha: 0.55),
+                          ),
                         ),
                       ),
                       child: const Icon(
                         Icons.system_update_rounded,
-                        color: Color(0xFF34D399),
+                        color: kFloxTvAccent,
                         size: 20,
                       ),
                     ),
@@ -6536,22 +6540,20 @@ class _HomeUpdateBanner extends StatelessWidget {
                               const SizedBox(width: 10),
                               Container(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
+                                  horizontal: 10,
                                   vertical: 3,
                                 ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF38BDF8)
-                                      .withValues(alpha: 0.18),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: const Color(0xFF38BDF8)
-                                        .withValues(alpha: 0.6),
+                                decoration: const ShapeDecoration(
+                                  color: kFloxTvAccent,
+                                  shape: FloxSlantedRoundedBorder(
+                                    radius: 10,
+                                    slant: kFloxSlantFactor,
                                   ),
                                 ),
                                 child: Text(
                                   '$currentTag → $targetTag',
                                   style: const TextStyle(
-                                    color: Color(0xFF34D399),
+                                    color: kFloxTvInvertedText,
                                     fontSize: FloxTypography.badgeSize,
                                     fontWeight: FontWeight.w900,
                                   ),
@@ -6681,9 +6683,9 @@ class _HomeUpdateBanner extends StatelessWidget {
                     borderRadius: BorderRadius.circular(6),
                     child: LinearProgressIndicator(
                       value: progress,
-                      minHeight: 6,
+                      minHeight: 5,
                       backgroundColor: Colors.white12,
-                      color: const Color(0xFF34D399),
+                      color: kFloxTvAccent,
                     ),
                   ),
                 ],
@@ -6742,28 +6744,29 @@ class _BannerActionPill extends StatelessWidget {
         return KeyEventResult.ignored;
       },
       builder: (_, focused) {
-        final bg = isPrimary
-            ? (focused
-                ? const Color(0xFF34D399)
-                : const Color(0xFF34D399).withValues(alpha: 0.88))
-            : (focused ? const Color(0xFF1E293B) : const Color(0xEB141923));
-        final fg = isPrimary
-            ? const Color(0xFF09101A)
-            : (focused ? const Color(0xFF38BDF8) : Colors.white);
+        final highlighted = isPrimary || focused;
+        final bg = focused
+            ? kFloxTvFocusFill
+            : (isPrimary ? const Color(0xFF00B8E6) : kFloxGlassSurfaceSubtle);
+        final fg = highlighted ? kFloxTvInvertedText : Colors.white;
         return AnimatedScale(
           scale: focused ? 1.04 : 1.0,
-          duration: const Duration(milliseconds: 110),
+          duration: kFloxFocusDuration,
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            decoration: BoxDecoration(
+            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
+            decoration: ShapeDecoration(
               color: bg,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: focused
-                    ? Colors.white
-                    : (isPrimary ? const Color(0xFF34D399) : Colors.white24),
-                width: focused ? 2.2 : 1.2,
+              shape: FloxSlantedRoundedBorder(
+                radius: 12,
+                slant: kFloxSlantFactor,
+                side: BorderSide(
+                  color: focused
+                      ? Colors.white
+                      : (isPrimary ? kFloxTvAccentLight : kFloxHairlineBorder),
+                  width: focused ? 1.8 : 1.0,
+                ),
               ),
+              shadows: focused ? const [kFloxTvFocusGlow] : null,
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,

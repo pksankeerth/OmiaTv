@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.88",
-  "build_number": "221",
-  "buildNumber": 221,
+  "version": "1.7.89",
+  "build_number": "222",
+  "buildNumber": 222,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.88+221/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.89+222/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.88+221: Full-app slanted curved-rectangle UI upgrade across Home, Settings, Search, Video Player, Live TV, VOD Hub, SportsHub, Watchlist, and Add-ons."
+  "notes": "v1.7.89+222: Matched Update Now dialog, Home update banner, and non-focusable status toasts to the slanted cyan UI theme."
 }
