@@ -13,6 +13,17 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.94',
+      title: 'Hotfix: Safe Storage Migration, Instant Live TV Back & Multi-Filter Sports/Cricket',
+      changes: [
+        'Added non-destructive startup local-storage schema migration and corruption guard (FloxStorageMigrationService) that safely drops only incompatible or corrupted cached keys while preserving user profiles, playlists, settings, and Watchlist',
+        'Hardened Home layout store, cached hero slides, inline trailer URL parsing (Uri.tryParse + scheme/host guard), and Live TV last-channel resume against stale/corrupt values or unmounted teardown errors',
+        'Fixed Live TV Back freeze/ANR by making safeStopAndRelease() bypass a stalled native _opQueue on Android, detaching listeners synchronously, and popping immediately without awaiting codec release',
+        'Enforced strict 1-step Back vs horizontal Left navigation: prevented D-pad Left on OTT/Watchlist from jumping back to Home, removed teardown setState loops, and kept double-Back-to-exit toast on Home intact',
+        'Fixed Live TV Sports / Region / Cricket multi-filter matching across channel and category names with debug filter counts, automatic broad fallback, and Clear Filters empty state when filters are active',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.93',
       title: '90% Hero Banner, Complete Reorder Modal, Slanted Cyan Addons, TV Banner & VOD Grouping',
       changes: [

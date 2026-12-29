@@ -11,6 +11,7 @@ import 'profile_screen.dart';
 import 'profile_storage.dart';
 import 'services/firebase_vault_service.dart';
 import 'services/flox_nav_shell.dart';
+import 'services/storage_migration_service.dart';
 import 'services/update_service.dart';
 import 'settings_theme_store.dart';
 import 'tv_focus.dart';
@@ -19,6 +20,13 @@ final GlobalKey<NavigatorState> floxRootNavigatorKey =
     GlobalKey<NavigatorState>();
 
 Future<void> _startupBootstrap() async {
+  try {
+    await FloxStorageMigrationService.runSafeMigration()
+        .timeout(const Duration(seconds: 2));
+  } catch (e, st) {
+    debugPrint('Storage migration warning: $e\n$st');
+  }
+
   try {
     await FloxProfileStorage.loadProfiles(allowEmpty: true, forceReload: false)
         .timeout(const Duration(seconds: 2));

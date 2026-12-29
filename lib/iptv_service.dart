@@ -4185,6 +4185,58 @@ class FloxIptvDatabase {
       };
     }
 
+    List<String> regionHintsFor(String code) => switch (code) {
+          'US' => const [
+              'usa',
+              'united states',
+              'us|',
+              'us ',
+              'us:',
+              'us-',
+              'willow',
+              'espn',
+              'fox sports',
+            ],
+          'UK' => const [
+              'uk|',
+              'uk ',
+              'uk:',
+              'uk-',
+              'united kingdom',
+              'sky sports',
+              'tnt sports',
+              'bt sport',
+            ],
+          'IN' => const [
+              'india',
+              'ind|',
+              'ind ',
+              'in|',
+              'in ',
+              'star sports',
+              'sony ten',
+              'sony sports',
+              'jiocinema',
+              'sports18',
+            ],
+          'CA' => const ['canada', 'ca|', 'ca ', 'ca:', 'ca-', 'tsn', 'sportsnet'],
+          'AU' => const ['australia', 'au|', 'au ', 'au:', 'au-', 'fox cricket', 'kayo'],
+          _ => [code.toLowerCase()],
+        };
+
+    const cricketHints = <String>[
+      'cricket',
+      'willow',
+      'star sports',
+      'sony ten',
+      'sky sports cricket',
+      'fox cricket',
+      'ten cricket',
+      'ptv sports',
+      'astro cricket',
+      'ipl',
+    ];
+
     if (db == null) {
       var list = _memLive.where((r) => !isDummySeparatorLiveRow(r)).toList();
       if (!ParentalControlService.instance.isAdultUnlocked) {
@@ -4208,18 +4260,39 @@ class FloxIptvDatabase {
         list = list.where((r) => _memHistory.containsKey(r['id'])).toList();
       }
       if (regionCode.isNotEmpty) {
-        list = list
-            .where((r) => (r['region_tag'] ?? '') == regionCode)
-            .toList();
+        final hints = regionHintsFor(regionCode);
+        list = list.where((r) {
+          if ((r['region_tag'] ?? '') == regionCode) return true;
+          final nl = (r['name_lower'] ?? '').toString();
+          final gl = (r['group_lower'] ?? '').toString();
+          return hints.any((h) => gl.contains(h) || nl.contains(h));
+        }).toList();
       }
       if (sportsOnly) {
-        list = list
-            .where((r) => (r['sports_tags'] ?? '').toString().contains('SPORTS'))
-            .toList();
-        if (leagueToken.isNotEmpty) {
+        if (leagueToken == 'CRICKET') {
+          list = list.where((r) {
+            final tags = (r['sports_tags'] ?? '').toString();
+            final nl = (r['name_lower'] ?? '').toString();
+            final gl = (r['group_lower'] ?? '').toString();
+            return tags.contains('CRICKET') ||
+                cricketHints.any((h) => nl.contains(h) || gl.contains(h));
+          }).toList();
+        } else {
           list = list
-              .where((r) => (r['sports_tags'] ?? '').toString().contains(leagueToken))
+              .where((r) => (r['sports_tags'] ?? '').toString().contains('SPORTS'))
               .toList();
+          if (leagueToken.isNotEmpty) {
+            list = list
+                .where((r) =>
+                    (r['sports_tags'] ?? '').toString().contains(leagueToken) ||
+                    (r['name_lower'] ?? '')
+                        .toString()
+                        .contains(leagueToken.toLowerCase()) ||
+                    (r['group_lower'] ?? '')
+                        .toString()
+                        .contains(leagueToken.toLowerCase()))
+                .toList();
+          }
         }
       } else if (group != 'All' && group != 'All channels' && group != 'Sports') {
         final gl = group.toLowerCase();
@@ -4234,6 +4307,10 @@ class FloxIptvDatabase {
       }
       final total = list.length;
       final slice = list.skip(offset).take(limit).toList();
+      debugPrint(
+        '[LiveFilter] mem group="$group" region="$regionCode" sports=$sportsOnly '
+        'league="$leagueToken" search="$normSearch" total=$total',
+      );
       return (
         channels: [for (final r in slice) _mapLiveRowToEntry(r, const {}, nowUtc)],
         total: total,
@@ -4254,14 +4331,35 @@ class FloxIptvDatabase {
       whereParts.add("id IN (SELECT item_id FROM watch_history WHERE kind = 'live')");
     }
     if (regionCode.isNotEmpty) {
-      whereParts.add('region_tag = ?');
+      final hints = regionHintsFor(regionCode);
+      final clauses = <String>['region_tag = ?'];
       args.add(regionCode);
+      for (final h in hints) {
+        clauses.add('(group_lower LIKE ? OR name_lower LIKE ?)');
+        args.add('%$h%');
+        args.add('%$h%');
+      }
+      whereParts.add('(${clauses.join(' OR ')})');
     }
     if (sportsOnly) {
-      whereParts.add("sports_tags LIKE '%SPORTS%'");
-      if (leagueToken.isNotEmpty) {
-        whereParts.add('sports_tags LIKE ?');
-        args.add('%$leagueToken%');
+      if (leagueToken == 'CRICKET') {
+        final clauses = <String>["sports_tags LIKE '%CRICKET%'"];
+        for (final h in cricketHints) {
+          clauses.add('(name_lower LIKE ? OR group_lower LIKE ?)');
+          args.add('%$h%');
+          args.add('%$h%');
+        }
+        whereParts.add('(${clauses.join(' OR ')})');
+      } else {
+        whereParts.add("sports_tags LIKE '%SPORTS%'");
+        if (leagueToken.isNotEmpty) {
+          whereParts.add(
+            '(sports_tags LIKE ? OR name_lower LIKE ? OR group_lower LIKE ?)',
+          );
+          args.add('%$leagueToken%');
+          args.add('%${leagueToken.toLowerCase()}%');
+          args.add('%${leagueToken.toLowerCase()}%');
+        }
       }
     } else if (group.isNotEmpty &&
         group != 'All' &&
@@ -4284,6 +4382,10 @@ class FloxIptvDatabase {
           await db.rawQuery('SELECT COUNT(*) FROM live_channels $whereSql', args),
         ) ??
         0;
+    debugPrint(
+      '[LiveFilter] sql group="$group" region="$regionCode" sports=$sportsOnly '
+      'league="$leagueToken" search="$normSearch" total=$total',
+    );
 
     final rows = await db.rawQuery(
       'SELECT * FROM live_channels $whereSql ORDER BY sort_index ASC LIMIT ? OFFSET ?',

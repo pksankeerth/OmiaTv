@@ -76,15 +76,27 @@ class FloxHomeLayoutStore extends ChangeNotifier {
     _loaded = true;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_prefsKey);
-      if (raw != null && raw.trim().isNotEmpty) {
-        final decoded = jsonDecode(raw);
+      final rawObj = prefs.get(_prefsKey);
+      if (rawObj == null) return;
+      if (rawObj is! String) {
+        await prefs.remove(_prefsKey);
+        return;
+      }
+      if (rawObj.trim().isNotEmpty) {
+        final decoded = jsonDecode(rawObj);
         if (decoded is Map) {
           _applyFromMap(Map<String, dynamic>.from(decoded));
           notifyListeners();
+        } else {
+          await prefs.remove(_prefsKey);
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_prefsKey);
+      } catch (_) {}
+    }
   }
 
   /// Collapses legacy duplicate Hotstar IDs (`disney_hotstar_in`, `hotstar`,

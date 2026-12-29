@@ -1107,28 +1107,34 @@ class FloxPlayerService {
     bufferedPosition.value = Duration.zero;
 
     try {
-      await _serialize(() async {
-        if (isAndroidNative) {
-          try {
-            await _methodChannel
-                .invokeMethod('setVolume', {'volume': 0.0})
-                .timeout(const Duration(milliseconds: 250));
-          } catch (_) {}
-          try {
-            await _methodChannel.invokeMethod('stop').timeout(timeout);
-          } catch (e) {
-            debugPrint('[FloxPlayerService] native stop bounded/ignored: $e');
-          }
-          textureId.value = null;
-          _bridgeInitialized = false;
-        } else if (kIsWeb) {
-          await _disposeWebLocked();
-        } else {
-          await _disposeDesktopLocked().timeout(timeout);
+      if (isAndroidNative) {
+        // Bypass _opQueue on teardown so a stalled openStream() call can never
+        // deadlock or trigger a multi-minute ANR when the user presses Back.
+        try {
+          await _methodChannel
+              .invokeMethod('setVolume', {'volume': 0.0})
+              .timeout(const Duration(milliseconds: 200));
+        } catch (_) {}
+        try {
+          await _methodChannel.invokeMethod('stop').timeout(timeout);
+        } catch (e) {
+          debugPrint('[FloxPlayerService] native stop bounded/ignored: $e');
         }
-      }).timeout(timeout + const Duration(milliseconds: 150));
+        textureId.value = null;
+        _bridgeInitialized = false;
+        _opQueue = Future<void>.value();
+      } else if (kIsWeb) {
+        await _serialize(() async {
+          await _disposeWebLocked();
+        }).timeout(timeout + const Duration(milliseconds: 150));
+      } else {
+        await _serialize(() async {
+          await _disposeDesktopLocked().timeout(timeout);
+        }).timeout(timeout + const Duration(milliseconds: 150));
+      }
     } catch (e) {
       debugPrint('[FloxPlayerService] safeStopAndRelease bounded: $e');
+      _opQueue = Future<void>.value();
     } finally {
       _isStopping = false;
       _isReleased = true;

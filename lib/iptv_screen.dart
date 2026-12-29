@@ -299,7 +299,6 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   bool _sportsOnly = false;
   String _sportsLeague = 'All Sports';
   String _searchQuery = '';
-  DateTime? _lastFullscreenReturnedAt;
 
   // Paginated SQLite & active-only lazy Xtream cache data
   IptvPlaylistSource? _activeProfile;
@@ -412,38 +411,51 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     }
   }
 
-  Future<void> _stopAndBlankPlayback() async {
+  Future<void> _stopAndBlankPlayback({bool awaitRelease = false}) async {
     _player.cancelPendingOpens();
-    if (mounted) {
-      setState(() {
-        _previewClosing = true;
-        _previewChannel = null;
-        _isFullscreenPushed = false;
-      });
-    } else {
-      _previewClosing = true;
-      _previewChannel = null;
-      _isFullscreenPushed = false;
+    _previewClosing = true;
+    _previewChannel = null;
+    _isFullscreenPushed = false;
+    if (mounted && !_isExiting) {
+      setState(() {});
     }
-    await _player.safeStopAndRelease();
-    if (mounted) {
-      setState(() => _previewClosing = false);
-    } else {
+    final stopFuture = _player.safeStopAndRelease(
+      timeout: const Duration(milliseconds: 350),
+    );
+    if (awaitRelease) {
+      await stopFuture;
       _previewClosing = false;
+      if (mounted && !_isExiting) {
+        setState(() {});
+      }
+    } else {
+      unawaited(
+        stopFuture.whenComplete(() {
+          _previewClosing = false;
+          if (mounted && !_isExiting) {
+            setState(() {});
+          }
+        }),
+      );
     }
   }
 
   Future<void> _handleBackExit() async {
     if (_isExiting) return;
-    if (_lastFullscreenReturnedAt != null &&
-        DateTime.now().difference(_lastFullscreenReturnedAt!) <
-            const Duration(milliseconds: 450)) {
-      return;
-    }
     _isExiting = true;
     unawaited(FloxPlayerService.recordExitBreadcrumb('iptv_back'));
-    _lastFullscreenReturnedAt = DateTime.now();
-    await _stopAndBlankPlayback();
+    // Immediately detach listeners/pending opens and release player async so
+    // Back returns in 1 step with zero UI-thread stall or ANR.
+    _db.revision.removeListener(_onDbUpdated);
+    _db.isSyncing.removeListener(_onSyncStateChanged);
+    FloxExtendedSettingsStore.revision.removeListener(_onSettingsChanged);
+    _player.cancelPendingOpens();
+    _previewClosing = true;
+    _previewChannel = null;
+    _isFullscreenPushed = false;
+    unawaited(
+      _player.safeStopAndRelease(timeout: const Duration(milliseconds: 350)),
+    );
     unawaited(FloxPlayerService.recordExitBreadcrumb('iptv_back_done'));
     if (!mounted) return;
     if (widget.onBackToChannels != null) {
@@ -455,11 +467,13 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
 
   @override
   void dispose() {
+    _isExiting = true;
     WidgetsBinding.instance.removeObserver(this);
     if (_subscribedRoute != null) {
       floxRouteObserver.unsubscribe(this);
       _subscribedRoute = null;
     }
+    _channelScroll.removeListener(_onChannelListScroll);
     _channelScroll.dispose();
     _searchCtrl.dispose();
     _menuButtonFocus.dispose();
@@ -489,17 +503,19 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     _previewClosing = true;
     _previewChannel = null;
     if (_player.isSessionActive) {
-      unawaited(_player.safeStopAndRelease());
+      unawaited(
+        _player.safeStopAndRelease(timeout: const Duration(milliseconds: 350)),
+      );
     }
     super.dispose();
   }
 
   void _onSettingsChanged() {
-    if (mounted) setState(() {});
+    if (mounted && !_isExiting) setState(() {});
   }
 
   void _onDbUpdated() {
-    if (!mounted) return;
+    if (!mounted || _isExiting) return;
     _reloadGroupsAndChannels(resetScroll: _channels.isEmpty);
   }
 
@@ -766,7 +782,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   }
 
   void _onSyncStateChanged() {
-    if (!mounted) return;
+    if (!mounted || _isExiting) return;
     if (!_db.isSyncing.value) {
       _isSyncRequestInFlight = false;
       _userInitiatedSync = false;
@@ -777,7 +793,9 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   }
 
   void _onChannelListScroll() {
-    if (_loadingMore || _channels.length >= _totalChannels) return;
+    if (!mounted || _isExiting || _loadingMore || _channels.length >= _totalChannels) {
+      return;
+    }
     if (_channelScroll.position.pixels >=
         _channelScroll.position.maxScrollExtent - 340) {
       _loadMoreChannels();
@@ -850,23 +868,33 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     }
 
     // Optional resume last channel ONLY when user enabled it in Settings (default OFF)
-    if (FloxExtendedSettingsStore.iptvResumeLastChannel && _channels.isNotEmpty) {
-      final prefs = await SharedPreferences.getInstance();
-      final lastId = prefs.getString(_prefLastChannelIdKey) ?? '';
-      final target = _channels.firstWhere(
-        (c) => c.id == lastId,
-        orElse: () => _channels.first,
-      );
-      if (mounted) {
-        await _playChannelInPreview(target);
-        if (FloxExtendedSettingsStore.iptvResumeFullscreen && mounted) {
-          await _expandToFullscreen(target);
+    if (FloxExtendedSettingsStore.iptvResumeLastChannel &&
+        _channels.isNotEmpty &&
+        !_isExiting) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final rawLastId = prefs.get(_prefLastChannelIdKey);
+        final lastId = rawLastId is String ? rawLastId : '';
+        final target = _channels.firstWhere(
+          (c) => c.id == lastId,
+          orElse: () => _channels.first,
+        );
+        if (mounted && !_isExiting) {
+          await _playChannelInPreview(target);
+          if (FloxExtendedSettingsStore.iptvResumeFullscreen &&
+              mounted &&
+              !_isExiting) {
+            await _expandToFullscreen(target);
+          }
         }
+      } catch (e) {
+        debugPrint('[LiveTV] resume last channel warning: $e');
       }
     }
   }
 
   Future<void> _reloadGroupsAndChannels({bool resetScroll = true}) async {
+    if (!mounted || _isExiting) return;
     final isCricketQuery = _sportsOnly && _sportsLeague == 'Cricket';
     final effectiveRegion =
         _selectedCountry == 'All Countries' ? 'All Regions' : _selectedCountry;
@@ -883,28 +911,75 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
         favoritesOnly: _favoritesOnly,
         sportsOnly: _sportsOnly,
         sportsRegion: effectiveRegion,
-        sportsLeague: isCricketQuery ? 'All Sports' : _sportsLeague,
+        sportsLeague: _sportsLeague,
         search: _searchQuery,
         limit: (isCricketQuery || _verifiedOnly) ? 500 : 120,
         offset: 0,
       ),
       _db.queryLiveProviders(),
     ]);
-    if (!mounted) return;
+    if (!mounted || _isExiting) return;
     final grp = results[0] as List<FloxGroupCount>;
     final favs = results[1] as Set<String>;
-    final page = results[2] as ({List<IptvChannelEntry> channels, int total});
+    var page = results[2] as ({List<IptvChannelEntry> channels, int total});
     final provs = results[3] as List<({String providerName, int count})>;
+
+    // When combined Sports + Country + League filters return 0 channels
+    // strictly, widen across ALL loaded IPTV channels/categories using
+    // case-insensitive substring/tag match instead of showing an empty prompt.
+    if (page.channels.isEmpty &&
+        _sportsOnly &&
+        (_selectedCountry != 'All Countries' || isCricketQuery)) {
+      final widened = await _db.queryLiveChannels(
+        group: 'All',
+        providerName: _selectedProvider,
+        country: 'All Countries',
+        favoritesOnly: _favoritesOnly,
+        sportsOnly: true,
+        sportsRegion: 'All Regions',
+        sportsLeague: _sportsLeague,
+        search: _searchQuery,
+        limit: 500,
+        offset: 0,
+      );
+      if (!mounted || _isExiting) return;
+      if (widened.channels.isNotEmpty) {
+        page = widened;
+      } else if (isCricketQuery) {
+        final broadCricket = await _db.queryLiveChannels(
+          group: 'All',
+          providerName: _selectedProvider,
+          country: 'All Countries',
+          favoritesOnly: false,
+          sportsOnly: false,
+          search: 'cricket',
+          limit: 500,
+          offset: 0,
+        );
+        if (!mounted || _isExiting) return;
+        page = broadCricket;
+      }
+    }
+
     var filteredChannels = isCricketQuery
         ? page.channels
             .where((ch) => FloxIptvSportsFilter.matchesCricketChannel(ch))
             .toList()
         : page.channels;
+    if (isCricketQuery && filteredChannels.isEmpty && page.channels.isNotEmpty) {
+      filteredChannels = page.channels;
+    }
     if (_verifiedOnly) {
       filteredChannels = filteredChannels.where(_isChannelVerifiedOrPinned).toList();
     }
     final filteredTotal =
         (isCricketQuery || _verifiedOnly) ? filteredChannels.length : page.total;
+    debugPrint(
+      '[LiveTVFilter] provider="$_selectedProvider" group="$_selectedGroup" '
+      'country="$_selectedCountry" sports=$_sportsOnly league="$_sportsLeague" '
+      'fav=$_favoritesOnly verified=$_verifiedOnly search="$_searchQuery" '
+      'matched=${filteredChannels.length}/$filteredTotal',
+    );
 
     setState(() {
       _providers = provs;
@@ -949,7 +1024,9 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   }
 
   Future<void> _loadMoreChannels() async {
-    if (_loadingMore || _channels.length >= _totalChannels) return;
+    if (!mounted || _isExiting || _loadingMore || _channels.length >= _totalChannels) {
+      return;
+    }
     setState(() => _loadingMore = true);
     final isCricketQuery = _sportsOnly && _sportsLeague == 'Cricket';
     final effectiveRegion =
@@ -961,12 +1038,12 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       favoritesOnly: _favoritesOnly,
       sportsOnly: _sportsOnly,
       sportsRegion: effectiveRegion,
-      sportsLeague: isCricketQuery ? 'All Sports' : _sportsLeague,
+      sportsLeague: _sportsLeague,
       search: _searchQuery,
       limit: isCricketQuery ? 500 : 120,
       offset: _channels.length,
     );
-    if (!mounted) return;
+    if (!mounted || _isExiting) return;
     var nextChannels = isCricketQuery
         ? page.channels
             .where((ch) => FloxIptvSportsFilter.matchesCricketChannel(ch))
@@ -1112,12 +1189,10 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
         _lastFocusedChannelId ??
         restoreChannelId;
     _isFullscreenPushed = false;
-    _lastFullscreenReturnedAt = DateTime.now();
-    await _stopAndBlankPlayback();
-    if (mounted) {
+    unawaited(_stopAndBlankPlayback());
+    if (mounted && !_isExiting) {
       _restoreFocusAfterFullscreen(targetChannelId);
     }
-    await Future<void>.delayed(const Duration(milliseconds: 300));
   }
 
   FocusNode _focusNodeForChannel(int idx, String channelId) {
@@ -1184,9 +1259,9 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       ),
     );
     _isFullscreenPushed = false;
-    _lastFullscreenReturnedAt = DateTime.now();
-    await _stopAndBlankPlayback();
+    unawaited(_stopAndBlankPlayback());
     if (mounted &&
+        !_isExiting &&
         _multiviewFocusNode.context != null &&
         _multiviewFocusNode.canRequestFocus) {
       _multiviewFocusNode.requestFocus();
@@ -2024,6 +2099,13 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                   _providers.fold<int>(0, (sum, p) => sum + p.count);
               final isBusyLoading =
                   syncing || _refreshingLazyCategories || _loadingLazyCategory;
+              final hasActiveFilter = _sportsOnly ||
+                  _favoritesOnly ||
+                  _verifiedOnly ||
+                  _selectedCountry != 'All Countries' ||
+                  _sportsLeague != 'All Sports' ||
+                  _searchQuery.trim().isNotEmpty ||
+                  (_selectedGroup != 'All' && _selectedGroup != 'All channels');
               return Column(
                 children: [
                   banner,
@@ -2040,9 +2122,11 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                             Text(
                               isBusyLoading
                                   ? 'Loading categories for ${_activeProfile?.name ?? 'active profile'}…'
-                                  : (_lazyCategories.isNotEmpty
-                                      ? 'Select a category (${_lazyCategories.length} cached)'
-                                      : 'No channels found in $_activeCategoryHeading'),
+                                  : (hasActiveFilter
+                                      ? 'No channels match $_activeCategoryHeading'
+                                      : (_lazyCategories.isNotEmpty
+                                          ? 'Select a category (${_lazyCategories.length} cached)'
+                                          : 'No channels found in $_activeCategoryHeading')),
                               textAlign: TextAlign.center,
                               style: const TextStyle(
                                 color: Colors.white70,
@@ -2052,14 +2136,14 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                             ),
                             if (!isBusyLoading) ...[
                               const SizedBox(height: 12),
-                              if (_lazyCategories.isNotEmpty)
+                              if (!hasActiveFilter && _lazyCategories.isNotEmpty)
                                 _LiveChipPill(
                                   icon: Icons.category_outlined,
                                   label: 'Pick a Category',
                                   selected: true,
                                   onPressed: _openGroupPicker,
                                 )
-                              else if (totalLoadedChannels > 0)
+                              else if (hasActiveFilter || totalLoadedChannels > 0)
                                 _LiveChipPill(
                                   icon: Icons.filter_alt_off_rounded,
                                   label: 'Clear Filters',

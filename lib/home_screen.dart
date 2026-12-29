@@ -597,8 +597,18 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
       }
       VideoPlayerController? vc;
       try {
+        final trimmedUrl = streamUrl.trim();
+        final uri = Uri.tryParse(trimmedUrl);
+        if (uri == null ||
+            (uri.scheme != 'http' && uri.scheme != 'https') ||
+            uri.host.isEmpty) {
+          return;
+        }
+        if (token != _trailerRequestToken || !_canPlayInlineTrailerNow()) {
+          return;
+        }
         vc = VideoPlayerController.networkUrl(
-          Uri.parse(streamUrl),
+          uri,
           httpHeaders: const {
             'User-Agent':
                 'Mozilla/5.0 (Linux; Android 11; AFTMM) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
@@ -606,13 +616,17 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
         );
         await vc.initialize().timeout(const Duration(seconds: 6));
         if (token != _trailerRequestToken || !_canPlayInlineTrailerNow()) {
-          unawaited(vc.dispose());
+          try {
+            unawaited(vc.dispose());
+          } catch (_) {}
           return;
         }
         await vc.setLooping(true);
         await vc.setVolume(_sharedTrailerMuted ? 0.0 : 1.0);
         if (token != _trailerRequestToken || !_canPlayInlineTrailerNow()) {
-          unawaited(vc.dispose());
+          try {
+            unawaited(vc.dispose());
+          } catch (_) {}
           return;
         }
         _sharedTrailerController = vc;
@@ -631,7 +645,9 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
           if (_sharedTrailerController == vc) {
             _stopSharedInlineTrailer();
           } else {
-            unawaited(vc.dispose());
+            try {
+              unawaited(vc.dispose());
+            } catch (_) {}
           }
         }
       }
@@ -1106,22 +1122,33 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   Future<void> _loadCachedHeroSlides() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_heroCachePrefsKey);
-      if (raw == null || raw.isEmpty) return;
-      final decoded = jsonDecode(raw);
-      if (decoded is! List) return;
+      final rawObj = prefs.get(_heroCachePrefsKey);
+      if (rawObj == null) return;
+      if (rawObj is! String) {
+        await prefs.remove(_heroCachePrefsKey);
+        return;
+      }
+      if (rawObj.trim().isEmpty) return;
+      final decoded = jsonDecode(rawObj);
+      if (decoded is! List) {
+        await prefs.remove(_heroCachePrefsKey);
+        return;
+      }
       final priority = <_CinemetaItem>[];
       final regular = <_CinemetaItem>[];
       for (final entry in decoded) {
         if (entry is Map) {
-          final parsed = _CinemetaItem.fromJson(Map<String, dynamic>.from(entry));
-          for (final item in _sanitizeHeroSlide(parsed)) {
-            if (item.isPriority) {
-              priority.add(item);
-            } else {
-              regular.add(item);
+          try {
+            final parsed =
+                _CinemetaItem.fromJson(Map<String, dynamic>.from(entry));
+            for (final item in _sanitizeHeroSlide(parsed)) {
+              if (item.isPriority) {
+                priority.add(item);
+              } else {
+                regular.add(item);
+              }
             }
-          }
+          } catch (_) {}
         }
       }
       final rotated = [
@@ -1129,7 +1156,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
         ..._rotateHeroSlides(regular, salt: 11),
       ].take(_maxHeroSlides).toList();
       final filtered = _filterForProfile(rotated);
-      if (mounted && filtered.isNotEmpty && heroItems.isEmpty) {
+      if (mounted && !_homeDisposed && filtered.isNotEmpty && heroItems.isEmpty) {
         setState(() {
           _dynamicHeroSlides = filtered;
           heroItems = filtered;
@@ -1140,6 +1167,10 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
       }
     } catch (e) {
       debugPrint('[HomeHero] cache read warning: $e');
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_heroCachePrefsKey);
+      } catch (_) {}
     }
   }
 
@@ -3066,7 +3097,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                               ? FloxOttHubScreen(
                                   initialSection: _ottHubSection,
                                   onMoveUpToNav: _moveUpToTopNav,
-                                  onMoveLeftToMenu: () => _selectMenuIndex(1),
+                                  onMoveLeftToMenu: () {},
                                   onBackToMenu: () => _selectMenuIndex(1),
                                   onOpenDiscoverGenre: _openDiscoverWithGenre,
                                 )
@@ -3117,8 +3148,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                                                       _selectMenuIndex(1),
                                                   onMoveUpToNav:
                                                       _moveUpToTopNav,
-                                                  onMoveLeftToMenu: () =>
-                                                      _selectMenuIndex(1),
+                                                  onMoveLeftToMenu: () {},
                                                   onBackToMenu: () =>
                                                       _selectMenuIndex(1),
                                                 )
