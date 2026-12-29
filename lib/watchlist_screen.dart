@@ -1087,31 +1087,13 @@ class _FloxWatchlistScreenState extends State<FloxWatchlistScreen> {
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            FloxCompactBackButton(
-              focusNode: _backButtonNode,
-              tooltip: 'Open navigation rail',
-              onPressed: _exitWatchlist,
-              onKeyEvent: (_, event) {
-                if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-                  return KeyEventResult.ignored;
-                }
-                if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-                  _exitWatchlist();
-                  return KeyEventResult.handled;
-                }
-                if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-                  _focusNode(_watchlistTabNode);
-                  return KeyEventResult.handled;
-                }
-                if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-                  _focusNode(_activeFilterNode);
-                  return KeyEventResult.handled;
-                }
-                if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                  return KeyEventResult.handled;
-                }
-                return KeyEventResult.ignored;
-              },
+            FloxInnerBackHomeHeader(
+              backFocusNode: _backButtonNode,
+              onBack: _exitWatchlist,
+              onHome: widget.onBackToHome ?? _exitWatchlist,
+              onMoveLeft: _exitWatchlist,
+              onMoveRight: () => _focusNode(_watchlistTabNode),
+              onMoveDown: () => _focusNode(_activeFilterNode),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -1985,13 +1967,6 @@ class _WatchlistPosterCardState extends State<_WatchlistPosterCard> {
                                     ),
                                   ],
                                 ),
-                              ),
-                            ),
-                            Positioned(
-                              top: 7,
-                              left: 7,
-                              child: FloxPosterOverflowButton(
-                                onTap: widget.onOpenActions,
                               ),
                             ),
                             Positioned(

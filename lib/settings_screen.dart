@@ -34,11 +34,13 @@ export 'services/settings_store.dart';
 
 class FloxSettingsScreen extends StatefulWidget {
   final VoidCallback? onOpenSportsHub;
+  final VoidCallback? onBackToHome;
   final int initialCategoryIndex;
 
   const FloxSettingsScreen({
     super.key,
     this.onOpenSportsHub,
+    this.onBackToHome,
     this.initialCategoryIndex = 0,
   });
 
@@ -63,6 +65,8 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
   BuildContext? _activeQrDialogContext;
   final FocusNode _watchRegionFocusNode = FocusNode();
   final FocusNode _defaultPlayerFocusNode = FocusNode();
+  final FocusNode _headerBackNode = FocusNode(debugLabel: 'settings_back_pill');
+  final FocusNode _headerHomeNode = FocusNode(debugLabel: 'settings_home_pill');
   final FocusScopeNode _rightPaneScopeNode =
       FocusScopeNode(debugLabel: 'settings_right_pane');
   final ScrollController _configScrollController = ScrollController();
@@ -235,6 +239,8 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     _configSyncTimer?.cancel();
     _watchRegionFocusNode.dispose();
     _defaultPlayerFocusNode.dispose();
+    _headerBackNode.dispose();
+    _headerHomeNode.dispose();
     _rightPaneScopeNode.dispose();
     _configScrollController.dispose();
     _trackersScrollController.dispose();
@@ -3036,19 +3042,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                   );
                 },
               ),
-              const SizedBox(width: 8),
-              FloxSlantedPill(
-                label: 'Exit Application',
-                icon: Icons.power_settings_new_rounded,
-                fontSize: 11.5,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 7,
-                ),
-                inactiveColor: const Color(0x33EF4444),
-                onTap: () =>
-                    FloxNavShell.instance.showExitConfirmation(context),
-              ),
             ],
           ),
         ),
@@ -3132,13 +3125,13 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
       backgroundColor: FloxExtendedSettingsStore.effectiveBackground,
       body: SafeArea(
         child: Padding(
-          padding: EdgeInsets.fromLTRB(28, isStandaloneRoute ? 36 : 62, 28, 12),
+          padding: EdgeInsets.fromLTRB(28, isStandaloneRoute ? 24 : 20, 28, 12),
           child: FocusTraversalGroup(
             policy: OrderedTraversalPolicy(),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Single top row of 6 slanted #00D4FF cyan tabs
+                // Single top row: Back + Home + 6 slanted #00D4FF cyan tabs
                 SizedBox(
                   height: 44,
                   child: SingleChildScrollView(
@@ -3146,10 +3139,24 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                     clipBehavior: Clip.none,
                     child: Row(
                       children: [
+                        FloxInnerBackHomeHeader(
+                          backFocusNode: _headerBackNode,
+                          homeFocusNode: _headerHomeNode,
+                          onBack: isStandaloneRoute
+                              ? () => Navigator.of(context).maybePop()
+                              : widget.onBackToHome,
+                          onHome: isStandaloneRoute
+                              ? () => Navigator.of(context)
+                                  .popUntil((route) => route.isFirst)
+                              : widget.onBackToHome,
+                          onMoveRight: () => _focusCategoryNode(0),
+                          onMoveDown: _focusRightPane,
+                        ),
+                        const SizedBox(width: 14),
                         for (var i = 0; i < navEntries.length; i++) ...[
                           if (i > 0) const SizedBox(width: 10),
                           FocusTraversalOrder(
-                            order: NumericFocusOrder(i.toDouble()),
+                            order: NumericFocusOrder(i.toDouble() + 1),
                             child: FloxSlantedPill(
                               focusNode: _categoryFocusNodes[i],
                               autofocus: i == safeIdx,
@@ -3181,11 +3188,16 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                                   return KeyEventResult.ignored;
                                 }
                                 if (event.logicalKey ==
-                                        LogicalKeyboardKey.arrowLeft &&
-                                    i > 0) {
-                                  final prev = i - 1;
-                                  setState(() => selectedCategoryIndex = prev);
-                                  _focusCategoryNode(prev);
+                                    LogicalKeyboardKey.arrowLeft) {
+                                  if (i > 0) {
+                                    final prev = i - 1;
+                                    setState(
+                                        () => selectedCategoryIndex = prev);
+                                    _focusCategoryNode(prev);
+                                  } else if (_headerHomeNode.canRequestFocus &&
+                                      _headerHomeNode.context != null) {
+                                    _headerHomeNode.requestFocus();
+                                  }
                                   return KeyEventResult.handled;
                                 }
                                 if (event.logicalKey ==
@@ -4288,7 +4300,7 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                 ),
                 const SizedBox(height: 10),
                 _ProfileActionTile(
-                  icon: Icons.edit_outlined,
+                  icon: Icons.manage_accounts_outlined,
                   title: 'Edit this profile',
                   subtitle: 'Name, avatar, PIN & access ($profileName)',
                   onTap: _editCurrentProfileDialog,

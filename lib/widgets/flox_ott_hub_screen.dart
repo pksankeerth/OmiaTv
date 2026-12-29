@@ -9,6 +9,7 @@ import '../services/parental_control_service.dart';
 import '../tv_focus.dart';
 import 'flox_filter_box_dialog.dart';
 import 'flox_quick_filter_chips.dart';
+import 'flox_slanted_ui.dart';
 
 /// Dedicated OTT Hub screen sitting directly below Home in the navigation rail.
 /// Houses Indian OTT, Rest of the World OTT, Sports Streaming, and Genre browse
@@ -461,32 +462,13 @@ class _FloxOttHubScreenState extends State<FloxOttHubScreen> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    FloxCompactBackButton(
-                      focusNode: _backButtonNode,
-                      tooltip: 'Open navigation rail',
-                      onPressed: _exitOttHub,
-                      onKeyEvent: (_, event) {
-                        if (event is! KeyDownEvent &&
-                            event is! KeyRepeatEvent) {
-                          return KeyEventResult.ignored;
-                        }
-                        if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-                          _exitOttHub();
-                          return KeyEventResult.handled;
-                        }
-                        if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-                          _tryFocus(_ratingsButtonNode);
-                          return KeyEventResult.handled;
-                        }
-                        if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-                          _tryFocus(_activeSectionChipNode);
-                          return KeyEventResult.handled;
-                        }
-                        if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                          return KeyEventResult.handled;
-                        }
-                        return KeyEventResult.ignored;
-                      },
+                    FloxInnerBackHomeHeader(
+                      backFocusNode: _backButtonNode,
+                      onBack: _exitOttHub,
+                      onHome: _exitOttHub,
+                      onMoveLeft: _exitOttHub,
+                      onMoveRight: () => _tryFocus(_ratingsButtonNode),
+                      onMoveDown: () => _tryFocus(_activeSectionChipNode),
                     ),
                     const SizedBox(width: 12),
                     const Expanded(

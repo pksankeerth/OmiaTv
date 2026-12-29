@@ -2388,6 +2388,10 @@ class FloxIptvDatabase {
       limit: limit,
     );
     if (!force && existing.isNotEmpty) {
+      debugPrint(
+        '[XtreamVOD] $normKind cache hit category_id=${categoryId.trim()} '
+        '($categoryName) -> items=${existing.length}',
+      );
       return (
         items: existing,
         totalCount: existing.length,
@@ -2458,6 +2462,10 @@ class FloxIptvDatabase {
             });
 
       if (rows.isEmpty) {
+        debugPrint(
+          '[XtreamVOD] $action category_id=$encCat ($categoryName) -> '
+          'parsed=0 (existing=${existing.length})',
+        );
         return (
           items: existing,
           totalCount: existing.length,
@@ -4908,7 +4916,7 @@ class FloxIptvDatabase {
                 gl.startsWith('$pref :');
           }).toList();
         } else {
-          final gl = group.toLowerCase();
+          final gl = group.trim().toLowerCase();
           list = list.where((r) => (r['group_lower'] ?? '') == gl).toList();
         }
       }
@@ -5034,7 +5042,7 @@ class FloxIptvDatabase {
         args.add('vod: $pref%');
       } else {
         whereParts.add('group_lower = ?');
-        args.add(group.toLowerCase());
+        args.add(group.trim().toLowerCase());
       }
     }
 

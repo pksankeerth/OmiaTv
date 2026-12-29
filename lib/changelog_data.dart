@@ -13,6 +13,18 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.91',
+      title: 'Consolidated Top Bar, Universal Back+Home Header, Search & Hindi VOD',
+      changes: [
+        'Rebuilt Home top slanted navigation bar with SEARCH, HOME, LIVE TV, VOD, OTT, SPORTSHUB, WATCHLIST, and SETTINGS in exact order and removed all Menu, hamburger, edit, and 3-dot icons',
+        'Standardized top-left Back (←) and Home (⌂) slanted pills across every inner screen',
+        'Replaced Exit Application button with double-Back-to-exit toast on Home',
+        'Rebuilt Search screen with 1-step Back navigation (zero focus trap) and wide 16:9 slanted result cards',
+        'Fixed Hindi VOD parent-group lazy fetching and whitespace category matching in VOD Hub',
+        'Integrated Back+Home header into the 6-tab single-row Settings bar',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.90',
       title: 'Top Bar VOD+OTT Split, 16:9 Posters/Trailers, Hindi VOD & 6-Tab Settings',
       changes: [

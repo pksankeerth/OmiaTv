@@ -4366,10 +4366,6 @@ class _DiscoverPosterCardState extends State<_DiscoverPosterCard> {
                                     ? item.maturityRating
                                     : (item.adult ? '18+' : null),
                               ),
-                              const SizedBox(width: 4),
-                              FloxPosterOverflowButton(
-                                onTap: _openPosterActions,
-                              ),
                             ],
                           ),
                         ),

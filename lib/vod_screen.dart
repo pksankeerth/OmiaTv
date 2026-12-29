@@ -596,7 +596,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
 
   void _primeVisibleCarouselRows({required int seq}) {
     final cats = _carouselCategories;
-    for (int i = 0; i < math.min(4, cats.length); i++) {
+    for (int i = 0; i < math.min(6, cats.length); i++) {
       _scheduleCarouselLoad(cats[i], seq: seq);
     }
   }
@@ -845,8 +845,33 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       }
     }
 
+    if (profile != null &&
+        _selectedGroup.startsWith('__GROUP__:') &&
+        _filterMode == 'all' &&
+        _searchQuery.isEmpty) {
+      final groupKey = _selectedGroup.substring('__GROUP__:'.length);
+      final children = _groupChildrenMap[groupKey] ?? const <FloxGroupCount>[];
+      if (children.isNotEmpty) {
+        setState(() => _loading = true);
+        for (final child in children.take(6)) {
+          final childCatId = _categoryIdByName[child.name] ?? '';
+          if (childCatId.isNotEmpty) {
+            await FloxIptvDatabase.instance.fetchVodCategoryItemsLazy(
+              profile,
+              kind: _kind,
+              categoryId: childCatId,
+              categoryName: child.name,
+              sortBy: _sortBy,
+              limit: 120,
+            );
+          }
+        }
+        if (!mounted || targetSeq != _loadSeq) return;
+      }
+    }
+
     final queryGroup = _selectedGroup.startsWith('__GROUP__:')
-        ? 'All'
+        ? '__PREFIX__:${_selectedGroup.substring('__GROUP__:'.length)}'
         : _selectedGroup;
 
     final res = await FloxIptvDatabase.instance.queryVodItems(
@@ -2279,6 +2304,28 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+          child: Row(
+            children: [
+              FloxInnerBackHomeHeader(
+                onBack: () => Navigator.of(context).maybePop(),
+                onHome: () =>
+                    Navigator.of(context).popUntil((route) => route.isFirst),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                _kind == 'series' ? 'VOD SERIES' : 'VOD MOVIES',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.8,
+                ),
+              ),
+            ],
+          ),
+        ),
         _buildTopBar(),
         _buildStatusBar(),
         if (_showSearchBar)

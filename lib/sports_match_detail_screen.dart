@@ -12,6 +12,7 @@ import 'services/sports_service.dart';
 import 'services/sports_stream_verifier.dart';
 import 'tv_focus.dart';
 import 'widgets/flox_channel_action_row.dart';
+import 'widgets/flox_slanted_ui.dart';
 import 'widgets/live_clock_widget.dart';
 import 'widgets/team_logo_widget.dart';
 
@@ -620,88 +621,17 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
       child: Row(
         children: [
-          FloxTvFocusable(
-            focusNode: _backFocus,
-            onTap: () => unawaited(_handleExit()),
-            onKeyEvent: (_, event) {
-              if (event is KeyDownEvent) {
-                if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-                  _focusFirstChannelOrRecheck();
-                  return KeyEventResult.handled;
-                }
-                if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-                  if (_menuFocus.canRequestFocus) {
-                    _menuFocus.requestFocus();
-                    return KeyEventResult.handled;
-                  }
-                }
+          FloxInnerBackHomeHeader(
+            backFocusNode: _backFocus,
+            homeFocusNode: _menuFocus,
+            onBack: () => unawaited(_handleExit()),
+            onMoveDown: _focusFirstChannelOrRecheck,
+            onMoveRight: () {
+              if (_activePreviewChannel != null &&
+                  _fullscreenFocus.canRequestFocus) {
+                _fullscreenFocus.requestFocus();
               }
-              return KeyEventResult.ignored;
             },
-            borderRadius: BorderRadius.circular(10),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            idleFillColor: Colors.white.withValues(alpha: 0.06),
-            focusBorderColor: _accentCyan,
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.arrow_back_rounded, color: Colors.white, size: 17),
-                SizedBox(width: 6),
-                Text(
-                  'Sports HUB',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          FloxTvFocusable(
-            focusNode: _menuFocus,
-            onTap: () => FloxNavShell.instance.openMenuDrawer(context),
-            onKeyEvent: (_, event) {
-              if (event is KeyDownEvent) {
-                if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
-                    _backFocus.canRequestFocus) {
-                  _backFocus.requestFocus();
-                  return KeyEventResult.handled;
-                }
-                if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-                  _focusFirstChannelOrRecheck();
-                  return KeyEventResult.handled;
-                }
-                if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-                  if (_activePreviewChannel != null &&
-                      _fullscreenFocus.canRequestFocus) {
-                    _fullscreenFocus.requestFocus();
-                    return KeyEventResult.handled;
-                  }
-                }
-              }
-              return KeyEventResult.ignored;
-            },
-            borderRadius: BorderRadius.circular(10),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            idleFillColor: Colors.white.withValues(alpha: 0.05),
-            focusBorderColor: _accentCyan,
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.menu_rounded, color: Colors.white70, size: 17),
-                SizedBox(width: 5),
-                Text(
-                  'Menu',
-                  style: TextStyle(
-                    color: Colors.white70,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
           ),
           const SizedBox(width: 14),
           Expanded(

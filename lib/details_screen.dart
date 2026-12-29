@@ -23,6 +23,7 @@ import 'services/trailer_service.dart';
 import 'services/watchlist_repository.dart';
 import 'settings_screen.dart';
 import 'settings_theme_store.dart';
+import 'widgets/flox_slanted_ui.dart';
 import 'tv_focus.dart';
 import 'trailer_player_screen.dart';
 import 'widgets/flox_poster_artwork.dart';
@@ -5415,23 +5416,20 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                       ),
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      FloxCompactBackButton(
-                        tooltip: 'Back',
-                        onPressed: () {
-                          if (FloxTvBackCoordinator.tryDismissActiveTextInput(
-                            context,
-                          )) {
-                            return;
-                          }
-                          unawaited(_stopBackgroundTrailer());
-                          Navigator.of(context).maybePop();
-                        },
-                      ),
-                      const SizedBox(width: 8),
-                      const FloxMenuHeaderButton(),
-                    ],
+                  child: FloxInnerBackHomeHeader(
+                    onBack: () {
+                      if (FloxTvBackCoordinator.tryDismissActiveTextInput(
+                        context,
+                      )) {
+                        return;
+                      }
+                      unawaited(_stopBackgroundTrailer());
+                      Navigator.of(context).maybePop();
+                    },
+                    onHome: () {
+                      unawaited(_stopBackgroundTrailer());
+                      Navigator.of(context).popUntil((route) => route.isFirst);
+                    },
                   ),
                 ),
               ),
@@ -5929,7 +5927,7 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                                         onTap: _scrollToExploreSection,
                                       ),
                                       _ExpandingActionPill(
-                                        icon: Icons.more_horiz_rounded,
+                                        icon: Icons.tune_rounded,
                                         label: 'More',
                                         onTap: showMoreOptionsSheet,
                                       ),

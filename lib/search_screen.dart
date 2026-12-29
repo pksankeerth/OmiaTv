@@ -282,6 +282,8 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
   final TextEditingController _searchController = TextEditingController();
   late final FocusNode _searchBarFocus = widget.externalEntryFocusNode ??
       FocusNode(debugLabel: 'search_bar_pill');
+  final FocusNode _backPillFocus = FocusNode(debugLabel: 'search_back_pill');
+  final FocusNode _homePillFocus = FocusNode(debugLabel: 'search_home_pill');
   final FocusNode _clearBtnFocus = FocusNode(debugLabel: 'search_top_clear');
   final FocusNode _searchGoBtnFocus = FocusNode(debugLabel: 'search_top_go');
   final FocusNode _actionSpaceFocus = FocusNode(debugLabel: 'search_act_space');
@@ -435,6 +437,8 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     _clearBtnFocus.dispose();
     _searchGoBtnFocus.dispose();
     _actionSpaceFocus.dispose();
+    _backPillFocus.dispose();
+    _homePillFocus.dispose();
     _actionBackspaceFocus.dispose();
     _actionClearFocus.dispose();
     _actionModeFocus.dispose();
@@ -560,18 +564,6 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
 
   bool _handleSearchBack() {
     if (_isDisposed || !mounted) return false;
-    if (_selectedBucket != FloxSearchBucket.all) {
-      setState(() => _selectedBucket = FloxSearchBucket.all);
-      return true;
-    }
-    if (_query.isNotEmpty) {
-      _clearQuery();
-      return true;
-    }
-    if (_hasNonDefaultFilters || _hasActiveBrowseMode) {
-      _clearAllFilters();
-      return true;
-    }
     return false;
   }
 
@@ -2279,17 +2271,61 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
   Widget build(BuildContext context) {
     final keys = _isNumericKeyboard ? _numSymKeys : _abcKeys;
 
-    return Focus(
-      canRequestFocus: false,
-      onKeyEvent: _handlePhysicalKeyboardEvent,
-      child: Scaffold(
-        backgroundColor: _bg,
-        body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(28, 66, 28, 16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
+    return PopScope(
+      canPop: !widget.embeddedInExplore,
+      child: Focus(
+        canRequestFocus: false,
+        onKeyEvent: (node, event) {
+          if (!widget.embeddedInExplore &&
+              event is KeyDownEvent &&
+              isTvBackKey(event.logicalKey)) {
+            Navigator.of(context).maybePop();
+            return KeyEventResult.handled;
+          }
+          return _handlePhysicalKeyboardEvent(node, event);
+        },
+        child: Scaffold(
+          backgroundColor: _bg,
+          body: SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                28,
+                widget.embeddedInExplore ? 66 : 16,
+                28,
+                16,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!widget.embeddedInExplore) ...[
+                    Row(
+                      children: [
+                        FloxInnerBackHomeHeader(
+                          backFocusNode: _backPillFocus,
+                          homeFocusNode: _homePillFocus,
+                          onMoveDown: () => _safeFocus(_searchBarFocus),
+                          onMoveRight: () => _safeFocusFirst(
+                            [_sourceTabNodes.first, _searchBarFocus],
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        const Text(
+                          'SEARCH',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1.0,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  Expanded(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
                 // =============================================================
                 // LEFT PANE (~33% width, pinned): Input + Action Row + 6x6 Grid
                 // =============================================================
@@ -2318,7 +2354,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                                   onSubmitted: _setQuery,
                                   onClear: _clearQuery,
                                   onMoveUp: widget.onMoveUpToExploreTab ??
-                                      () => _safeFocus(_searchBarFocus),
+                                      () => _safeFocus(_backPillFocus),
                                   onMoveDown: () => _safeFocusFirst(
                                     [_actionSpaceFocus, _keyboardAnchorFocus],
                                     fallback: _searchBarFocus,
@@ -2342,8 +2378,9 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                                   [_actionClearFocus, _keyboardAnchorFocus],
                                   fallback: _searchBarFocus,
                                 ),
-                                onArrowUp: () =>
-                                    _safeFocus(_clearBtnFocus),
+                                onArrowUp: () => widget.onMoveUpToExploreTab != null
+                                    ? widget.onMoveUpToExploreTab!()
+                                    : _safeFocus(_backPillFocus),
                                 onTap: _clearQuery,
                               ),
                               const SizedBox(width: 6),
@@ -2365,8 +2402,9 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                                   [_actionModeFocus, _keyboardAnchorFocus],
                                   fallback: _searchBarFocus,
                                 ),
-                                onArrowUp: () =>
-                                    _safeFocus(_searchGoBtnFocus),
+                                onArrowUp: () => widget.onMoveUpToExploreTab != null
+                                    ? widget.onMoveUpToExploreTab!()
+                                    : _safeFocus(_homePillFocus),
                                 onTap: () {
                                   if (_query.trim().isNotEmpty) {
                                     _triggerFederatedSearch(_query);
@@ -2882,9 +2920,13 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                 ),
               ],
             ),
+                  ),
+                ],
+              ),
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -3068,7 +3110,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
               ),
               const SizedBox(height: 8),
               SizedBox(
-                height: 215,
+                height: 156,
                 child: FocusTraversalGroup(
                   policy: OrderedTraversalPolicy(),
                   child: ListView.separated(
@@ -3138,8 +3180,8 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     return GridView.builder(
       padding: const EdgeInsets.only(bottom: 24),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 156,
-        mainAxisExtent: 222,
+        maxCrossAxisExtent: 264,
+        mainAxisExtent: 156,
         mainAxisSpacing: 12,
         crossAxisSpacing: 12,
       ),
@@ -3627,13 +3669,16 @@ class _SearchResultPosterCardState extends State<_SearchResultPosterCard> {
             child: ValueListenableBuilder<bool>(
               valueListenable: _focused,
               builder: (_, focused, cardBody) => SizedBox(
-                width: 146,
-                child: FloxSlantedCardFrame(
-                  focused: focused,
-                  radius: 16,
-                  scaleOnFocus: 1.04,
-                  backgroundColor: const Color(0xFF121826),
-                  child: cardBody!,
+                width: 248,
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: FloxSlantedCardFrame(
+                    focused: focused,
+                    radius: 16,
+                    scaleOnFocus: 1.0,
+                    backgroundColor: const Color(0xFF121826),
+                    child: cardBody!,
+                  ),
                 ),
               ),
               child: Stack(
@@ -3720,24 +3765,15 @@ class _SearchResultPosterCardState extends State<_SearchResultPosterCard> {
                   Positioned(
                     top: 6,
                     right: 6,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        FloxPosterMaturityOverlay(
-                          mediaId: item.id,
-                          isTv: item.mediaType == 'series',
-                          fallbackRating:
-                              ParentalControlService.instance.isAdultLabel(
-                            item.meta,
-                          )
-                                  ? '18+'
-                                  : null,
-                        ),
-                        const SizedBox(width: 4),
-                        FloxPosterOverflowButton(
-                          onTap: _openPosterActions,
-                        ),
-                      ],
+                    child: FloxPosterMaturityOverlay(
+                      mediaId: item.id,
+                      isTv: item.mediaType == 'series',
+                      fallbackRating:
+                          ParentalControlService.instance.isAdultLabel(
+                        item.meta,
+                      )
+                              ? '18+'
+                              : null,
                     ),
                   ),
 

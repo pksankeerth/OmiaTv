@@ -475,3 +475,144 @@ class FloxCyanToggle extends StatelessWidget {
     );
   }
 }
+
+/// Universal top-left inner-screen header with two compact slanted icon pills:
+/// Back (`←`) and Home (`⌂`). No menu, hamburger, edit, or 3-dot icons.
+class FloxInnerBackHomeHeader extends StatefulWidget {
+  final FocusNode? backFocusNode;
+  final FocusNode? homeFocusNode;
+  final VoidCallback? onBack;
+  final VoidCallback? onHome;
+  final VoidCallback? onMoveLeft;
+  final VoidCallback? onMoveRight;
+  final VoidCallback? onMoveDown;
+  final bool autofocusBack;
+
+  const FloxInnerBackHomeHeader({
+    super.key,
+    this.backFocusNode,
+    this.homeFocusNode,
+    this.onBack,
+    this.onHome,
+    this.onMoveLeft,
+    this.onMoveRight,
+    this.onMoveDown,
+    this.autofocusBack = false,
+  });
+
+  @override
+  State<FloxInnerBackHomeHeader> createState() =>
+      _FloxInnerBackHomeHeaderState();
+}
+
+class _FloxInnerBackHomeHeaderState extends State<FloxInnerBackHomeHeader> {
+  FocusNode? _ownedBackNode;
+  FocusNode? _ownedHomeNode;
+
+  FocusNode get _backNode =>
+      widget.backFocusNode ??
+      (_ownedBackNode ??= FocusNode(debugLabel: 'inner_back_pill'));
+
+  FocusNode get _homeNode =>
+      widget.homeFocusNode ??
+      (_ownedHomeNode ??= FocusNode(debugLabel: 'inner_home_pill'));
+
+  @override
+  void dispose() {
+    _ownedBackNode?.dispose();
+    _ownedHomeNode?.dispose();
+    super.dispose();
+  }
+
+  void _triggerBack() {
+    if (widget.onBack != null) {
+      widget.onBack!();
+    } else {
+      Navigator.of(context).maybePop();
+    }
+  }
+
+  void _triggerHome() {
+    if (widget.onHome != null) {
+      widget.onHome!();
+    } else {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
+  }
+
+  void _focusNode(FocusNode node) {
+    if (node.canRequestFocus && node.context != null) {
+      node.requestFocus();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        FloxSlantedPill(
+          focusNode: _backNode,
+          autofocus: widget.autofocusBack,
+          icon: Icons.arrow_back_rounded,
+          fontSize: 15,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          onTap: _triggerBack,
+          onKeyEvent: (_, event) {
+            if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+              return KeyEventResult.ignored;
+            }
+            if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+              if (widget.onMoveLeft != null) {
+                widget.onMoveLeft!();
+              }
+              return KeyEventResult.handled;
+            }
+            if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+              _focusNode(_homeNode);
+              return KeyEventResult.handled;
+            }
+            if (event.logicalKey == LogicalKeyboardKey.arrowDown &&
+                widget.onMoveDown != null) {
+              widget.onMoveDown!();
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+        ),
+        const SizedBox(width: 8),
+        FloxSlantedPill(
+          focusNode: _homeNode,
+          icon: Icons.home_rounded,
+          fontSize: 15,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          onTap: _triggerHome,
+          onKeyEvent: (_, event) {
+            if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+              return KeyEventResult.ignored;
+            }
+            if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+              _focusNode(_backNode);
+              return KeyEventResult.handled;
+            }
+            if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+              if (widget.onMoveRight != null) {
+                widget.onMoveRight!();
+              } else {
+                FocusScope.of(context)
+                    .focusInDirection(TraversalDirection.right);
+              }
+              return KeyEventResult.handled;
+            }
+            if (event.logicalKey == LogicalKeyboardKey.arrowDown &&
+                widget.onMoveDown != null) {
+              widget.onMoveDown!();
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+        ),
+      ],
+    );
+  }
+}

@@ -1615,19 +1615,18 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
           // Header strip: Brand + Active Category Count + FloxSearchBar + Sync + Clock
           Row(
             children: [
-              // Top-left Back arrow returns cleanly to Aurora Split Main Menu / previous screen
-              FloxCompactBackButton(
-                focusNode: _menuButtonFocus,
-                tooltip: 'Back to Menu',
-                onPressed: () => unawaited(_handleBackExit()),
-              ),
-              const SizedBox(width: 8),
-              _LiveChipPill(
-                focusNode: _homeMenuBackFocus,
-                icon: Icons.menu_rounded,
-                label: 'Menu',
-                selected: false,
-                onPressed: () => unawaited(_handleBackExit()),
+              // Top-left Back (←) and Home (⌂) slanted pills
+              FloxInnerBackHomeHeader(
+                backFocusNode: _menuButtonFocus,
+                homeFocusNode: _homeMenuBackFocus,
+                onBack: () => unawaited(_handleBackExit()),
+                onHome: () {
+                  if (widget.onBackToChannels != null) {
+                    widget.onBackToChannels!();
+                  } else {
+                    Navigator.of(context).popUntil((route) => route.isFirst);
+                  }
+                },
               ),
               const SizedBox(width: 10),
               Text(
