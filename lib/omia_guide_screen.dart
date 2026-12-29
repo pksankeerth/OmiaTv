@@ -324,7 +324,7 @@ class _OmiaGuideScreenState extends State<OmiaGuideScreen> {
       case OmiaGuideAction.openMovies:
         Navigator.of(context).push(
           MaterialPageRoute(
-            builder: (_) => const FloxVodScreen(initialKind: 'movie'),
+            builder: (_) => const FloxVodScreen(initialKind: 'all'),
           ),
         );
       case OmiaGuideAction.openSync:

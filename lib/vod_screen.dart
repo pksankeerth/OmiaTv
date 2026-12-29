@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:video_player/video_player.dart';
 import 'flox_typography.dart';
 import 'iptv_service.dart';
 import 'services/content_rating_service.dart';
 import 'services/media_taxonomy.dart';
 import 'services/parental_control_service.dart';
+import 'services/trailer_service.dart';
 import 'settings_screen.dart';
 import 'settings_theme_store.dart';
 import 'tv_focus.dart';
@@ -19,24 +22,41 @@ export 'vod_details_screen.dart';
 
 enum _BrowserZone { rail, sidebar, modeToggle, filters, grid }
 
-/// OmiaTV 3-Column VOD Hub (`Movies` | `Series`):
+/// OmiaTV 3-Column VOD Hub (`All` | `Movies` | `Series`):
 /// - Column 1: Slim action icon rail (Back, Search, All, Recent, Favorites, Hidden, Refresh)
-/// - Column 2: Collapsible language/region category accordion (`v` chevron + sub-category count pill)
-/// - Column 3: Compact `Movies` | `Series` toggle pill, filter bar, synopsis banner,
-///   and stacked horizontal poster rows (with lazy per-category Xtream hydration locked
-///   exclusively to the primary/pinned PrimeReserve profile).
+/// - Column 2: Unified collapsible language/region category accordion combining Movies & Series
+/// - Column 3: Compact `All` | `Movies` | `Series` toggle pill, filter bar, synopsis banner,
+///   and stacked 16:9 widescreen poster rows with muted inline trailer preview (lazy per-category
+///   Xtream hydration locked exclusively to the primary/pinned PrimeReserve profile).
 class FloxVodScreen extends StatefulWidget {
-  final String initialKind; // 'movie' | 'series'
+  final String initialKind; // 'all' | 'movie' | 'series'
   final VoidCallback? onBack;
 
   const FloxVodScreen({
     super.key,
-    this.initialKind = 'movie',
+    this.initialKind = 'all',
     this.onBack,
   });
 
   @override
   State<FloxVodScreen> createState() => _FloxVodScreenState();
+}
+
+class _VodCategoryRef {
+  final String id;
+  final String name;
+  final String kind; // 'movie' | 'series'
+  final int count;
+
+  const _VodCategoryRef({
+    required this.id,
+    required this.name,
+    required this.kind,
+    this.count = 0,
+  });
+
+  String get uniqueKey => '$kind::$name';
+  bool get isSeries => kind == 'series';
 }
 
 class _FloxVodScreenState extends State<FloxVodScreen> {
@@ -46,9 +66,14 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   static const Color _navRailDark = Color(0xFF09101E);
   static const Color _accordionDark = Color(0xFF0C1424);
 
-  static const int _gridColumns = 5;
+  static const int _gridColumns = 3;
   static const double _sidebarRowHeight = 46.0;
-  static const double _carouselRowHeight = 272.0;
+  static const double _carouselCardWidth = 300.0;
+  static const double _carouselCardHeight = 169.0;
+  static const double _carouselCardGap = 14.0;
+  static const double _carouselCardExtent = _carouselCardWidth + _carouselCardGap;
+  static const double _carouselRowHeight = 228.0;
+  static const Duration _inlineTrailerDwell = Duration(milliseconds: 1500);
   static const int _railItemCount = 7; // Back, Search, All, Recent, Fav, Hidden, Refresh
   static const int _filterChipCountBase = 9; // Sort, Genre, Year, Score, Lang, Reset, Ratings, Text, Refresh
   static const int _maxConcurrentLazyFetches = 3;
@@ -56,6 +81,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   static const List<String> _languageGroupOrder = [
     'ENGLISH',
     'HINDI',
+    'SOUTH INDIAN',
     'URDU',
     'PUNJABI',
     'BENGALI',
@@ -66,6 +92,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     'TELUGU',
     'TAMIL',
     'SINHALA',
+    'MULTI-LANG',
+    'FRENCH',
+    'SPANISH',
     'Other',
   ];
 
@@ -112,9 +141,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     'Arabic',
   ];
 
-  late String _kind; // 'movie' | 'series'
+  late String _kind; // 'all' | 'movie' | 'series'
   String _filterMode = 'all'; // 'all' | 'recent' | 'favorites' | 'hidden'
-  String _selectedGroup = 'All'; // 'All' | '__GROUP__:<LANG>' | '<exact category name>'
+  String _selectedGroup = 'All'; // 'All' | '__GROUP__:<LANG>' | '<kind>::<exact category name>'
   bool _expandGridView = false; // true when user taps 'View All →' on a category row
   String _sortBy = 'recent';
   String _selectedGenre = 'All';
@@ -124,17 +153,17 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   String _searchQuery = '';
   bool _showSearchBar = false;
 
-  // PrimeReserve-only lazy Xtream state
+  // PrimeReserve-only lazy Xtream state (merged Movies + Series)
   IptvPlaylistSource? _primeProfile;
   String _activeSourceName = '';
-  final Map<String, String> _categoryIdByName = {};
-  final Map<String, int> _itemCountByCategory = {};
+  List<_VodCategoryRef> _allCategories = const [];
+  final Map<String, int> _itemCountByKey = {};
   bool _isRefreshingCategories = false;
   String _statusText = 'Loading cache...';
 
   // Lazy per-category fetch queue (max 3 concurrent so single-connection IPTV stays happy)
   int _activeLazyFetches = 0;
-  final List<({FloxGroupCount cat, int seq, bool force})> _lazyQueue = [];
+  final List<({_VodCategoryRef cat, int seq, bool force})> _lazyQueue = [];
   final Set<String> _carouselLoading = <String>{};
   final Set<String> _carouselQueued = <String>{};
   final Set<String> _carouselFailed = <String>{};
@@ -142,12 +171,19 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   final Map<String, List<FloxVodItem>> _carouselItemsCache = {};
   final Map<int, ScrollController> _carouselRowScrolls = {};
 
+  // Muted inline trailer dwell preview (native platforms only)
+  Timer? _trailerDwellTimer;
+  int _trailerRequestToken = 0;
+  VideoPlayerController? _inlineTrailerController;
+  String? _inlineTrailerTargetKey;
+  bool _inlineTrailerReady = false;
+
   // Deterministic D-pad Focus Zone + Index state machine — top-first landing on "All"
   _BrowserZone _zone = _BrowserZone.sidebar;
   int _focusedRailIndex = 2; // 2 = All
   int _selectedSidebarIndex = 0; // 0 = All
   int _focusedSidebarIndex = 0;
-  int _focusedModeIndex = 0; // 0 = Movies, 1 = Series
+  int _focusedModeIndex = 0; // 0 = All, 1 = Movies, 2 = Series
   int _focusedFilterIndex = 0;
   int _focusedGridIndex = 0;
   int _focusedCarouselRow = 0;
@@ -156,10 +192,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   double _gridViewportWidth = 0.0;
   int _loadSeq = 0;
 
-  List<FloxGroupCount> _groups = const [];
+  List<_VodCategoryRef> _groups = const [];
   List<_VodAccordionEntry> _accordionEntries = const [];
   final Set<String> _expandedGroups = <String>{};
-  final Map<String, List<FloxGroupCount>> _groupChildrenMap = {};
+  final Map<String, List<_VodCategoryRef>> _groupChildrenMap = {};
 
   List<FloxVodItem> _items = const [];
   int _totalCount = 0;
@@ -187,14 +223,31 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   int get _sidebarCount => _accordionEntries.length;
 
   /// Maps any raw provider category name into one of the canonical parent
-  /// language/region groups (`ENGLISH`, `HINDI`, `URDU`, `PUNJABI`, `BENGALI`,
-  /// `MARATHI`, `GUJARATI`, `KANNADA`, `MALAYALAM`, `TELUGU`, `TAMIL`,
-  /// `SINHALA`, or `Other`).
+  /// language/region groups (`ENGLISH`, `HINDI`, `SOUTH INDIAN`, `URDU`,
+  /// `PUNJABI`, `BENGALI`, `MARATHI`, `GUJARATI`, `KANNADA`, `MALAYALAM`,
+  /// `TELUGU`, `TAMIL`, `SINHALA`, `MULTI-LANG`, `FRENCH`, `SPANISH`, or
+  /// `Other`).
   static String _classifyLanguageGroup(String rawName) {
     final clean = rawName.trim();
     if (clean.isEmpty) return 'Other';
 
     final rawLower = clean.toLowerCase();
+
+    // Multi-language and South Indian aggregate categories before token scans.
+    if (rawLower.contains('multi-lang') ||
+        rawLower.contains('multi lang') ||
+        rawLower.contains('multilang') ||
+        rawLower.contains('multi-audio') ||
+        rawLower.contains('multi audio')) {
+      return 'MULTI-LANG';
+    }
+    if ((rawLower.contains('south indian') || rawLower.contains('south india')) &&
+        !rawLower.contains('hindi dub') &&
+        !rawLower.contains('dubbed hindi') &&
+        !rawLower.contains('hin dub')) {
+      return 'SOUTH INDIAN';
+    }
+
     final hasIndiaPrefix = RegExp(
       r'^(?:(?:VOD|SRS|SERIES|MOVIES?|4K|UHD|FHD|HD)\s*(?:\||:|—|–|-|/|\s)+)?(?:IN|IND|INDIA|INDIAN|BOLLYWOOD|BWOOD|DESI)\b',
       caseSensitive: false,
@@ -304,6 +357,21 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         case 'srilanka':
         case 'srilankan':
           return 'SINHALA';
+        case 'french':
+        case 'francais':
+        case 'français':
+        case 'fre':
+        case 'fra':
+        case 'fr':
+          return 'FRENCH';
+        case 'spanish':
+        case 'espanol':
+        case 'español':
+        case 'latino':
+        case 'castellano':
+        case 'spa':
+        case 'es':
+          return 'SPANISH';
         default:
           return null;
       }
@@ -365,6 +433,14 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       ('english', 'ENGLISH'),
       ('hollywood', 'ENGLISH'),
       ('hwood', 'ENGLISH'),
+      ('french', 'FRENCH'),
+      ('francais', 'FRENCH'),
+      ('français', 'FRENCH'),
+      ('spanish', 'SPANISH'),
+      ('espanol', 'SPANISH'),
+      ('español', 'SPANISH'),
+      ('latino', 'SPANISH'),
+      ('castellano', 'SPANISH'),
     ];
     for (final (word, group) in fullWordMap) {
       if (tokenSet.contains(word)) return group;
@@ -392,8 +468,36 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         ParentalControlService.instance.isAdultIptvText(name);
   }
 
+  List<_VodCategoryRef> _visibleCategoriesForKind(
+    List<_VodCategoryRef> all,
+    String kind, {
+    required bool includeAdultLocked,
+  }) {
+    final out = <_VodCategoryRef>[];
+    for (final c in all) {
+      if (kind != 'all' && c.kind != kind) continue;
+      if (!includeAdultLocked &&
+          !ParentalControlService.instance.isAdultUnlocked &&
+          _isAdultCategory(c.name)) {
+        continue;
+      }
+      out.add(c);
+    }
+    return out;
+  }
+
+  _VodCategoryRef? _findCategoryByKey(String key) {
+    for (final c in _allCategories) {
+      if (c.uniqueKey == key) return c;
+    }
+    for (final c in _groups) {
+      if (c.uniqueKey == key) return c;
+    }
+    return null;
+  }
+
   void _rebuildAccordionEntries() {
-    final buckets = <String, List<FloxGroupCount>>{};
+    final buckets = <String, List<_VodCategoryRef>>{};
     for (final g in _groups) {
       final parentKey = _classifyLanguageGroup(g.name);
       buckets.putIfAbsent(parentKey, () => []).add(g);
@@ -405,10 +509,14 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       for (final k in _languageGroupOrder)
         if ((buckets[k]?.length ?? 0) > 0) '$k=${buckets[k]!.length}',
     ].join(', ');
+    final movieCatCount = _groups.where((c) => c.kind == 'movie').length;
+    final seriesCatCount = _groups.where((c) => c.kind == 'series').length;
     final totalBucketed =
         buckets.values.fold<int>(0, (sum, list) => sum + list.length);
     debugPrint(
-      '[VODHub] kind=$_kind totalCategories=${_groups.length} totalBucketed=$totalBucketed groups: $summary',
+      '[VODHub] kind=$_kind totalCategories=${_groups.length} '
+      '(movies=$movieCatCount, series=$seriesCatCount) '
+      'totalBucketed=$totalBucketed groups: $summary',
     );
     final otherCats = buckets['Other'];
     if (otherCats != null && otherCats.isNotEmpty) {
@@ -417,9 +525,8 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       );
       for (int i = 0; i < otherCats.length; i++) {
         final c = otherCats[i];
-        final cid = _categoryIdByName[c.name] ?? '';
         debugPrint(
-          '[VODHub][Other] #$i id=$cid name=${c.name} count=${_itemCountByCategory[c.name] ?? c.count}',
+          '[VODHub][Other] #$i [${c.kind}] id=${c.id} name=${c.name} count=${_itemCountByKey[c.uniqueKey] ?? c.count}',
         );
       }
     }
@@ -457,12 +564,13 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       );
       if (expanded) {
         for (final child in children) {
-          final liveCount = _itemCountByCategory[child.name] ?? child.count;
+          final liveCount = _itemCountByKey[child.uniqueKey] ?? child.count;
           out.add(
             _VodAccordionEntry(
               label: child.name,
-              groupQuery: child.name,
+              groupQuery: child.uniqueKey,
               badgeCount: liveCount,
+              kind: child.kind,
               isAdult: _isAdultCategory(child.name),
               isParentGroup: false,
               isChild: true,
@@ -479,11 +587,16 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     if (_focusedSidebarIndex > maxIdx) _focusedSidebarIndex = _selectedSidebarIndex;
   }
 
+  int _modeIndexForKind(String kind) =>
+      kind == 'movie' ? 1 : (kind == 'series' ? 2 : 0);
+
   @override
   void initState() {
     super.initState();
-    _kind = widget.initialKind == 'series' ? 'series' : 'movie';
-    _focusedModeIndex = _kind == 'series' ? 1 : 0;
+    _kind = widget.initialKind == 'series'
+        ? 'series'
+        : (widget.initialKind == 'movie' ? 'movie' : 'all');
+    _focusedModeIndex = _modeIndexForKind(_kind);
     _rootFocus.addListener(_onRootFocusChanged);
     _searchFocusNode.addListener(_onSearchFocusChanged);
     _gridScroll.addListener(_onGridScroll);
@@ -495,6 +608,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
 
   @override
   void dispose() {
+    _stopInlineTrailer(notify: false);
     ParentalControlService.instance.isAdultUnlockedNotifier
         .removeListener(_onParentalChanged);
     _rootFocus.removeListener(_onRootFocusChanged);
@@ -559,81 +673,110 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     _carouselLoading.clear();
     _carouselFailed.clear();
     _carouselErrors.clear();
-    _categoryIdByName.clear();
-    _itemCountByCategory.clear();
+    _itemCountByKey.clear();
 
     final includeAdultLocked = !ParentalControlService.instance.isKidProfile;
 
-    // Phase 1: Instant local hydration (zero blank wait screen).
-    List<FloxGroupCount> hydratedGroups = const [];
+    // Phase 1: Instant local hydration for BOTH Movies and Series categories.
+    List<_VodCategoryRef> hydratedAll = const [];
     bool needsCacheBust = false;
-    int hydratedRawCount = 0;
-    int hydratedAdultFiltered = 0;
     if (profile != null) {
       final results = await Future.wait<Object>([
-        db.getCachedVodCategories(profile, kind: _kind),
-        db.needsVodCategoriesCacheBust(profile, kind: _kind),
+        db.getCachedVodCategories(profile, kind: 'movie'),
+        db.getCachedVodCategories(profile, kind: 'series'),
+        db.needsVodCategoriesCacheBust(profile, kind: 'movie'),
+        db.needsVodCategoriesCacheBust(profile, kind: 'series'),
       ]);
-      final cachedCats =
+      final cachedMovies =
           results[0] as List<({String id, String name, int count})>;
-      needsCacheBust = results[1] as bool;
+      final cachedSeries =
+          results[1] as List<({String id, String name, int count})>;
+      needsCacheBust = (results[2] as bool) || (results[3] as bool);
       if (!mounted || seq != _loadSeq) return;
-      hydratedRawCount = cachedCats.length;
-      if (cachedCats.isNotEmpty) {
-        final next = <FloxGroupCount>[];
-        for (final c in cachedCats) {
-          _categoryIdByName[c.name] = c.id;
-          if (c.count > 0) _itemCountByCategory[c.name] = c.count;
-          if (!includeAdultLocked &&
-              !ParentalControlService.instance.isAdultUnlocked &&
-              _isAdultCategory(c.name)) {
-            hydratedAdultFiltered++;
-            continue;
-          }
-          next.add(FloxGroupCount(name: c.name, count: c.count));
-        }
-        hydratedGroups = next;
+
+      final combined = <_VodCategoryRef>[
+        for (final c in cachedMovies)
+          _VodCategoryRef(
+            id: c.id,
+            name: c.name,
+            kind: 'movie',
+            count: c.count,
+          ),
+        for (final c in cachedSeries)
+          _VodCategoryRef(
+            id: c.id,
+            name: c.name,
+            kind: 'series',
+            count: c.count,
+          ),
+      ];
+      for (final c in combined) {
+        if (c.count > 0) _itemCountByKey[c.uniqueKey] = c.count;
       }
+      hydratedAll = combined;
       debugPrint(
         '[VODHub] Phase1 profile=${profile.name} kind=$_kind '
-        'cachedRaw=$hydratedRawCount adultFiltered=$hydratedAdultFiltered '
-        'shown=${hydratedGroups.length} needsCacheBust=$needsCacheBust',
+        'cachedMovies=${cachedMovies.length} cachedSeries=${cachedSeries.length} '
+        'needsCacheBust=$needsCacheBust',
       );
     }
 
     // Fallback to previously indexed SQLite groups for this profile only.
-    if (hydratedGroups.isEmpty) {
-      hydratedGroups = await db.queryVodGroups(
-        _kind,
-        includeAdultLocked: includeAdultLocked,
-        sourceName: _activeSourceName,
-      );
+    if (hydratedAll.isEmpty) {
+      final fallbackResults = await Future.wait([
+        db.queryVodGroups(
+          'movie',
+          includeAdultLocked: includeAdultLocked,
+          sourceName: _activeSourceName,
+        ),
+        db.queryVodGroups(
+          'series',
+          includeAdultLocked: includeAdultLocked,
+          sourceName: _activeSourceName,
+        ),
+      ]);
       if (!mounted || seq != _loadSeq) return;
-      for (final g in hydratedGroups) {
-        if (g.count > 0) _itemCountByCategory[g.name] = g.count;
+      hydratedAll = [
+        for (final g in fallbackResults[0])
+          _VodCategoryRef(id: '', name: g.name, kind: 'movie', count: g.count),
+        for (final g in fallbackResults[1])
+          _VodCategoryRef(id: '', name: g.name, kind: 'series', count: g.count),
+      ];
+      for (final g in hydratedAll) {
+        if (g.count > 0) _itemCountByKey[g.uniqueKey] = g.count;
       }
     }
 
+    final visibleGroups = _visibleCategoriesForKind(
+      hydratedAll,
+      _kind,
+      includeAdultLocked: includeAdultLocked,
+    );
+
     final meta = await Future.wait([
-      db.getFavoriteIds(_kind),
+      db.getFavoriteIds('movie'),
+      db.getFavoriteIds('series'),
       db.queryVodItems(kind: 'movie', sourceName: _activeSourceName, limit: 1),
       db.queryVodItems(kind: 'series', sourceName: _activeSourceName, limit: 1),
     ]);
     if (!mounted || seq != _loadSeq) return;
 
-    final movieMeta = meta[1] as ({List<FloxVodItem> items, int total});
-    final seriesMeta = meta[2] as ({List<FloxVodItem> items, int total});
+    final movieFavs = meta[0] as Set<String>;
+    final seriesFavs = meta[1] as Set<String>;
+    final movieMeta = meta[2] as ({List<FloxVodItem> items, int total});
+    final seriesMeta = meta[3] as ({List<FloxVodItem> items, int total});
 
     setState(() {
-      _groups = hydratedGroups;
-      _favoriteIds = meta[0] as Set<String>;
+      _allCategories = hydratedAll;
+      _groups = visibleGroups;
+      _favoriteIds = {...movieFavs, ...seriesFavs};
       _cachedMovieCount = movieMeta.total;
       _cachedSeriesCount = seriesMeta.total;
       _loading = false;
       _statusText = profile == null
           ? 'No primary Xtream profile'
-          : (hydratedGroups.isNotEmpty
-              ? '${profile.name} • ${hydratedGroups.length} categories'
+          : (visibleGroups.isNotEmpty
+              ? '${profile.name} • ${visibleGroups.length} categories'
               : '${profile.name} • Fetching categories...');
       _rebuildAccordionEntries();
     });
@@ -645,12 +788,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       unawaited(_reloadItems(resetOffset: true, seq: seq));
     }
 
-    // Phase 2: Background lazy category-list refresh ONLY (get_vod_categories / get_series_categories).
+    // Phase 2: Background lazy category-list refresh ONLY (BOTH get_vod_categories + get_series_categories).
+    final hasAnyId = hydratedAll.any((c) => c.id.isNotEmpty);
     if (profile != null &&
-        (forceCategoryRefresh ||
-            needsCacheBust ||
-            hydratedGroups.isEmpty ||
-            _categoryIdByName.isEmpty)) {
+        (forceCategoryRefresh || needsCacheBust || hydratedAll.isEmpty || !hasAnyId)) {
       unawaited(_refreshCategoriesOnly(profile, seq: seq));
     } else if (profile != null) {
       unawaited(_refreshCategoriesOnly(profile, seq: seq, silent: true));
@@ -666,51 +807,76 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     if (!silent) {
       setState(() {
         _isRefreshingCategories = true;
-        _statusText = 'Syncing ${profile.name} categories...';
+        _statusText = 'Syncing ${profile.name} movies & series categories...';
       });
     } else {
       _isRefreshingCategories = true;
     }
 
-    final res = await FloxIptvDatabase.instance.refreshVodCategoriesLazy(
-      profile,
-      kind: _kind,
-    );
+    final db = FloxIptvDatabase.instance;
+    final results = await Future.wait([
+      db.refreshVodCategoriesLazy(profile, kind: 'movie'),
+      db.refreshVodCategoriesLazy(profile, kind: 'series'),
+    ]);
     if (!mounted || seq != _loadSeq) return;
 
-    final includeAdultLocked = !ParentalControlService.instance.isKidProfile;
-    final nextGroups = <FloxGroupCount>[];
-    int adultFiltered = 0;
-    for (final c in res.categories) {
-      _categoryIdByName[c.name] = c.id;
-      final existingCount = _itemCountByCategory[c.name] ?? c.count;
-      if (existingCount > 0) _itemCountByCategory[c.name] = existingCount;
-      if (!includeAdultLocked &&
-          !ParentalControlService.instance.isAdultUnlocked &&
-          _isAdultCategory(c.name)) {
-        adultFiltered++;
-        continue;
-      }
-      nextGroups.add(FloxGroupCount(name: c.name, count: existingCount));
+    final movieRes = results[0];
+    final seriesRes = results[1];
+    final merged = <_VodCategoryRef>[
+      for (final c in movieRes.categories)
+        _VodCategoryRef(
+          id: c.id,
+          name: c.name,
+          kind: 'movie',
+          count: _itemCountByKey['movie::${c.name}'] ?? c.count,
+        ),
+      for (final c in seriesRes.categories)
+        _VodCategoryRef(
+          id: c.id,
+          name: c.name,
+          kind: 'series',
+          count: _itemCountByKey['series::${c.name}'] ?? c.count,
+        ),
+    ];
+    for (final c in merged) {
+      if (c.count > 0) _itemCountByKey[c.uniqueKey] = c.count;
     }
+
+    final includeAdultLocked = !ParentalControlService.instance.isKidProfile;
+    final visible = _visibleCategoriesForKind(
+      merged,
+      _kind,
+      includeAdultLocked: includeAdultLocked,
+    );
+    final adultFiltered =
+        merged.where((c) => _kind == 'all' || c.kind == _kind).length -
+            visible.length;
     debugPrint(
       '[VODHub] Phase2 profile=${profile.name} kind=$_kind '
-      'serverParsed=${res.categories.length} adultFiltered=$adultFiltered '
-      'shown=${nextGroups.length} usedStale=${res.usedStaleCache} err=${res.error}',
+      'movies=${movieRes.categories.length} series=${seriesRes.categories.length} '
+      'merged=${merged.length} adultFiltered=$adultFiltered shown=${visible.length} '
+      'movieErr=${movieRes.error} seriesErr=${seriesRes.error}',
     );
+
+    final errText = movieRes.error != null && seriesRes.error != null
+        ? movieRes.error
+        : null;
+    final usedStale = movieRes.usedStaleCache && seriesRes.usedStaleCache;
 
     setState(() {
       _isRefreshingCategories = false;
-      if (nextGroups.isNotEmpty) {
-        _groups = nextGroups;
+      if (merged.isNotEmpty) {
+        _allCategories = merged;
+        _groups = visible;
         _rebuildAccordionEntries();
       }
-      if (res.error != null) {
-        _statusText = res.usedStaleCache
+      if (errText != null) {
+        _statusText = usedStale
             ? '${profile.name} • Cached (${_groups.length} cats)'
-            : '${profile.name} • ${res.error}';
+            : '${profile.name} • $errText';
       } else {
-        _statusText = '${profile.name} • ${_groups.length} cats • Lazy';
+        _statusText =
+            '${profile.name} • ${_groups.length} cats (M:${movieRes.categories.length} S:${seriesRes.categories.length})';
       }
     });
 
@@ -726,21 +892,131 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     }
   }
 
+  void _stopInlineTrailer({bool notify = true}) {
+    _trailerDwellTimer?.cancel();
+    _trailerDwellTimer = null;
+    _trailerRequestToken++;
+    final old = _inlineTrailerController;
+    _inlineTrailerController = null;
+    _inlineTrailerTargetKey = null;
+    _inlineTrailerReady = false;
+    if (old != null) {
+      unawaited(() async {
+        try {
+          await old.pause();
+        } catch (_) {}
+        try {
+          await old.dispose();
+        } catch (_) {}
+      }());
+    }
+    if (notify && mounted) {
+      setState(() {});
+    }
+  }
+
+  void _scheduleInlineTrailer(FloxVodItem item) {
+    if (kIsWeb || !mounted) return;
+    if (_inlineTrailerTargetKey == item.id &&
+        (_inlineTrailerController != null || _trailerDwellTimer != null)) {
+      return;
+    }
+    _stopInlineTrailer(notify: false);
+    if (_zone != _BrowserZone.grid || item.tmdbId.trim().isEmpty) return;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+
+    final targetKey = item.id;
+    _inlineTrailerTargetKey = targetKey;
+    final token = _trailerRequestToken;
+    _trailerDwellTimer = Timer(_inlineTrailerDwell, () async {
+      if (!mounted || token != _trailerRequestToken || _zone != _BrowserZone.grid) {
+        return;
+      }
+      final ytId = await FloxTrailerService.instance
+          .resolveTrailerKey(mediaId: item.tmdbId, isTv: item.isSeries)
+          .timeout(const Duration(seconds: 3), onTimeout: () => null);
+      if (!mounted ||
+          token != _trailerRequestToken ||
+          ytId == null ||
+          ytId.isEmpty) {
+        return;
+      }
+      final streamUrl = await FloxTrailerService.instance.resolveDirectStreamUrl(
+        ytId,
+        timeout: const Duration(seconds: 4),
+        allowVideoOnly: true,
+      );
+      if (!mounted ||
+          token != _trailerRequestToken ||
+          streamUrl == null ||
+          streamUrl.isEmpty) {
+        return;
+      }
+      final uri = Uri.tryParse(streamUrl.trim());
+      if (uri == null ||
+          (uri.scheme != 'http' && uri.scheme != 'https') ||
+          uri.host.isEmpty) {
+        return;
+      }
+      VideoPlayerController? vc;
+      try {
+        vc = VideoPlayerController.networkUrl(
+          uri,
+          httpHeaders: const {
+            'User-Agent':
+                'Mozilla/5.0 (Linux; Android 11; AFTMM) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
+          },
+        );
+        await vc.initialize().timeout(const Duration(seconds: 6));
+        if (!mounted ||
+            token != _trailerRequestToken ||
+            _zone != _BrowserZone.grid) {
+          unawaited(vc.dispose());
+          return;
+        }
+        await vc.setLooping(true);
+        await vc.setVolume(0.0);
+        _inlineTrailerController = vc;
+        _inlineTrailerReady = true;
+        await vc.play();
+        if (mounted && token == _trailerRequestToken) {
+          setState(() {});
+        }
+      } catch (e) {
+        debugPrint('[VODTrailer] inline preview failed: $e');
+        if (vc != null) {
+          if (_inlineTrailerController == vc) {
+            _stopInlineTrailer(notify: false);
+          } else {
+            unawaited(vc.dispose());
+          }
+        }
+      }
+    });
+  }
+
   void _setFocusedItem(FloxVodItem? item) {
+    final prevId = _focusedItemKey;
     _focusedItem = item;
     _focusedItemKey = item?.id ?? '';
+    if (item == null || _zone != _BrowserZone.grid) {
+      _stopInlineTrailer(notify: false);
+    } else if (item.id != prevId) {
+      _scheduleInlineTrailer(item);
+    }
   }
 
   /// Categories shown as stacked horizontal poster rows on the right.
-  List<FloxGroupCount> get _carouselCategories {
+  List<_VodCategoryRef> get _carouselCategories {
     if (_selectedGroup == 'All') return _groups;
     if (_selectedGroup.startsWith('__GROUP__:')) {
       final key = _selectedGroup.substring('__GROUP__:'.length);
       return _groupChildrenMap[key] ?? const [];
     }
-    final exact = _groups.where((g) => g.name == _selectedGroup).toList();
-    if (exact.isNotEmpty) return exact;
-    return [FloxGroupCount(name: _selectedGroup, count: _itemCountByCategory[_selectedGroup] ?? 0)];
+    final exact = _findCategoryByKey(_selectedGroup);
+    if (exact != null) return [exact];
+    return const [];
   }
 
   bool get _isCarouselMode =>
@@ -757,10 +1033,11 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     return _carouselRowScrolls.putIfAbsent(rowIdx, ScrollController.new);
   }
 
-  String _rowCacheKey(FloxGroupCount cat) => '${_kind}::${_sortBy}::${cat.name}';
+  String _rowCacheKey(_VodCategoryRef cat) =>
+      '${cat.kind}::${_sortBy}::${cat.name}';
 
   void _scheduleCarouselLoad(
-    FloxGroupCount cat, {
+    _VodCategoryRef cat, {
     int? seq,
     bool force = false,
   }) {
@@ -798,26 +1075,25 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   }
 
   Future<void> _runCarouselFetch(
-    FloxGroupCount cat, {
+    _VodCategoryRef cat, {
     required String key,
     required int seq,
     required bool force,
   }) async {
     final db = FloxIptvDatabase.instance;
     final profile = _primeProfile;
-    final catId = _categoryIdByName[cat.name] ?? '';
 
     try {
       List<FloxVodItem> items = const [];
       int totalCount = 0;
       String? error;
 
-      if (profile != null && catId.isNotEmpty) {
+      if (profile != null && cat.id.isNotEmpty) {
         if (!force) {
           final cached = await db.getCachedVodCategoryItems(
             profile,
-            kind: _kind,
-            categoryId: catId,
+            kind: cat.kind,
+            categoryId: cat.id,
             categoryName: cat.name,
             sortBy: _sortBy,
             limit: 60,
@@ -830,8 +1106,8 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         if (items.isEmpty || force) {
           final lazy = await db.fetchVodCategoryItemsLazy(
             profile,
-            kind: _kind,
-            categoryId: catId,
+            kind: cat.kind,
+            categoryId: cat.id,
             categoryName: cat.name,
             force: force,
             sortBy: _sortBy,
@@ -843,7 +1119,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         }
       } else {
         final local = await db.queryVodItems(
-          kind: _kind,
+          kind: cat.kind,
           group: cat.name,
           sourceName: _activeSourceName,
           filterMode: 'all',
@@ -859,7 +1135,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       setState(() {
         _carouselItemsCache[key] = items;
         if (totalCount > 0) {
-          _itemCountByCategory[cat.name] = totalCount;
+          _itemCountByKey[cat.uniqueKey] = totalCount;
           _rebuildAccordionEntries();
         }
         if (items.isEmpty && error != null) {
@@ -873,7 +1149,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           final cats = _carouselCategories;
           if (_focusedCarouselRow >= 0 &&
               _focusedCarouselRow < cats.length &&
-              cats[_focusedCarouselRow].name == cat.name &&
+              cats[_focusedCarouselRow].uniqueKey == cat.uniqueKey &&
               items.isNotEmpty) {
             final safeCol = _focusedCarouselCol.clamp(0, items.length - 1);
             _setFocusedItem(items[safeCol]);
@@ -910,10 +1186,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     }
     final hCtrl = _carouselRowScrolls[rowIdx];
     if (hCtrl != null && hCtrl.hasClients) {
-      const cardExtent = 150.0;
       final pos = hCtrl.position;
-      final left = colIdx * cardExtent;
-      final right = left + cardExtent;
+      final left = colIdx * _carouselCardExtent;
+      final right = left + _carouselCardExtent;
       if (left < pos.pixels) {
         hCtrl.jumpTo(left.clamp(0.0, pos.maxScrollExtent));
       } else if (right > pos.pixels + pos.viewportDimension) {
@@ -922,6 +1197,31 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         );
       }
     }
+  }
+
+  List<FloxVodItem> _sortMergedVodItems(List<FloxVodItem> list) {
+    final copy = List<FloxVodItem>.of(list);
+    switch (_sortBy) {
+      case 'title_asc':
+        copy.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+        break;
+      case 'title_desc':
+        copy.sort((a, b) => b.name.toLowerCase().compareTo(a.name.toLowerCase()));
+        break;
+      case 'rating_desc':
+        copy.sort((a, b) {
+          final ra = double.tryParse(a.rating) ?? 0.0;
+          final rb = double.tryParse(b.rating) ?? 0.0;
+          return rb.compareTo(ra);
+        });
+        break;
+      case 'year_desc':
+        copy.sort((a, b) => b.releaseDate.compareTo(a.releaseDate));
+        break;
+      default:
+        break;
+    }
+    return copy;
   }
 
   Future<void> _reloadItems({bool resetOffset = true, int? seq}) async {
@@ -945,27 +1245,27 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       return;
     }
 
-    // If viewing a single category grid and it hasn't been lazily fetched yet, trigger it now.
     final profile = _primeProfile;
-    final catId = _categoryIdByName[_selectedGroup] ?? '';
+    final selectedCat = _findCategoryByKey(_selectedGroup);
+
+    // If viewing a single category grid and it hasn't been lazily fetched yet, trigger it now.
     if (profile != null &&
-        catId.isNotEmpty &&
-        !_selectedGroup.startsWith('__GROUP__:') &&
-        _selectedGroup != 'All' &&
+        selectedCat != null &&
+        selectedCat.id.isNotEmpty &&
         _filterMode == 'all' &&
         _searchQuery.isEmpty) {
       setState(() => _loading = true);
       final lazy = await FloxIptvDatabase.instance.fetchVodCategoryItemsLazy(
         profile,
-        kind: _kind,
-        categoryId: catId,
-        categoryName: _selectedGroup,
+        kind: selectedCat.kind,
+        categoryId: selectedCat.id,
+        categoryName: selectedCat.name,
         sortBy: _sortBy,
         limit: 250,
       );
       if (!mounted || targetSeq != _loadSeq) return;
       if (lazy.totalCount > 0) {
-        _itemCountByCategory[_selectedGroup] = lazy.totalCount;
+        _itemCountByKey[selectedCat.uniqueKey] = lazy.totalCount;
         _rebuildAccordionEntries();
       }
     }
@@ -975,16 +1275,15 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         _filterMode == 'all' &&
         _searchQuery.isEmpty) {
       final groupKey = _selectedGroup.substring('__GROUP__:'.length);
-      final children = _groupChildrenMap[groupKey] ?? const <FloxGroupCount>[];
+      final children = _groupChildrenMap[groupKey] ?? const <_VodCategoryRef>[];
       if (children.isNotEmpty) {
         setState(() => _loading = true);
         for (final child in children.take(6)) {
-          final childCatId = _categoryIdByName[child.name] ?? '';
-          if (childCatId.isNotEmpty) {
+          if (child.id.isNotEmpty) {
             await FloxIptvDatabase.instance.fetchVodCategoryItemsLazy(
               profile,
-              kind: _kind,
-              categoryId: childCatId,
+              kind: child.kind,
+              categoryId: child.id,
               categoryName: child.name,
               sortBy: _sortBy,
               limit: 120,
@@ -995,37 +1294,95 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       }
     }
 
-    final queryGroup = _selectedGroup.startsWith('__GROUP__:')
-        ? '__PREFIX__:${_selectedGroup.substring('__GROUP__:'.length)}'
-        : _selectedGroup;
+    final db = FloxIptvDatabase.instance;
+    final queryGroup = selectedCat != null
+        ? selectedCat.name
+        : (_selectedGroup.startsWith('__GROUP__:')
+            ? '__PREFIX__:${_selectedGroup.substring('__GROUP__:'.length)}'
+            : _selectedGroup);
 
-    final res = await FloxIptvDatabase.instance.queryVodItems(
-      kind: _kind,
-      group: queryGroup,
-      sourceName: _activeSourceName,
-      filterMode: _filterMode,
-      sortBy: _sortBy,
-      genre: _selectedGenre,
-      year: _selectedYear,
-      minRating: _minRating,
-      language: _selectedLanguage,
-      search: _searchQuery,
-      limit: 120,
-      offset: 0,
-    );
+    List<FloxVodItem> filteredItems;
+    int filteredTotal;
+
+    if (selectedCat != null) {
+      final res = await db.queryVodItems(
+        kind: selectedCat.kind,
+        group: selectedCat.name,
+        sourceName: _activeSourceName,
+        filterMode: _filterMode,
+        sortBy: _sortBy,
+        genre: _selectedGenre,
+        year: _selectedYear,
+        minRating: _minRating,
+        language: _selectedLanguage,
+        search: _searchQuery,
+        limit: 120,
+        offset: 0,
+      );
+      filteredItems = res.items;
+      filteredTotal = res.total;
+    } else if (_kind == 'all') {
+      final both = await Future.wait([
+        db.queryVodItems(
+          kind: 'movie',
+          group: queryGroup,
+          sourceName: _activeSourceName,
+          filterMode: _filterMode,
+          sortBy: _sortBy,
+          genre: _selectedGenre,
+          year: _selectedYear,
+          minRating: _minRating,
+          language: _selectedLanguage,
+          search: _searchQuery,
+          limit: 120,
+          offset: 0,
+        ),
+        db.queryVodItems(
+          kind: 'series',
+          group: queryGroup,
+          sourceName: _activeSourceName,
+          filterMode: _filterMode,
+          sortBy: _sortBy,
+          genre: _selectedGenre,
+          year: _selectedYear,
+          minRating: _minRating,
+          language: _selectedLanguage,
+          search: _searchQuery,
+          limit: 120,
+          offset: 0,
+        ),
+      ]);
+      filteredItems = _sortMergedVodItems([...both[0].items, ...both[1].items]);
+      filteredTotal = both[0].total + both[1].total;
+    } else {
+      final res = await db.queryVodItems(
+        kind: _kind,
+        group: queryGroup,
+        sourceName: _activeSourceName,
+        filterMode: _filterMode,
+        sortBy: _sortBy,
+        genre: _selectedGenre,
+        year: _selectedYear,
+        minRating: _minRating,
+        language: _selectedLanguage,
+        search: _searchQuery,
+        limit: 120,
+        offset: 0,
+      );
+      filteredItems = res.items;
+      filteredTotal = res.total;
+    }
     if (!mounted || targetSeq != _loadSeq) return;
 
     // When a parent language group is selected with a filter active, narrow client-side
-    // to that language bucket's categories so results strictly match the accordion selection.
-    List<FloxVodItem> filteredItems = res.items;
-    int filteredTotal = res.total;
+    // to that language bucket's (kind, categoryName) pairs so results strictly match.
     if (_selectedGroup.startsWith('__GROUP__:')) {
       final parentKey = _selectedGroup.substring('__GROUP__:'.length);
-      final allowed = (_groupChildrenMap[parentKey] ?? const [])
-          .map((c) => c.name.toLowerCase())
+      final allowed = (_groupChildrenMap[parentKey] ?? const <_VodCategoryRef>[])
+          .map((c) => '${c.kind}::${c.name.toLowerCase()}')
           .toSet();
-      filteredItems = res.items
-          .where((it) => allowed.contains(it.group.toLowerCase()))
+      filteredItems = filteredItems
+          .where((it) => allowed.contains('${it.kind}::${it.group.toLowerCase()}'))
           .toList();
       filteredTotal = filteredItems.length;
     }
@@ -1056,11 +1413,13 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   Future<void> _loadMore() async {
     if (_loadingMore || _items.length >= _totalCount) return;
     if (_selectedGroup.startsWith('__GROUP__:')) return;
+    final selectedCat = _findCategoryByKey(_selectedGroup);
+    if (selectedCat == null && _kind == 'all') return;
     final seq = _loadSeq;
     setState(() => _loadingMore = true);
     final res = await FloxIptvDatabase.instance.queryVodItems(
-      kind: _kind,
-      group: _selectedGroup,
+      kind: selectedCat?.kind ?? _kind,
+      group: selectedCat?.name ?? _selectedGroup,
       sourceName: _activeSourceName,
       filterMode: _filterMode,
       sortBy: _sortBy,
@@ -1081,26 +1440,45 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   }
 
   Future<void> _switchKind(String nextKind) async {
-    final normalized = nextKind == 'series' ? 'series' : 'movie';
+    final normalized = nextKind == 'series'
+        ? 'series'
+        : (nextKind == 'movie' ? 'movie' : 'all');
     if (_kind == normalized) return;
+    debugPrint('[VODHub] switchKind $_kind -> $normalized');
+    _stopInlineTrailer(notify: false);
+    final includeAdultLocked = !ParentalControlService.instance.isKidProfile;
     setState(() {
       _kind = normalized;
-      _focusedModeIndex = normalized == 'series' ? 1 : 0;
+      _focusedModeIndex = _modeIndexForKind(normalized);
       _filterMode = 'all';
       _selectedGroup = 'All';
       _expandGridView = false;
       _expandedGroups.clear();
-      _carouselItemsCache.clear();
-      _carouselFailed.clear();
-      _carouselErrors.clear();
       _selectedSidebarIndex = 0;
       _focusedSidebarIndex = 0;
       _focusedCarouselRow = 0;
       _focusedCarouselCol = 0;
       _focusedGridIndex = 0;
       _setFocusedItem(null);
+      _groups = _visibleCategoriesForKind(
+        _allCategories,
+        _kind,
+        includeAdultLocked: includeAdultLocked,
+      );
+      _rebuildAccordionEntries();
+      _statusText = _primeProfile != null
+          ? '${_primeProfile!.name} • ${_groups.length} categories'
+          : _statusText;
     });
-    await _loadInitial();
+    if (_allCategories.isEmpty) {
+      await _loadInitial(forceCategoryRefresh: true);
+      return;
+    }
+    if (_isCarouselMode) {
+      _primeVisibleCarouselRows(seq: _loadSeq);
+    } else {
+      await _reloadItems(resetOffset: true);
+    }
   }
 
   Future<void> _refreshPrimeReserveCatalog() async {
@@ -1303,7 +1681,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     final pos = _gridScroll.position;
     final gridWidth = math.max(100.0, _gridViewportWidth - 36.0);
     final cardWidth = (gridWidth - (14.0 * (_gridColumns - 1))) / _gridColumns;
-    final cardHeight = cardWidth / 0.67;
+    final cardHeight = cardWidth / (16 / 9);
     final rowExtent = cardHeight + 14.0;
     final row = index ~/ _gridColumns;
     final rowTop = 10.0 + row * rowExtent;
@@ -1398,6 +1776,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     int? colIndex,
     int? gridIndex,
   }) {
+    _stopInlineTrailer(notify: false);
     setState(() {
       _zone = _BrowserZone.grid;
       if (rowIndex != null) _focusedCarouselRow = rowIndex;
@@ -1440,6 +1819,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       return;
     }
     if (_zone == _BrowserZone.grid) {
+      _stopInlineTrailer(notify: false);
       setState(() {
         _zone = _BrowserZone.sidebar;
         _focusedSidebarIndex =
@@ -1706,7 +2086,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           if (_focusedSidebarIndex <= 0) {
             setState(() {
               _zone = _BrowserZone.modeToggle;
-              _focusedModeIndex = _kind == 'series' ? 1 : 0;
+              _focusedModeIndex = _modeIndexForKind(_kind);
             });
           } else {
             final next = _focusedSidebarIndex - 1;
@@ -1754,7 +2134,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           } else {
             setState(() {
               _zone = _BrowserZone.modeToggle;
-              _focusedModeIndex = _kind == 'series' ? 1 : 0;
+              _focusedModeIndex = _modeIndexForKind(_kind);
             });
           }
           return KeyEventResult.handled;
@@ -1782,8 +2162,8 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           return KeyEventResult.handled;
         }
         if (isArrowRight) {
-          if (_focusedModeIndex == 0) {
-            setState(() => _focusedModeIndex = 1);
+          if (_focusedModeIndex < 2) {
+            setState(() => _focusedModeIndex++);
           } else {
             setState(() {
               _zone = _BrowserZone.filters;
@@ -1805,7 +2185,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           return KeyEventResult.handled;
         }
         if (isSelect && event is KeyDownEvent) {
-          unawaited(_switchKind(_focusedModeIndex == 1 ? 'series' : 'movie'));
+          final targetKind = _focusedModeIndex == 1
+              ? 'movie'
+              : (_focusedModeIndex == 2 ? 'series' : 'all');
+          unawaited(_switchKind(targetKind));
           return KeyEventResult.handled;
         }
         return KeyEventResult.handled;
@@ -1817,7 +2200,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           } else {
             setState(() {
               _zone = _BrowserZone.modeToggle;
-              _focusedModeIndex = 1;
+              _focusedModeIndex = 2;
             });
           }
           return KeyEventResult.handled;
@@ -1861,6 +2244,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
 
           if (isArrowLeft) {
             if (col == 0) {
+              _stopInlineTrailer(notify: false);
               final targetSide = _selectedSidebarIndex
                   .clamp(0, math.max<int>(0, _sidebarCount - 1))
                   .toInt();
@@ -1907,9 +2291,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
               });
               _scrollCarouselTo(nextRow, nextCol);
             } else {
+              _stopInlineTrailer(notify: false);
               setState(() {
                 _zone = _BrowserZone.modeToggle;
-                _focusedModeIndex = _kind == 'series' ? 1 : 0;
+                _focusedModeIndex = _modeIndexForKind(_kind);
               });
             }
             return KeyEventResult.handled;
@@ -1964,6 +2349,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         final col = idx % _gridColumns;
         if (isArrowLeft) {
           if (col == 0) {
+            _stopInlineTrailer(notify: false);
             final targetSide = _selectedSidebarIndex
                 .clamp(0, math.max<int>(0, _sidebarCount - 1))
                 .toInt();
@@ -2002,9 +2388,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
             });
             _scrollGridTo(next);
           } else {
+            _stopInlineTrailer(notify: false);
             setState(() {
               _zone = _BrowserZone.modeToggle;
-              _focusedModeIndex = _kind == 'series' ? 1 : 0;
+              _focusedModeIndex = _modeIndexForKind(_kind);
             });
           }
           return KeyEventResult.handled;
@@ -2176,7 +2563,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      _kind == 'series' ? 'VOD • SERIES' : 'VOD • MOVIES',
+                      _kind == 'series'
+                          ? 'VOD • SERIES'
+                          : (_kind == 'movie' ? 'VOD • MOVIES' : 'VOD • ALL'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -2239,9 +2628,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                             entry: entry,
                             selected: isSelected,
                             focused: isFocused,
-                            isLoading: _carouselLoading.contains(
-                              '${_kind}::${_sortBy}::${entry.groupQuery}',
-                            ),
+                            isLoading: entry.isChild &&
+                                _carouselLoading.contains(
+                                  '${entry.kind}::${_sortBy}::${entry.label}',
+                                ),
                             onTap: () {
                               setState(() {
                                 _zone = _BrowserZone.sidebar;
@@ -2334,17 +2724,25 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              // Compact Movies | Series segmented toggle pill
+              // Compact All | Movies | Series segmented toggle pill
               _VodModeTogglePill(
                 kind: _kind,
                 moviesCount: _cachedMovieCount,
                 seriesCount: _cachedSeriesCount,
                 zoneFocused: !_isEditingSearch && _zone == _BrowserZone.modeToggle,
                 focusedIndex: _focusedModeIndex,
-                onSelectMovies: () {
+                onSelectAll: () {
                   setState(() {
                     _zone = _BrowserZone.modeToggle;
                     _focusedModeIndex = 0;
+                  });
+                  unawaited(_switchKind('all'));
+                  _requestRootFocus();
+                },
+                onSelectMovies: () {
+                  setState(() {
+                    _zone = _BrowserZone.modeToggle;
+                    _focusedModeIndex = 1;
                   });
                   unawaited(_switchKind('movie'));
                   _requestRootFocus();
@@ -2352,7 +2750,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                 onSelectSeries: () {
                   setState(() {
                     _zone = _BrowserZone.modeToggle;
-                    _focusedModeIndex = 1;
+                    _focusedModeIndex = 2;
                   });
                   unawaited(_switchKind('series'));
                   _requestRootFocus();
@@ -2591,10 +2989,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         _gridViewportWidth = constraints.maxWidth;
         return GridView.builder(
           controller: _gridScroll,
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 26),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: _gridColumns,
-            childAspectRatio: 0.67,
+            childAspectRatio: 16 / 9,
             crossAxisSpacing: 14,
             mainAxisSpacing: 14,
           ),
@@ -2608,6 +3006,11 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
               item: item,
               isFavorite: _favoriteIds.contains(item.id),
               focused: isFocused,
+              inlineTrailerController: isFocused &&
+                      _inlineTrailerReady &&
+                      _inlineTrailerTargetKey == item.id
+                  ? _inlineTrailerController
+                  : null,
               onTap: () => _openItemDetails(item, gridIndex: idx),
               onLongPress: () {
                 setState(() {
@@ -2624,7 +3027,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     );
   }
 
-  /// Stacked horizontal poster rows for the selected group or sub-category.
+  /// Stacked horizontal 16:9 poster rows for the selected group or sub-category.
   Widget _buildCarouselPane() {
     final cats = _carouselCategories;
     if (cats.isEmpty) return _buildEmptyState();
@@ -2639,7 +3042,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         final rowItems = _carouselItemsCache[cacheKey];
         final isRowLoading = _carouselLoading.contains(cacheKey);
         final rowError = _carouselErrors[cacheKey];
-        final displayCount = _itemCountByCategory[cat.name] ?? cat.count;
+        final displayCount = _itemCountByKey[cat.uniqueKey] ?? cat.count;
 
         if (rowItems == null &&
             !isRowLoading &&
@@ -2661,7 +3064,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.only(bottom: 6),
                 child: Row(
                   children: [
                     Container(
@@ -2675,7 +3078,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                         borderRadius: BorderRadius.circular(2),
                       ),
                     ),
-                    Expanded(
+                    Flexible(
                       child: Text(
                         cat.name,
                         maxLines: 1,
@@ -2688,6 +3091,33 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                         ),
                       ),
                     ),
+                    if (cat.isSeries) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _accentPink.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(5),
+                          border: Border.all(
+                            color: _accentPink.withValues(alpha: 0.55),
+                            width: 0.8,
+                          ),
+                        ),
+                        child: const Text(
+                          'SERIES',
+                          style: TextStyle(
+                            color: Color(0xFFFF8AB4),
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.6,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const Spacer(),
                     if (displayCount > 0) ...[
                       const SizedBox(width: 8),
                       Container(
@@ -2714,7 +3144,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                     GestureDetector(
                       onTap: () {
                         setState(() {
-                          _selectedGroup = cat.name;
+                          _selectedGroup = cat.uniqueKey;
                           _expandGridView = true;
                           _filterMode = 'all';
                           _focusedGridIndex = 0;
@@ -2794,6 +3224,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                         : ListView.builder(
                             controller: hCtrl,
                             scrollDirection: Axis.horizontal,
+                            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
                             itemCount: rowItems.length,
                             itemBuilder: (context, colIdx) {
                               final item = rowItems[colIdx];
@@ -2802,34 +3233,42 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                                   _focusedCarouselRow == rowIdx &&
                                   _focusedCarouselCol == colIdx;
                               return Padding(
-                                padding: const EdgeInsets.only(right: 12),
-                                child: SizedBox(
-                                  width: 138,
-                                  child: _BrowserPosterCard(
-                                    item: item,
-                                    isFavorite: _favoriteIds.contains(item.id),
-                                    focused: isFocused,
-                                    onTap: () => _openItemDetails(
-                                      item,
-                                      rowIndex: rowIdx,
-                                      colIndex: colIdx,
+                                padding: const EdgeInsets.only(right: _carouselCardGap),
+                                child: Center(
+                                  child: SizedBox(
+                                    width: _carouselCardWidth,
+                                    height: _carouselCardHeight,
+                                    child: _BrowserPosterCard(
+                                      item: item,
+                                      isFavorite: _favoriteIds.contains(item.id),
+                                      focused: isFocused,
+                                      inlineTrailerController: isFocused &&
+                                              _inlineTrailerReady &&
+                                              _inlineTrailerTargetKey == item.id
+                                          ? _inlineTrailerController
+                                          : null,
+                                      onTap: () => _openItemDetails(
+                                        item,
+                                        rowIndex: rowIdx,
+                                        colIndex: colIdx,
+                                      ),
+                                      onLongPress: () {
+                                        setState(() {
+                                          _zone = _BrowserZone.grid;
+                                          _focusedCarouselRow = rowIdx;
+                                          _focusedCarouselCol = colIdx;
+                                          _setFocusedItem(item);
+                                        });
+                                        unawaited(_showItemActionMenu(item));
+                                      },
                                     ),
-                                    onLongPress: () {
-                                      setState(() {
-                                        _zone = _BrowserZone.grid;
-                                        _focusedCarouselRow = rowIdx;
-                                        _focusedCarouselCol = colIdx;
-                                        _setFocusedItem(item);
-                                      });
-                                      unawaited(_showItemActionMenu(item));
-                                    },
                                   ),
                                 ),
                               );
                             },
                           ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
             ],
           ),
         );
@@ -2989,6 +3428,7 @@ class _VodModeTogglePill extends StatelessWidget {
   final int seriesCount;
   final bool zoneFocused;
   final int focusedIndex;
+  final VoidCallback onSelectAll;
   final VoidCallback onSelectMovies;
   final VoidCallback onSelectSeries;
 
@@ -2998,6 +3438,7 @@ class _VodModeTogglePill extends StatelessWidget {
     required this.seriesCount,
     required this.zoneFocused,
     required this.focusedIndex,
+    required this.onSelectAll,
     required this.onSelectMovies,
     required this.onSelectSeries,
   });
@@ -3061,7 +3502,9 @@ class _VodModeTogglePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isMovies = kind != 'series';
+    final isAll = kind == 'all';
+    final isMovies = kind == 'movie';
+    final isSeries = kind == 'series';
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
@@ -3076,18 +3519,26 @@ class _VodModeTogglePill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           _segment(
+            label: 'All',
+            icon: Icons.apps_rounded,
+            selected: isAll,
+            focused: zoneFocused && focusedIndex == 0,
+            onTap: onSelectAll,
+          ),
+          const SizedBox(width: 2),
+          _segment(
             label: moviesCount > 0 ? 'Movies ($moviesCount)' : 'Movies',
             icon: Icons.movie_outlined,
             selected: isMovies,
-            focused: zoneFocused && focusedIndex == 0,
+            focused: zoneFocused && focusedIndex == 1,
             onTap: onSelectMovies,
           ),
           const SizedBox(width: 2),
           _segment(
             label: seriesCount > 0 ? 'Series ($seriesCount)' : 'Series',
             icon: Icons.tv_rounded,
-            selected: !isMovies,
-            focused: zoneFocused && focusedIndex == 1,
+            selected: isSeries,
+            focused: zoneFocused && focusedIndex == 2,
             onTap: onSelectSeries,
           ),
         ],
@@ -3186,18 +3637,20 @@ class _VodAccordionEntry {
   final String label;
   final String groupQuery;
   final int badgeCount;
+  final String kind; // '' | 'movie' | 'series'
   final bool isAll;
   final bool isAdult;
   final bool isParentGroup;
   final bool isExpanded;
   final bool isChild;
   final String parentKey;
-  final List<FloxGroupCount> subCategories;
+  final List<_VodCategoryRef> subCategories;
 
   const _VodAccordionEntry({
     required this.label,
     required this.groupQuery,
     required this.badgeCount,
+    this.kind = '',
     this.isAll = false,
     this.isAdult = false,
     this.isParentGroup = false,
@@ -3263,6 +3716,32 @@ class _AccordionCategoryRow extends StatelessWidget {
             ),
           ),
         ),
+        if (entry.isChild && entry.kind == 'series')
+          Container(
+            margin: const EdgeInsets.only(right: 5),
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+            decoration: BoxDecoration(
+              color: focused
+                  ? kFloxTvInvertedText.withValues(alpha: 0.16)
+                  : const Color(0x28FF4D8D),
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(
+                color: focused
+                    ? kFloxTvInvertedText.withValues(alpha: 0.3)
+                    : const Color(0x88FF4D8D),
+                width: 0.7,
+              ),
+            ),
+            child: Text(
+              'SERIES',
+              style: TextStyle(
+                color: focused ? kFloxTvInvertedText : const Color(0xFFFF8AB4),
+                fontSize: 8.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.4,
+              ),
+            ),
+          ),
         if (entry.isAdult && !ParentalControlService.instance.isAdultUnlocked) ...[
           Padding(
             padding: const EdgeInsets.only(right: 5),
@@ -3374,6 +3853,7 @@ class _BrowserPosterCard extends StatelessWidget {
   final FloxVodItem item;
   final bool isFavorite;
   final bool focused;
+  final VideoPlayerController? inlineTrailerController;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
 
@@ -3381,13 +3861,35 @@ class _BrowserPosterCard extends StatelessWidget {
     required this.item,
     required this.isFavorite,
     required this.focused,
+    this.inlineTrailerController,
     required this.onTap,
     required this.onLongPress,
   });
 
+  String _extractYear(String raw) {
+    final m = RegExp(r'\b(19|20)\d{2}\b').firstMatch(raw);
+    return m?.group(0) ?? '';
+  }
+
+  String _formatRatingBadge(String raw) {
+    final cleaned = raw.trim();
+    if (cleaned.isEmpty) return 'NR';
+    final parsed = double.tryParse(cleaned);
+    if (parsed == null || parsed <= 0) return 'NR';
+    return '★ ${parsed.toStringAsFixed(1)}';
+  }
+
   @override
   Widget build(BuildContext context) {
     const cyan = kFloxTvAccent;
+    final hasBackdrop = item.backdropUrl.trim().isNotEmpty;
+    final primaryUrl = hasBackdrop ? item.backdropUrl : item.posterUrl;
+    final yearText = _extractYear(item.releaseDate);
+    final ratingLabel = _formatRatingBadge(item.rating);
+    final trailerReady = inlineTrailerController != null &&
+        inlineTrailerController!.value.isInitialized;
+    final trailerSize = trailerReady ? inlineTrailerController!.value.size : Size.zero;
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -3397,10 +3899,10 @@ class _BrowserPosterCard extends StatelessWidget {
         duration: const Duration(milliseconds: 110),
         child: Container(
           decoration: BoxDecoration(
-            color: const Color(0xFF131B2E),
-            borderRadius: BorderRadius.circular(10),
+            color: const Color(0xFF121826),
+            borderRadius: BorderRadius.circular(15),
             border: Border.all(
-              color: focused ? cyan : Colors.white.withValues(alpha: 0.1),
+              color: focused ? cyan : Colors.white.withValues(alpha: 0.12),
               width: focused ? 3.5 : 1.0,
             ),
             boxShadow: focused
@@ -3408,33 +3910,123 @@ class _BrowserPosterCard extends StatelessWidget {
                     BoxShadow(
                       color: Color(0x8C00D4FF),
                       blurRadius: 16,
-                      spreadRadius: 2,
+                      spreadRadius: 1,
                     ),
                   ]
                 : const [],
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(7),
+            borderRadius: BorderRadius.circular(12),
             child: Stack(
               fit: StackFit.expand,
               children: [
                 FloxPosterArtwork(
-                  primaryUrl: item.posterUrl,
+                  primaryUrl: primaryUrl,
+                  secondaryUrl: item.posterUrl,
                   title: item.name,
-                  cacheWidth: 320,
+                  fit: BoxFit.cover,
+                  alignment: const Alignment(0.0, -0.2),
+                  isBackdrop: hasBackdrop,
+                  cacheWidth: 560,
                   showTitleInFallback: false,
                 ),
+                if (trailerReady && trailerSize.width > 0 && trailerSize.height > 0)
+                  Positioned.fill(
+                    child: FittedBox(
+                      fit: BoxFit.cover,
+                      alignment: const Alignment(0.0, -0.2),
+                      child: SizedBox(
+                        width: trailerSize.width,
+                        height: trailerSize.height,
+                        child: VideoPlayer(inlineTrailerController!),
+                      ),
+                    ),
+                  ),
                 Positioned(
-                  top: 6,
-                  left: 6,
-                  child: FloxScoreBadge(scoreText: item.rating),
-                ),
-                Positioned(
-                  top: 6,
-                  right: 6,
+                  top: 8,
+                  left: 8,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.72),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: ratingLabel == 'NR'
+                                ? Colors.white24
+                                : cyan.withValues(alpha: 0.55),
+                            width: 0.8,
+                          ),
+                        ),
+                        child: Text(
+                          ratingLabel,
+                          style: TextStyle(
+                            color: ratingLabel == 'NR' ? Colors.white70 : cyan,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      if (item.isSeries) ...[
+                        const SizedBox(width: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xCC3B0F26),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: const Color(0xBBFF4D8D),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: const Text(
+                            'SERIES',
+                            style: TextStyle(
+                              color: Color(0xFFFFA3C6),
+                              fontSize: 9,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (trailerReady)
+                        Container(
+                          margin: const EdgeInsets.only(right: 4),
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.72),
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(color: cyan.withValues(alpha: 0.5), width: 0.7),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.volume_off_rounded, size: 10, color: cyan),
+                              SizedBox(width: 2),
+                              Text(
+                                'PREVIEW',
+                                style: TextStyle(
+                                  color: cyan,
+                                  fontSize: 8.5,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.4,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       FloxPosterMaturityOverlay(
                         mediaId: item.tmdbId,
                         isTv: item.kind == 'series',
@@ -3455,26 +4047,45 @@ class _BrowserPosterCard extends StatelessWidget {
                   right: 0,
                   bottom: 0,
                   child: Container(
-                    padding: const EdgeInsets.fromLTRB(8, 18, 8, 7),
+                    padding: const EdgeInsets.fromLTRB(10, 26, 10, 8),
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         colors: [
                           Colors.transparent,
-                          Colors.black.withValues(alpha: 0.9),
+                          Colors.black.withValues(alpha: 0.55),
+                          Colors.black.withValues(alpha: 0.92),
                         ],
+                        stops: const [0.0, 0.48, 1.0],
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                       ),
                     ),
-                    child: Text(
-                      item.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            item.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        if (yearText.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            yearText,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.72),
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 ),

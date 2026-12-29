@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.95",
-  "build_number": "228",
-  "buildNumber": 228,
+  "version": "1.7.96",
+  "build_number": "229",
+  "buildNumber": 229,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.95+228/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.96+229/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.95+228: Hotfix confirming zero 50-category cap in Dart VOD pipeline, bumping VOD category cache schema to v2 to force fresh server fetch on next open, and adding redacted RAW_VOD_CATS_LEN, raw category ID/name, drop-count, and Other-group diagnostic logging."
+  "notes": "v1.7.96+229: Merged Movies and Series categories into unified language groups (All | Movies | Series toggle defaulting to All), added SOUTH INDIAN, MULTI-LANG, FRENCH, and SPANISH groups with SERIES badges, and standardized VOD Hub poster cards to 16:9 widescreen with muted inline trailer preview."
 }

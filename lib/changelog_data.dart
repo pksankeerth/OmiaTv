@@ -13,6 +13,17 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.96',
+      title: 'Unified VOD Language Groups (Movies + Series) & 16:9 Widescreen Cards',
+      changes: [
+        'Merged both Movies (get_vod_categories) and Series (get_series_categories) into unified language/region groups in the VOD Hub accordion with an All | Movies | Series top toggle defaulting to All',
+        'Organized verified provider categories into clean SOUTH INDIAN, MULTI-LANG, FRENCH, and SPANISH groups alongside ENGLISH, HINDI, MALAYALAM, TAMIL, TELUGU, PUNJABI, BENGALI, MARATHI, GUJARATI, KANNADA, URDU, SINHALA, and Other',
+        'Added subtle SERIES badges on series subcategories, row headers, and cards while routing lazy fetches and details cleanly to get_series / get_series_info vs get_vod_streams / get_vod_info',
+        'Standardized VOD Hub poster cards in both rows and expanded grids to 16:9 widescreen landscape (300×169 in rows, 3-column 16:9 grid) with rounded borders, top-biased BoxFit.cover alignment, bottom scrim, single-line title, year, NR / ★ X.X rating badge, #00D4FF cyan focus border, and 1.5s dwell muted inline trailer preview',
+        'Logged RAW_VOD_CATS_LEN, RAW_SERIES_CATS_LEN, and merged per-language Movie/Series counts in debug output',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.95',
       title: 'Hotfix: VOD Category Cap Diagnostics & Stale Cache Bust',
       changes: [

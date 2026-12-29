@@ -956,7 +956,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
       case FloxSubmenuTarget.iptvMultiView:
         final Widget routeScreen = switch (target) {
           FloxSubmenuTarget.iptvVod =>
-            const FloxVodScreen(initialKind: 'movie'),
+            const FloxVodScreen(initialKind: 'all'),
           FloxSubmenuTarget.iptvCatchup => const FloxCatchUpScreen(),
           _ => const FloxMultiviewScreen(sourceLabel: 'OmiaTV LIVE'),
         };
@@ -1023,7 +1023,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
       case OmiaGuideAction.openMovies:
         Navigator.of(context).push(
           MaterialPageRoute(
-            builder: (_) => const FloxVodScreen(initialKind: 'movie'),
+            builder: (_) => const FloxVodScreen(initialKind: 'all'),
           ),
         );
       case OmiaGuideAction.openPlaylists:
