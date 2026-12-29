@@ -6500,7 +6500,6 @@ class _FloatingPillButton extends StatefulWidget {
   final IconData? trailingIcon;
   final String tooltip;
   final bool alwaysShowLabel;
-  final bool showUpdateBadge;
   final bool isHighlighted;
   final VoidCallback onTap;
   final VoidCallback? onMoveLeft;
@@ -6513,7 +6512,6 @@ class _FloatingPillButton extends StatefulWidget {
     this.trailingIcon,
     required this.tooltip,
     this.alwaysShowLabel = false,
-    this.showUpdateBadge = false,
     this.isHighlighted = false,
     required this.onTap,
     this.onMoveLeft,
@@ -6623,17 +6621,6 @@ class _FloatingPillButtonState extends State<_FloatingPillButton> {
                       widget.trailingIcon,
                       size: 15,
                       color: isFocused ? kFloxTvAccent : Colors.white54,
-                    ),
-                  ],
-                  if (widget.showUpdateBadge) ...[
-                    const SizedBox(width: 6),
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF34D399),
-                        shape: BoxShape.circle,
-                      ),
                     ),
                   ],
                 ],

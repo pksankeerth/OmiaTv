@@ -16,7 +16,6 @@ import 'iptv_service.dart';
 import 'playback_provider_service.dart';
 import 'profile_storage.dart';
 import 'services/content_rating_service.dart';
-import 'services/flox_nav_shell.dart';
 import 'services/parental_control_service.dart';
 import 'services/playback_context_store.dart';
 import 'services/trailer_service.dart';

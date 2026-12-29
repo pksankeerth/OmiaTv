@@ -13,6 +13,13 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.92',
+      title: 'Fix CI Release Build Analyzer Warnings',
+      changes: [
+        'Removed unused imports in Details and Sports Match Detail screens and unused showUpdateBadge parameter in Home',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.91',
       title: 'Consolidated Top Bar, Universal Back+Home Header, Search & Hindi VOD',
       changes: [
