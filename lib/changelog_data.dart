@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.98',
+      title: 'Smart Hindi & English Sub-Buckets in VOD Hub',
+      changes: [
+        'Added client-side virtual smart sub-buckets under HINDI (All Hindi, Latest / Upcoming, 4K / UHD, Classics / Old Collection, Web Series & Serials) and ENGLISH (All English, Latest / Upcoming, 4K / UHD, Classics / Old Collection, Series) derived strictly from already-cached PrimeReserve streams with zero extra API calls',
+        'Hidden empty smart sub-buckets automatically so users never open an empty folder, while preserving raw provider categories underneath and exact get_vod_info / get_series_info detail routing per item',
+        'Preserved D-pad sidebar focus/selection across live smart-bucket hydration and verified VOD 16:9 single NR badge, blurred-backdrop portrait framing, and VOD All-tab header label',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.97',
       title: 'Polish VOD 16:9 Cards & Unified Header Label',
       changes: [

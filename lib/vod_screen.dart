@@ -60,6 +60,24 @@ class _VodCategoryRef {
   bool get isSeries => kind == 'series';
 }
 
+class _SmartVodBucket {
+  final String key; // '__SMART__:<PARENT>::<bucketId>'
+  final String parentKey; // 'HINDI' | 'ENGLISH'
+  final String bucketId; // 'all' | 'latest' | '4k' | 'classics' | 'series'
+  final String label;
+  final List<FloxVodItem> items;
+  final bool isSeriesBucket;
+
+  const _SmartVodBucket({
+    required this.key,
+    required this.parentKey,
+    required this.bucketId,
+    required this.label,
+    required this.items,
+    this.isSeriesBucket = false,
+  });
+}
+
 class _FloxVodScreenState extends State<FloxVodScreen> {
   static const Color _accentCyan = kFloxTvAccent;
   static const Color _accentPink = Color(0xFFFF4D8D);
@@ -98,6 +116,16 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     'SPANISH',
     'Other',
   ];
+
+  static const List<String> _smartBucketParentGroups = ['HINDI', 'ENGLISH'];
+  static final RegExp _smart4kRegex = RegExp(
+    r'(?<![a-z0-9])(?:4k|uhd|2160p?)(?![a-z0-9])',
+    caseSensitive: false,
+  );
+  static final RegExp _smartYearInDateRegex = RegExp(r'\b(19\d{2}|20\d{2})\b');
+  static final RegExp _smartYearInNameRegex = RegExp(
+    r'[\(\[\s\-](19\d{2}|20[0-2]\d)(?:[\)\]\s\-]|$)',
+  );
 
   static const List<({String id, String label})> _sortOptions = [
     (id: 'recent', label: 'Recently added'),
@@ -197,6 +225,12 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   List<_VodAccordionEntry> _accordionEntries = const [];
   final Set<String> _expandedGroups = <String>{};
   final Map<String, List<_VodCategoryRef>> _groupChildrenMap = {};
+
+  // Client-side smart sub-buckets derived strictly from cached/fetched PrimeReserve items.
+  final Map<String, Map<String, FloxVodItem>> _smartSourceItemsByGroup = {};
+  final Map<String, List<_SmartVodBucket>> _smartBucketsByGroup = {};
+  final Map<String, _SmartVodBucket> _smartBucketByKey = {};
+  int _smartHydrateSeq = 0;
 
   List<FloxVodItem> _items = const [];
   int _totalCount = 0;
@@ -497,7 +531,274 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     return null;
   }
 
+  static int? _extractSmartYear(FloxVodItem item) {
+    final fromDate = _smartYearInDateRegex.firstMatch(item.releaseDate);
+    if (fromDate != null) {
+      return int.tryParse(fromDate.group(1)!);
+    }
+    final fromName = _smartYearInNameRegex.firstMatch(item.name);
+    if (fromName != null) {
+      return int.tryParse(fromName.group(1)!);
+    }
+    return null;
+  }
+
+  static bool _isSmart4kItem(FloxVodItem item) =>
+      _smart4kRegex.hasMatch(item.name);
+
+  static bool _isHindiSeriesItem(FloxVodItem item) {
+    if (item.isSeries) return true;
+    final grp = item.group.toUpperCase();
+    return grp.contains('SRS | INDIAN') || grp.contains('SRS|INDIAN');
+  }
+
+  bool _ingestSmartSourceItems(String parentKey, Iterable<FloxVodItem> items) {
+    if (!_smartBucketParentGroups.contains(parentKey)) return false;
+    final target = _smartSourceItemsByGroup.putIfAbsent(
+      parentKey,
+      () => <String, FloxVodItem>{},
+    );
+    var changed = false;
+    for (final it in items) {
+      final k = '${it.kind}::${it.id}';
+      final prev = target[k];
+      if (prev == null) {
+        target[k] = it;
+        changed = true;
+      } else if (prev.addedTs == 0 && it.addedTs > 0 ||
+          prev.releaseDate.isEmpty && it.releaseDate.isNotEmpty) {
+        target[k] = it;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  List<FloxVodItem> _sortSmartItemsByNewest(List<FloxVodItem> items) {
+    final copy = List<FloxVodItem>.of(items);
+    copy.sort((a, b) {
+      final ya = _extractSmartYear(a) ?? 0;
+      final yb = _extractSmartYear(b) ?? 0;
+      final yCmp = yb.compareTo(ya);
+      if (yCmp != 0) return yCmp;
+      final tCmp = b.addedTs.compareTo(a.addedTs);
+      if (tCmp != 0) return tCmp;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return copy;
+  }
+
+  String _smartBucketSignature() {
+    final parts = <String>[];
+    for (final p in _smartBucketParentGroups) {
+      final list = _smartBucketsByGroup[p];
+      if (list == null || list.isEmpty) continue;
+      for (final b in list) {
+        parts.add('${b.key}:${b.items.length}');
+      }
+    }
+    return parts.join('|');
+  }
+
+  bool _recomputeSmartBuckets() {
+    final prevSig = _smartBucketSignature();
+    final includeAdultLocked = !ParentalControlService.instance.isKidProfile;
+    final unlockAdult = ParentalControlService.instance.isAdultUnlocked;
+
+    _smartBucketsByGroup.clear();
+    _smartBucketByKey.clear();
+
+    for (final parentKey in _smartBucketParentGroups) {
+      final poolMap = _smartSourceItemsByGroup[parentKey];
+      if (poolMap == null || poolMap.isEmpty) continue;
+
+      final pool = poolMap.values.where((item) {
+        if (_kind != 'all' && item.kind != _kind) return false;
+        if (!includeAdultLocked && !unlockAdult && _isAdultCategory(item.group)) {
+          return false;
+        }
+        if (item.isHidden) return false;
+        return true;
+      }).toList();
+
+      if (pool.isEmpty) continue;
+
+      // Latest / Upcoming: year >= 2025 OR among the newest added timestamps.
+      final withAddedTs = pool.where((it) => it.addedTs > 0).toList()
+        ..sort((a, b) => b.addedTs.compareTo(a.addedTs));
+      final newestCutoffTs = withAddedTs.isNotEmpty
+          ? withAddedTs[math.min(39, withAddedTs.length - 1)].addedTs
+          : 0;
+
+      final latest = _sortSmartItemsByNewest(
+        pool.where((it) {
+          final year = _extractSmartYear(it);
+          if (year != null && year >= 2025) return true;
+          if (newestCutoffTs > 0 && it.addedTs >= newestCutoffTs) return true;
+          return false;
+        }).toList(),
+      );
+
+      final uhd4k = pool.where(_isSmart4kItem).toList();
+      final classics = pool.where((it) {
+        final year = _extractSmartYear(it);
+        return year != null && year >= 1900 && year < 2005;
+      }).toList();
+      final seriesOnly = pool.where((it) {
+        return parentKey == 'HINDI' ? _isHindiSeriesItem(it) : it.isSeries;
+      }).toList();
+
+      final isHindi = parentKey == 'HINDI';
+      final prefix = isHindi ? 'Hindi' : 'English';
+      final candidates = <_SmartVodBucket>[
+        _SmartVodBucket(
+          key: '__SMART__:$parentKey::all',
+          parentKey: parentKey,
+          bucketId: 'all',
+          label: isHindi ? 'All Hindi' : 'All English',
+          items: pool,
+        ),
+        _SmartVodBucket(
+          key: '__SMART__:$parentKey::latest',
+          parentKey: parentKey,
+          bucketId: 'latest',
+          label: '$prefix — Latest / Upcoming',
+          items: latest,
+        ),
+        _SmartVodBucket(
+          key: '__SMART__:$parentKey::4k',
+          parentKey: parentKey,
+          bucketId: '4k',
+          label: '$prefix — 4K / UHD',
+          items: uhd4k,
+        ),
+        _SmartVodBucket(
+          key: '__SMART__:$parentKey::classics',
+          parentKey: parentKey,
+          bucketId: 'classics',
+          label: '$prefix — Classics / Old Collection',
+          items: classics,
+        ),
+        _SmartVodBucket(
+          key: '__SMART__:$parentKey::series',
+          parentKey: parentKey,
+          bucketId: 'series',
+          label: isHindi ? 'Hindi — Web Series & Serials' : 'English — Series',
+          items: seriesOnly,
+          isSeriesBucket: true,
+        ),
+      ];
+
+      final nonEmpty = candidates.where((b) => b.items.isNotEmpty).toList();
+      if (nonEmpty.isNotEmpty) {
+        _smartBucketsByGroup[parentKey] = nonEmpty;
+        for (final b in nonEmpty) {
+          _smartBucketByKey[b.key] = b;
+        }
+      }
+    }
+
+    final nextSig = _smartBucketSignature();
+    if (prevSig != nextSig) {
+      final hSummary = (_smartBucketsByGroup['HINDI'] ?? const [])
+          .map((b) => '${b.bucketId}=${b.items.length}')
+          .join(', ');
+      final eSummary = (_smartBucketsByGroup['ENGLISH'] ?? const [])
+          .map((b) => '${b.bucketId}=${b.items.length}')
+          .join(', ');
+      debugPrint('[VODSmart] HINDI: [$hSummary] | ENGLISH: [$eSummary]');
+    }
+    return prevSig != nextSig;
+  }
+
+  Future<void> _hydrateSmartBucketsFromCache({required int seq}) async {
+    final profile = _primeProfile;
+    if (profile == null) return;
+    final hydrateId = ++_smartHydrateSeq;
+    final db = FloxIptvDatabase.instance;
+
+    // 1. Fold in anything already loaded in memory (zero IO, zero network).
+    for (final entry in _carouselItemsCache.entries) {
+      final parts = entry.key.split('::');
+      if (parts.length < 3) continue;
+      final catName = parts.sublist(2).join('::');
+      final parentKey = _classifyLanguageGroup(catName);
+      if (_smartBucketParentGroups.contains(parentKey)) {
+        _ingestSmartSourceItems(parentKey, entry.value);
+      }
+    }
+
+    // 2. Read already-cached local SQLite/disk items for HINDI & ENGLISH only.
+    final includeAdultLocked = !ParentalControlService.instance.isKidProfile;
+    final targetCats = <_VodCategoryRef>[];
+    for (final c in _allCategories) {
+      if (!includeAdultLocked &&
+          !ParentalControlService.instance.isAdultUnlocked &&
+          _isAdultCategory(c.name)) {
+        continue;
+      }
+      final parentKey = _classifyLanguageGroup(c.name);
+      if (_smartBucketParentGroups.contains(parentKey)) {
+        targetCats.add(c);
+      }
+    }
+
+    for (final cat in targetCats) {
+      if (!mounted || seq != _loadSeq || hydrateId != _smartHydrateSeq) return;
+      final parentKey = _classifyLanguageGroup(cat.name);
+      try {
+        List<FloxVodItem> cached = const [];
+        if (cat.id.isNotEmpty) {
+          cached = await db.getCachedVodCategoryItems(
+            profile,
+            kind: cat.kind,
+            categoryId: cat.id,
+            categoryName: cat.name,
+            sortBy: 'recent',
+            limit: 1000,
+          );
+        } else {
+          final local = await db.queryVodItems(
+            kind: cat.kind,
+            group: cat.name,
+            sourceName: _activeSourceName,
+            sortBy: 'recent',
+            limit: 1000,
+            offset: 0,
+          );
+          cached = local.items;
+        }
+        if (cached.isNotEmpty) {
+          _ingestSmartSourceItems(parentKey, cached);
+        }
+      } catch (_) {}
+    }
+
+    if (!mounted || seq != _loadSeq || hydrateId != _smartHydrateSeq) return;
+    final changed = _recomputeSmartBuckets();
+    if (changed) {
+      setState(() {
+        _rebuildAccordionEntries();
+      });
+      if (_selectedGroup.startsWith('__SMART__:')) {
+        if (!_smartBucketByKey.containsKey(_selectedGroup)) {
+          setState(() => _selectedGroup = 'All');
+        }
+        unawaited(_reloadItems(resetOffset: false, seq: seq));
+      }
+    }
+  }
+
   void _rebuildAccordionEntries() {
+    final prevSelectedQuery = (_selectedSidebarIndex >= 0 &&
+            _selectedSidebarIndex < _accordionEntries.length)
+        ? _accordionEntries[_selectedSidebarIndex].groupQuery
+        : null;
+    final prevFocusedQuery = (_focusedSidebarIndex >= 0 &&
+            _focusedSidebarIndex < _accordionEntries.length)
+        ? _accordionEntries[_focusedSidebarIndex].groupQuery
+        : null;
+
     final buckets = <String, List<_VodCategoryRef>>{};
     for (final g in _groups) {
       final parentKey = _classifyLanguageGroup(g.name);
@@ -564,6 +865,24 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         ),
       );
       if (expanded) {
+        final smartList = _smartBucketsByGroup[parentKey];
+        if (smartList != null && smartList.isNotEmpty) {
+          for (final sb in smartList) {
+            out.add(
+              _VodAccordionEntry(
+                label: sb.label,
+                groupQuery: sb.key,
+                badgeCount: sb.items.length,
+                kind: sb.isSeriesBucket ? 'series' : '',
+                isParentGroup: false,
+                isChild: true,
+                isSmartBucket: true,
+                smartBucketId: sb.bucketId,
+                parentKey: parentKey,
+              ),
+            );
+          }
+        }
         for (final child in children) {
           final liveCount = _itemCountByKey[child.uniqueKey] ?? child.count;
           out.add(
@@ -584,6 +903,14 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
 
     _accordionEntries = out;
     final maxIdx = math.max(0, _accordionEntries.length - 1);
+    if (prevSelectedQuery != null) {
+      final idx = _accordionEntries.indexWhere((e) => e.groupQuery == prevSelectedQuery);
+      if (idx >= 0) _selectedSidebarIndex = idx;
+    }
+    if (prevFocusedQuery != null) {
+      final idx = _accordionEntries.indexWhere((e) => e.groupQuery == prevFocusedQuery);
+      if (idx >= 0) _focusedSidebarIndex = idx;
+    }
     if (_selectedSidebarIndex > maxIdx) _selectedSidebarIndex = 0;
     if (_focusedSidebarIndex > maxIdx) _focusedSidebarIndex = _selectedSidebarIndex;
   }
@@ -675,6 +1002,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     _carouselFailed.clear();
     _carouselErrors.clear();
     _itemCountByKey.clear();
+    _smartSourceItemsByGroup.clear();
+    _smartBucketsByGroup.clear();
+    _smartBucketByKey.clear();
 
     final includeAdultLocked = !ParentalControlService.instance.isKidProfile;
 
@@ -789,6 +1119,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       unawaited(_reloadItems(resetOffset: true, seq: seq));
     }
 
+    // Hydrate smart HINDI / ENGLISH sub-buckets strictly from local cache (zero API calls).
+    unawaited(_hydrateSmartBucketsFromCache(seq: seq));
+
     // Phase 2: Background lazy category-list refresh ONLY (BOTH get_vod_categories + get_series_categories).
     final hasAnyId = hydratedAll.any((c) => c.id.isNotEmpty);
     if (profile != null &&
@@ -884,6 +1217,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     if (_isCarouselMode) {
       _primeVisibleCarouselRows(seq: seq);
     }
+    unawaited(_hydrateSmartBucketsFromCache(seq: seq));
   }
 
   void _primeVisibleCarouselRows({required int seq}) {
@@ -1022,6 +1356,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
 
   bool get _isCarouselMode =>
       !_expandGridView &&
+      !_selectedGroup.startsWith('__SMART__:') &&
       _filterMode == 'all' &&
       _searchQuery.isEmpty &&
       _selectedGenre == 'All' &&
@@ -1133,10 +1468,16 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       }
 
       if (!mounted || seq != _loadSeq) return;
+      final parentKey = _classifyLanguageGroup(cat.name);
+      final smartChanged = items.isNotEmpty &&
+          _ingestSmartSourceItems(parentKey, items) &&
+          _recomputeSmartBuckets();
       setState(() {
         _carouselItemsCache[key] = items;
         if (totalCount > 0) {
           _itemCountByKey[cat.uniqueKey] = totalCount;
+        }
+        if (totalCount > 0 || smartChanged) {
           _rebuildAccordionEntries();
         }
         if (items.isEmpty && error != null) {
@@ -1225,6 +1566,56 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     return copy;
   }
 
+  bool _matchesSmartFilters(FloxVodItem item) {
+    if (_filterMode == 'favorites' && !_favoriteIds.contains(item.id)) {
+      return false;
+    }
+    if (_filterMode == 'hidden') {
+      if (!item.isHidden) return false;
+    } else if (item.isHidden) {
+      return false;
+    }
+    if (_searchQuery.isNotEmpty) {
+      final q = _searchQuery.toLowerCase();
+      final hay = '${item.name} ${item.genre} ${item.plot} ${item.group}'.toLowerCase();
+      if (!hay.contains(q)) return false;
+    }
+    if (_selectedGenre != 'All') {
+      final g = _selectedGenre.toLowerCase();
+      if (!item.genre.toLowerCase().contains(g) &&
+          !item.group.toLowerCase().contains(g)) {
+        return false;
+      }
+    }
+    if (_selectedYear != 'All') {
+      final y = _extractSmartYear(item);
+      if (y == null) return false;
+      if (_selectedYear == 'Classic') {
+        if (y >= 2000) return false;
+      } else if (_selectedYear == '2010s') {
+        if (y < 2010 || y > 2019) return false;
+      } else if (_selectedYear == '2000s') {
+        if (y < 2000 || y > 2009) return false;
+      } else {
+        final targetYear = int.tryParse(_selectedYear);
+        if (targetYear != null && y != targetYear) return false;
+      }
+    }
+    if (_minRating < 0) {
+      final parsed = double.tryParse(item.rating.trim()) ?? 0.0;
+      if (parsed > 0) return false;
+    } else if (_minRating > 0) {
+      final parsed = double.tryParse(item.rating.trim()) ?? 0.0;
+      if (parsed < _minRating) return false;
+    }
+    if (_selectedLanguage != 'All') {
+      final lang = _selectedLanguage.toLowerCase();
+      final hay = '${item.group} ${item.name} ${item.genre}'.toLowerCase();
+      if (!hay.contains(lang)) return false;
+    }
+    return true;
+  }
+
   Future<void> _reloadItems({bool resetOffset = true, int? seq}) async {
     final targetSeq = seq ?? ++_loadSeq;
     if (_isCarouselMode) {
@@ -1243,6 +1634,39 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         _carouselVerticalScroll.jumpTo(0);
       }
       _primeVisibleCarouselRows(seq: targetSeq);
+      return;
+    }
+
+    if (_selectedGroup.startsWith('__SMART__:')) {
+      final bucket = _smartBucketByKey[_selectedGroup];
+      final rawItems = bucket?.items ?? const <FloxVodItem>[];
+      var filtered = rawItems.where(_matchesSmartFilters).toList();
+      if (_sortBy == 'recent' && bucket?.bucketId == 'latest') {
+        filtered = _sortSmartItemsByNewest(filtered);
+      } else {
+        filtered = _sortMergedVodItems(filtered);
+      }
+      setState(() {
+        _items = filtered;
+        _totalCount = filtered.length;
+        _loading = false;
+        _loadingMore = false;
+        if (resetOffset) {
+          _focusedGridIndex = 0;
+        } else if (_items.isNotEmpty) {
+          _focusedGridIndex = _focusedGridIndex.clamp(0, _items.length - 1);
+        } else {
+          _focusedGridIndex = 0;
+        }
+        _setFocusedItem(
+          _items.isNotEmpty
+              ? _items[_focusedGridIndex.clamp(0, _items.length - 1)]
+              : null,
+        );
+      });
+      if (resetOffset && _gridScroll.hasClients) {
+        _gridScroll.jumpTo(0);
+      }
       return;
     }
 
@@ -1413,7 +1837,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
 
   Future<void> _loadMore() async {
     if (_loadingMore || _items.length >= _totalCount) return;
-    if (_selectedGroup.startsWith('__GROUP__:')) return;
+    if (_selectedGroup.startsWith('__GROUP__:') ||
+        _selectedGroup.startsWith('__SMART__:')) {
+      return;
+    }
     final selectedCat = _findCategoryByKey(_selectedGroup);
     if (selectedCat == null && _kind == 'all') return;
     final seq = _loadSeq;
@@ -1466,6 +1893,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         _kind,
         includeAdultLocked: includeAdultLocked,
       );
+      _recomputeSmartBuckets();
       _rebuildAccordionEntries();
       _statusText = _primeProfile != null
           ? '${_primeProfile!.name} • ${_groups.length} categories'
@@ -2786,9 +3214,12 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   Widget _buildStatusBar() {
     final activeLabel = _selectedGroup == 'All'
         ? 'All Categories'
-        : (_selectedGroup.startsWith('__GROUP__:')
-            ? _selectedGroup.substring('__GROUP__:'.length)
-            : _selectedGroup);
+        : (_selectedGroup.startsWith('__SMART__:')
+            ? (_smartBucketByKey[_selectedGroup]?.label ??
+                _selectedGroup.substring('__SMART__:'.length))
+            : (_selectedGroup.startsWith('__GROUP__:')
+                ? _selectedGroup.substring('__GROUP__:'.length)
+                : _selectedGroup));
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 5, 16, 5),
       decoration: BoxDecoration(
@@ -3646,6 +4077,8 @@ class _VodAccordionEntry {
   final bool isParentGroup;
   final bool isExpanded;
   final bool isChild;
+  final bool isSmartBucket;
+  final String smartBucketId;
   final String parentKey;
   final List<_VodCategoryRef> subCategories;
 
@@ -3659,6 +4092,8 @@ class _VodAccordionEntry {
     this.isParentGroup = false,
     this.isExpanded = false,
     this.isChild = false,
+    this.isSmartBucket = false,
+    this.smartBucketId = '',
     this.parentKey = '',
     this.subCategories = const [],
   });
@@ -3694,6 +4129,26 @@ class _AccordionCategoryRow extends StatelessWidget {
       leadingIcon = entry.isExpanded
           ? Icons.keyboard_arrow_up_rounded
           : Icons.keyboard_arrow_down_rounded;
+    } else if (entry.isSmartBucket) {
+      switch (entry.smartBucketId) {
+        case 'all':
+          leadingIcon = Icons.layers_rounded;
+          break;
+        case 'latest':
+          leadingIcon = Icons.new_releases_rounded;
+          break;
+        case '4k':
+          leadingIcon = Icons.four_k_rounded;
+          break;
+        case 'classics':
+          leadingIcon = Icons.history_rounded;
+          break;
+        case 'series':
+          leadingIcon = Icons.tv_rounded;
+          break;
+        default:
+          leadingIcon = Icons.auto_awesome_rounded;
+      }
     } else {
       leadingIcon = Icons.subdirectory_arrow_right_rounded;
     }
@@ -3819,16 +4274,20 @@ class _AccordionCategoryRow extends StatelessWidget {
                   ? kFloxTvFocusFill
                   : selected
                       ? const Color(0x2200D4FF)
-                      : entry.isChild
-                          ? const Color(0xFF091324)
-                          : const Color(0xFF0E1B31),
+                      : entry.isSmartBucket
+                          ? const Color(0xFF0C1C34)
+                          : entry.isChild
+                              ? const Color(0xFF091324)
+                              : const Color(0xFF0E1B31),
               borderRadius: BorderRadius.circular(entry.isChild ? 10 : 12),
               border: Border.all(
                 color: focused
                     ? kFloxTvAccent
                     : selected
                         ? kFloxTvAccent.withValues(alpha: 0.5)
-                        : const Color(0xFF1C304E),
+                        : entry.isSmartBucket
+                            ? kFloxTvAccent.withValues(alpha: 0.24)
+                            : const Color(0xFF1C304E),
                 width: focused ? 2.0 : 1.0,
               ),
               boxShadow: focused ? kFloxTvDoubleRingShadows : const [],
