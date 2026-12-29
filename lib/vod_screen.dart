@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -2838,7 +2839,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
               ),
               const SizedBox(width: 12),
               Text(
-                _kind == 'series' ? 'VOD SERIES' : 'VOD MOVIES',
+                _kind == 'series'
+                    ? 'VOD SERIES'
+                    : (_kind == 'movie' ? 'VOD MOVIES' : 'VOD'),
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 15,
@@ -3871,21 +3874,22 @@ class _BrowserPosterCard extends StatelessWidget {
     return m?.group(0) ?? '';
   }
 
-  String _formatRatingBadge(String raw) {
+  String _formatScoreBadge(String raw) {
     final cleaned = raw.trim();
-    if (cleaned.isEmpty) return 'NR';
+    if (cleaned.isEmpty) return '';
     final parsed = double.tryParse(cleaned);
-    if (parsed == null || parsed <= 0) return 'NR';
+    if (parsed == null || parsed <= 0) return '';
     return '★ ${parsed.toStringAsFixed(1)}';
   }
 
   @override
   Widget build(BuildContext context) {
     const cyan = kFloxTvAccent;
-    final hasBackdrop = item.backdropUrl.trim().isNotEmpty;
-    final primaryUrl = hasBackdrop ? item.backdropUrl : item.posterUrl;
+    final rawBackdrop = item.backdropUrl.trim();
+    final rawPoster = item.posterUrl.trim();
+    final hasRealBackdrop = rawBackdrop.isNotEmpty && rawBackdrop != rawPoster;
     final yearText = _extractYear(item.releaseDate);
-    final ratingLabel = _formatRatingBadge(item.rating);
+    final scoreLabel = _formatScoreBadge(item.rating);
     final trailerReady = inlineTrailerController != null &&
         inlineTrailerController!.value.isInitialized;
     final trailerSize = trailerReady ? inlineTrailerController!.value.size : Size.zero;
@@ -3920,21 +3924,44 @@ class _BrowserPosterCard extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                FloxPosterArtwork(
-                  primaryUrl: primaryUrl,
-                  secondaryUrl: item.posterUrl,
-                  title: item.name,
-                  fit: BoxFit.cover,
-                  alignment: const Alignment(0.0, -0.2),
-                  isBackdrop: hasBackdrop,
-                  cacheWidth: 560,
-                  showTitleInFallback: false,
-                ),
+                if (hasRealBackdrop)
+                  FloxPosterArtwork(
+                    primaryUrl: rawBackdrop,
+                    secondaryUrl: rawPoster,
+                    title: item.name,
+                    fit: BoxFit.cover,
+                    alignment: const Alignment(0.0, -0.35),
+                    isBackdrop: true,
+                    cacheWidth: 560,
+                    showTitleInFallback: false,
+                  )
+                else ...[
+                  ImageFiltered(
+                    imageFilter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                    child: FloxPosterArtwork(
+                      primaryUrl: rawPoster,
+                      title: item.name,
+                      fit: BoxFit.cover,
+                      alignment: const Alignment(0.0, -0.35),
+                      cacheWidth: 160,
+                      showTitleInFallback: false,
+                    ),
+                  ),
+                  ColoredBox(color: Colors.black.withValues(alpha: 0.36)),
+                  FloxPosterArtwork(
+                    primaryUrl: rawPoster,
+                    title: item.name,
+                    fit: BoxFit.contain,
+                    alignment: Alignment.center,
+                    cacheWidth: 400,
+                    showTitleInFallback: false,
+                  ),
+                ],
                 if (trailerReady && trailerSize.width > 0 && trailerSize.height > 0)
                   Positioned.fill(
                     child: FittedBox(
                       fit: BoxFit.cover,
-                      alignment: const Alignment(0.0, -0.2),
+                      alignment: const Alignment(0.0, -0.35),
                       child: SizedBox(
                         width: trailerSize.width,
                         height: trailerSize.height,
@@ -3942,59 +3969,59 @@ class _BrowserPosterCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                Positioned(
-                  top: 8,
-                  left: 8,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.72),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                            color: ratingLabel == 'NR'
-                                ? Colors.white24
-                                : cyan.withValues(alpha: 0.55),
-                            width: 0.8,
-                          ),
-                        ),
-                        child: Text(
-                          ratingLabel,
-                          style: TextStyle(
-                            color: ratingLabel == 'NR' ? Colors.white70 : cyan,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                      if (item.isSeries) ...[
-                        const SizedBox(width: 5),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: const Color(0xCC3B0F26),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: const Color(0xBBFF4D8D),
-                              width: 0.8,
+                if (scoreLabel.isNotEmpty || item.isSeries)
+                  Positioned(
+                    top: 8,
+                    left: 8,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (scoreLabel.isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.72),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: cyan.withValues(alpha: 0.55),
+                                width: 0.8,
+                              ),
+                            ),
+                            child: Text(
+                              scoreLabel,
+                              style: const TextStyle(
+                                color: cyan,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
                           ),
-                          child: const Text(
-                            'SERIES',
-                            style: TextStyle(
-                              color: Color(0xFFFFA3C6),
-                              fontSize: 9,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.5,
+                        if (scoreLabel.isNotEmpty && item.isSeries)
+                          const SizedBox(width: 5),
+                        if (item.isSeries)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xCC3B0F26),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: const Color(0xBBFF4D8D),
+                                width: 0.8,
+                              ),
+                            ),
+                            child: const Text(
+                              'SERIES',
+                              style: TextStyle(
+                                color: Color(0xFFFFA3C6),
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.5,
+                              ),
                             ),
                           ),
-                        ),
                       ],
-                    ],
+                    ),
                   ),
-                ),
                 Positioned(
                   top: 8,
                   right: 8,

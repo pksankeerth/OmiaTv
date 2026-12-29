@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.96",
-  "build_number": "229",
-  "buildNumber": 229,
+  "version": "1.7.97",
+  "build_number": "230",
+  "buildNumber": 230,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.96+229/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.97+230/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.96+229: Merged Movies and Series categories into unified language groups (All | Movies | Series toggle defaulting to All), added SOUTH INDIAN, MULTI-LANG, FRENCH, and SPANISH groups with SERIES badges, and standardized VOD Hub poster cards to 16:9 widescreen with muted inline trailer preview."
+  "notes": "v1.7.97+230: Removed duplicate top-left gray NR badge on VOD 16:9 cards, improved vertical poster framing inside 16:9 cards with subtle blurred backdrop + BoxFit.contain (and top-biased Alignment(0, -0.35) for real backdrops), and updated the VOD Hub header label to VOD on the All tab."
 }

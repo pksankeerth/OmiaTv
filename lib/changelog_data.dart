@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.97',
+      title: 'Polish VOD 16:9 Cards & Unified Header Label',
+      changes: [
+        'Removed the duplicate top-left gray NR pill on VOD 16:9 cards so only the crisp top-right cyan NR/maturity badge renders (while preserving numeric ★ X.X scores and SERIES badges top-left when present)',
+        'Improved portrait poster framing inside 16:9 VOD cards with a subtle blurred background and crisp BoxFit.contain foreground so faces and movie titles are never cropped, while true landscape backdrops use top-biased Alignment(0, -0.35) BoxFit.cover',
+        'Updated the VOD Hub top header label to display VOD when the All tab is active (keeping VOD MOVIES and VOD SERIES for filtered tabs)',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.96',
       title: 'Unified VOD Language Groups (Movies + Series) & 16:9 Widescreen Cards',
       changes: [
