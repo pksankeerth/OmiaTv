@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.95',
+      title: 'Hotfix: VOD Category Cap Diagnostics & Stale Cache Bust',
+      changes: [
+        'Audited the full VOD/Series category pipeline (get_vod_categories / get_series_categories, decodeJsonListStatic, SQLite xtream_vod_categories, disk cache, and accordion sidebar) and confirmed zero hardcoded 50-category caps or SQL LIMIT clauses in Dart',
+        'Bumped the VOD/Series category cache schema to v2 (vodcats_v2_* disk key and SharedPreferences schema version gate) so stale cached category lists are automatically bypassed and re-fetched fresh from the server on next open',
+        'Added redacted diagnostic logging for RAW_VOD_CATS_LEN / RAW_SERIES_CATS_LEN, JSON shape, raw category IDs and names, empty/duplicate drops, adult-filter counts, and the exact list of categories grouped under Other to prove whether PrimeReserve itself returns 50 categories',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.94',
       title: 'Hotfix: Safe Storage Migration, Instant Live TV Back & Multi-Filter Sports/Cricket',
       changes: [

@@ -405,9 +405,24 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       for (final k in _languageGroupOrder)
         if ((buckets[k]?.length ?? 0) > 0) '$k=${buckets[k]!.length}',
     ].join(', ');
+    final totalBucketed =
+        buckets.values.fold<int>(0, (sum, list) => sum + list.length);
     debugPrint(
-      '[VODHub] kind=$_kind totalCategories=${_groups.length} groups: $summary',
+      '[VODHub] kind=$_kind totalCategories=${_groups.length} totalBucketed=$totalBucketed groups: $summary',
     );
+    final otherCats = buckets['Other'];
+    if (otherCats != null && otherCats.isNotEmpty) {
+      debugPrint(
+        '[VODHub][Other] kind=$_kind count=${otherCats.length}:',
+      );
+      for (int i = 0; i < otherCats.length; i++) {
+        final c = otherCats[i];
+        final cid = _categoryIdByName[c.name] ?? '';
+        debugPrint(
+          '[VODHub][Other] #$i id=$cid name=${c.name} count=${_itemCountByCategory[c.name] ?? c.count}',
+        );
+      }
+    }
 
     final out = <_VodAccordionEntry>[
       _VodAccordionEntry(
@@ -551,23 +566,39 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
 
     // Phase 1: Instant local hydration (zero blank wait screen).
     List<FloxGroupCount> hydratedGroups = const [];
+    bool needsCacheBust = false;
+    int hydratedRawCount = 0;
+    int hydratedAdultFiltered = 0;
     if (profile != null) {
+      final results = await Future.wait<Object>([
+        db.getCachedVodCategories(profile, kind: _kind),
+        db.needsVodCategoriesCacheBust(profile, kind: _kind),
+      ]);
       final cachedCats =
-          await db.getCachedVodCategories(profile, kind: _kind);
+          results[0] as List<({String id, String name, int count})>;
+      needsCacheBust = results[1] as bool;
       if (!mounted || seq != _loadSeq) return;
+      hydratedRawCount = cachedCats.length;
       if (cachedCats.isNotEmpty) {
-        hydratedGroups = [
-          for (final c in cachedCats)
-            if (includeAdultLocked ||
-                ParentalControlService.instance.isAdultUnlocked ||
-                !_isAdultCategory(c.name))
-              FloxGroupCount(name: c.name, count: c.count),
-        ];
+        final next = <FloxGroupCount>[];
         for (final c in cachedCats) {
           _categoryIdByName[c.name] = c.id;
           if (c.count > 0) _itemCountByCategory[c.name] = c.count;
+          if (!includeAdultLocked &&
+              !ParentalControlService.instance.isAdultUnlocked &&
+              _isAdultCategory(c.name)) {
+            hydratedAdultFiltered++;
+            continue;
+          }
+          next.add(FloxGroupCount(name: c.name, count: c.count));
         }
+        hydratedGroups = next;
       }
+      debugPrint(
+        '[VODHub] Phase1 profile=${profile.name} kind=$_kind '
+        'cachedRaw=$hydratedRawCount adultFiltered=$hydratedAdultFiltered '
+        'shown=${hydratedGroups.length} needsCacheBust=$needsCacheBust',
+      );
     }
 
     // Fallback to previously indexed SQLite groups for this profile only.
@@ -616,7 +647,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
 
     // Phase 2: Background lazy category-list refresh ONLY (get_vod_categories / get_series_categories).
     if (profile != null &&
-        (forceCategoryRefresh || hydratedGroups.isEmpty || _categoryIdByName.isEmpty)) {
+        (forceCategoryRefresh ||
+            needsCacheBust ||
+            hydratedGroups.isEmpty ||
+            _categoryIdByName.isEmpty)) {
       unawaited(_refreshCategoriesOnly(profile, seq: seq));
     } else if (profile != null) {
       unawaited(_refreshCategoriesOnly(profile, seq: seq, silent: true));
@@ -646,6 +680,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
 
     final includeAdultLocked = !ParentalControlService.instance.isKidProfile;
     final nextGroups = <FloxGroupCount>[];
+    int adultFiltered = 0;
     for (final c in res.categories) {
       _categoryIdByName[c.name] = c.id;
       final existingCount = _itemCountByCategory[c.name] ?? c.count;
@@ -653,10 +688,16 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       if (!includeAdultLocked &&
           !ParentalControlService.instance.isAdultUnlocked &&
           _isAdultCategory(c.name)) {
+        adultFiltered++;
         continue;
       }
       nextGroups.add(FloxGroupCount(name: c.name, count: existingCount));
     }
+    debugPrint(
+      '[VODHub] Phase2 profile=${profile.name} kind=$_kind '
+      'serverParsed=${res.categories.length} adultFiltered=$adultFiltered '
+      'shown=${nextGroups.length} usedStale=${res.usedStaleCache} err=${res.error}',
+    );
 
     setState(() {
       _isRefreshingCategories = false;

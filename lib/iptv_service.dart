@@ -2063,6 +2063,33 @@ class FloxIptvDatabase {
     }
   }
 
+  static const int vodCategoriesCacheVersion = 2;
+
+  static String _vodCatsCacheKey(String normKind, String playlistKey) =>
+      'vodcats_v${vodCategoriesCacheVersion}_${normKind}_$playlistKey';
+
+  static String _vodCatsSchemaPrefKey(String normKind, String playlistKey) =>
+      'vod_cats_schema_ver_${normKind}_$playlistKey';
+
+  /// Returns `true` when the persisted VOD/Series category list for [src]
+  /// predates [vodCategoriesCacheVersion] and must be re-fetched fresh from the
+  /// server on next open.
+  Future<bool> needsVodCategoriesCacheBust(
+    IptvPlaylistSource src, {
+    required String kind,
+  }) async {
+    final normKind = kind == 'series' ? 'series' : 'movie';
+    final playlistKey = stablePlaylistCacheKey(src);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final stored =
+          prefs.getInt(_vodCatsSchemaPrefKey(normKind, playlistKey)) ?? 0;
+      return stored < vodCategoriesCacheVersion;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Reads cached Xtream VOD/Series categories immediately from SQLite or
   /// persistent disk cache keyed by `kind + playlistId`.
   Future<List<({String id, String name, int count})>> getCachedVodCategories(
@@ -2103,10 +2130,11 @@ class FloxIptvDatabase {
       }
     }
 
-    // Persistent disk cache fallback (keyed by kind + stable playlistId).
+    // Persistent disk cache fallback (versioned by vodCategoriesCacheVersion
+    // so stale pre-v2 disk caches are ignored).
     try {
-      final cached =
-          await flox_io.loadPlaylistJsonCache('vodcats_${normKind}_$playlistKey');
+      final cached = await flox_io
+          .loadPlaylistJsonCache(_vodCatsCacheKey(normKind, playlistKey));
       final rawCats = cached?['categories'];
       if (rawCats is List && rawCats.isNotEmpty) {
         final parsed = <({String id, String name, int count})>[];
@@ -2121,7 +2149,13 @@ class FloxIptvDatabase {
           }
         }
         if (parsed.isNotEmpty) {
-          await _persistVodCategories(src, normKind, playlistKey, parsed);
+          await _persistVodCategories(
+            src,
+            normKind,
+            playlistKey,
+            parsed,
+            markSchemaCurrent: false,
+          );
           return parsed;
         }
       }
@@ -2134,8 +2168,9 @@ class FloxIptvDatabase {
     IptvPlaylistSource src,
     String normKind,
     String playlistKey,
-    List<({String id, String name, int count})> categories,
-  ) async {
+    List<({String id, String name, int count})> categories, {
+    bool markSchemaCurrent = false,
+  }) async {
     if (categories.isEmpty) return;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     _memXtreamVodCategories['${normKind}__$playlistKey'] = List.of(categories);
@@ -2171,7 +2206,8 @@ class FloxIptvDatabase {
       } catch (_) {}
     }
     unawaited(
-      flox_io.savePlaylistJsonCache('vodcats_${normKind}_$playlistKey', {
+      flox_io.savePlaylistJsonCache(_vodCatsCacheKey(normKind, playlistKey), {
+        'schemaVersion': vodCategoriesCacheVersion,
         'playlistId': playlistKey,
         'kind': normKind,
         'sourceName': src.name,
@@ -2182,6 +2218,15 @@ class FloxIptvDatabase {
         ],
       }),
     );
+    if (markSchemaCurrent) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setInt(
+          _vodCatsSchemaPrefKey(normKind, playlistKey),
+          vodCategoriesCacheVersion,
+        );
+      } catch (_) {}
+    }
   }
 
   /// Active-profile lazy refresh for `get_vod_categories` or
@@ -2209,6 +2254,8 @@ class FloxIptvDatabase {
     final action =
         normKind == 'series' ? 'get_series_categories' : 'get_vod_categories';
     final playlistKey = stablePlaylistCacheKey(src);
+    final redactedUrl =
+        '${creds.base}/player_api.php?username=<redacted>&password=<redacted>&action=$action';
     try {
       final res = await FloxIptvIngestionService.resilientGet(
         '${creds.base}/player_api.php?username=${creds.encUser}&password=${creds.encPass}&action=$action',
@@ -2218,28 +2265,61 @@ class FloxIptvDatabase {
       ).timeout(timeout);
       if (!FloxIptvIngestionService.isValidJsonResponse(res)) {
         final err = FloxIptvIngestionService.describeHttpError(res);
+        debugPrint(
+          '[VODCats] ${src.name} ($action) url=$redactedUrl invalidResponse=$err status=${res.statusCode} bytes=${res.bodyBytes.length}',
+        );
         return (
           categories: existing,
           error: err,
           usedStaleCache: existing.isNotEmpty,
         );
       }
+      final trimmedFirstByte = res.bodyBytes.firstWhere(
+        (b) => b != 0x20 && b != 0x09 && b != 0x0A && b != 0x0D,
+        orElse: () => 0,
+      );
+      final rawJsonShape = trimmedFirstByte == 0x5B
+          ? 'List'
+          : (trimmedFirstByte == 0x7B ? 'Map' : 'Other($trimmedFirstByte)');
       final list = FloxIptvIngestionService.decodeJsonListStatic(res.bodyBytes);
       final existingCounts = {for (final c in existing) c.id: c.count};
       final parsed = <({String id, String name, int count})>[];
-      for (final item in list) {
+      final seenIds = <String>{};
+      int nonMapCount = 0;
+      int emptyIdOrNameCount = 0;
+      int duplicateIdCount = 0;
+      for (int i = 0; i < list.length; i++) {
+        final item = list[i];
         if (item is Map) {
           final cid = (item['category_id'] ?? '').toString().trim();
           final cname = (item['category_name'] ?? '').toString().trim();
+          debugPrint(
+            '[VODCats][RAW] ($action) #$i id=$cid name=$cname',
+          );
           if (cid.isNotEmpty && cname.isNotEmpty) {
+            if (!seenIds.add(cid)) {
+              duplicateIdCount++;
+            }
             parsed.add((
               id: cid,
               name: cname,
               count: existingCounts[cid] ?? 0,
             ));
+          } else {
+            emptyIdOrNameCount++;
           }
+        } else {
+          nonMapCount++;
         }
       }
+      final lenTag =
+          normKind == 'series' ? 'RAW_SERIES_CATS_LEN' : 'RAW_VOD_CATS_LEN';
+      debugPrint(
+        '[VODCats] ${src.name} key=$playlistKey ($action) url=$redactedUrl '
+        'status=${res.statusCode} bytes=${res.bodyBytes.length} shape=$rawJsonShape '
+        '$lenTag=${list.length} parsed=${parsed.length} uniqueIds=${seenIds.length} '
+        'droppedNonMap=$nonMapCount droppedEmpty=$emptyIdOrNameCount duplicateIds=$duplicateIdCount',
+      );
       if (parsed.isEmpty) {
         return (
           categories: existing,
@@ -2249,9 +2329,12 @@ class FloxIptvDatabase {
           usedStaleCache: existing.isNotEmpty,
         );
       }
-      await _persistVodCategories(src, normKind, playlistKey, parsed);
-      debugPrint(
-        '[VODCats] ${src.name} ($action): raw=${list.length}, parsed=${parsed.length}',
+      await _persistVodCategories(
+        src,
+        normKind,
+        playlistKey,
+        parsed,
+        markSchemaCurrent: true,
       );
       src.serverStatus = 'Online';
       FloxIptvIngestionStore.serverStatus = 'Online';
