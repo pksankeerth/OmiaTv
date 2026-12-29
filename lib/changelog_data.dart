@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.88',
+      title: 'UI: Slanted Pill & Curved-Rectangle Design Across OmiaTV',
+      changes: [
+        'Added shared slanted pill and curved-rectangle UI components with fast #00D4FF cyan focus highlights and #06121E inverted text/icons',
+        'Upgraded Home with top slanted navigation pills, ~80% full-bleed curved hero banner with manual slide arrows, and fixed-size slanted poster cards with single shared inline muted trailer playback',
+        'Applied slanted pills and curved-rectangle glass panels across Settings, Search, Video Player overlay, Live TV, VOD Hub, SportsHub, Watchlist, and Add-ons',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.87',
       title: 'Diverse Rotating Hero Banner, Full-Bleed Framing & Fixed-Size Inline Trailers',
       changes: [

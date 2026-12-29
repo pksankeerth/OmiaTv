@@ -13,6 +13,7 @@ import 'tv_focus.dart';
 import 'vod_details_screen.dart';
 import 'widgets/flox_poster_artwork.dart';
 import 'widgets/flox_quick_filter_chips.dart';
+import 'widgets/flox_slanted_ui.dart';
 
 export 'vod_details_screen.dart';
 
@@ -2968,27 +2969,30 @@ class _VodFilterChip extends StatelessWidget {
       onTap: onTap,
       child: AnimatedScale(
         scale: focused ? 1.04 : 1.0,
-        duration: const Duration(milliseconds: 90),
+        duration: kFloxFocusDuration,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6.5),
-          decoration: BoxDecoration(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+          decoration: ShapeDecoration(
             color: focused
                 ? kFloxTvFocusFill
                 : active
-                    ? const Color(0xFF0E2A38)
-                    : Colors.white.withValues(alpha: 0.06),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: focused
-                  ? kFloxTvAccent
-                  : active
-                      ? kFloxTvAccent.withValues(alpha: 0.5)
-                      : Colors.white12,
-              width: focused ? 2.0 : 1.0,
+                    ? const Color(0xFF00B8E6)
+                    : kFloxGlassSurfaceSubtle,
+            shape: FloxSlantedRoundedBorder(
+              radius: 12,
+              slant: kFloxSlantFactor,
+              side: BorderSide(
+                color: focused
+                    ? Colors.white
+                    : active
+                        ? kFloxTvAccentLight
+                        : kFloxHairlineBorder,
+                width: focused ? 1.8 : 1.0,
+              ),
             ),
-            boxShadow: focused ? kFloxTvDoubleRingShadows : null,
+            shadows: focused ? const [kFloxTvFocusGlow] : null,
           ),
-          child: focused
+          child: (focused || active)
               ? IconTheme.merge(
                   data: const IconThemeData(color: kFloxTvInvertedText),
                   child: DefaultTextStyle.merge(

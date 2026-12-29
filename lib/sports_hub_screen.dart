@@ -1549,14 +1549,14 @@ class _SportsMatchPosterCard extends StatelessWidget {
 
         return FloxTvFocusable(
           onTap: onTap,
-          scaleOnFocus: 1.03,
-          borderRadius: BorderRadius.circular(16),
+          scaleOnFocus: 1.04,
+          borderRadius: BorderRadius.circular(18),
           idleBorderColor: borderColor,
-          focusBorderColor: const Color(0xFF00E5FF),
+          focusBorderColor: kFloxTvAccent,
           idleFillColor: Colors.transparent,
           focusFillColor: Colors.transparent,
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(18),
             child: Container(
               decoration: BoxDecoration(
                 color: FloxSportsHubScreenStateColors.cardBg,

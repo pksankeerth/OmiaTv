@@ -27,6 +27,7 @@ import 'sports_hub_screen.dart';
 import 'tv_focus.dart';
 import 'widgets/flox_poster_artwork.dart';
 import 'widgets/flox_search_bar.dart';
+import 'widgets/flox_slanted_ui.dart';
 import 'widgets/initial_sync_screen.dart';
 
 export 'services/settings_store.dart';
@@ -3010,12 +3011,45 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
             policy: OrderedTraversalPolicy(),
             child: Column(
               children: [
+                // Top slanted category tabs
+                SizedBox(
+                  height: 42,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    clipBehavior: Clip.none,
+                    children: [
+                      for (final tab in const [
+                        (label: 'GENERAL', idx: 0),
+                        (label: 'PLAYLISTS', idx: 9),
+                        (label: 'PLAYER SETTINGS', idx: 5),
+                        (label: 'NETWORK & SYNC', idx: 1),
+                        (label: 'PARENTAL', idx: 8),
+                        (label: 'ABOUT', idx: 11),
+                      ]) ...[
+                        FloxSlantedPill(
+                          label: tab.label,
+                          isSelected: safeIdx == tab.idx,
+                          fontSize: 11.5,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          onTap: () => setState(
+                            () => selectedCategoryIndex = tab.idx,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
                 Expanded(
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       SizedBox(
-                        width: 236,
+                        width: 242,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -3125,31 +3159,34 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                                     },
                                     builder: (context, focused) =>
                                         AnimatedContainer(
-                                      duration:
-                                          const Duration(milliseconds: 70),
+                                      duration: kFloxFocusDuration,
                                       padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 7,
+                                        horizontal: 12,
+                                        vertical: 8,
                                       ),
-                                      decoration: BoxDecoration(
+                                      decoration: ShapeDecoration(
                                         color: focused
-                                            ? _tvFocusFill
+                                            ? kFloxTvFocusFill
                                             : (isSelected
-                                                ? _tvAccent.withValues(
-                                                    alpha: 0.14,
+                                                ? kFloxTvAccent.withValues(
+                                                    alpha: 0.16,
                                                   )
-                                                : Colors.transparent),
-                                        borderRadius: BorderRadius.circular(10),
-                                        border: Border.all(
-                                          color: focused
-                                              ? _tvAccent
-                                              : (isSelected
-                                                  ? _tvAccent.withValues(
-                                                      alpha: 0.45,
-                                                    )
-                                                  : Colors.transparent),
-                                          width: focused ? 1.8 : 1.0,
+                                                : kFloxGlassSurfaceSubtle),
+                                        shape: FloxSlantedRoundedBorder(
+                                          radius: 12,
+                                          slant: kFloxSlantFactor,
+                                          side: BorderSide(
+                                            color: focused
+                                                ? Colors.white
+                                                : (isSelected
+                                                    ? kFloxTvAccent
+                                                    : kFloxHairlineBorder),
+                                            width: focused ? 1.8 : 1.0,
+                                          ),
                                         ),
+                                        shadows: focused
+                                            ? const [kFloxTvFocusGlow]
+                                            : null,
                                       ),
                                       child: Row(
                                         children: [
@@ -3157,22 +3194,27 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                                             width: 28,
                                             height: 28,
                                             decoration: BoxDecoration(
-                                              color: focused || isSelected
-                                                  ? _tvAccent.withValues(
-                                                      alpha: 0.18,
-                                                    )
-                                                  : Colors.white.withValues(
-                                                      alpha: 0.05,
-                                                    ),
+                                              color: focused
+                                                  ? kFloxTvInvertedText
+                                                      .withValues(alpha: 0.14)
+                                                  : (isSelected
+                                                      ? _tvAccent.withValues(
+                                                          alpha: 0.18,
+                                                        )
+                                                      : Colors.white.withValues(
+                                                          alpha: 0.05,
+                                                        )),
                                               borderRadius:
                                                   BorderRadius.circular(7),
                                             ),
                                             child: Icon(
                                               item.icon,
                                               size: 15,
-                                              color: focused || isSelected
-                                                  ? _tvAccent
-                                                  : Colors.white60,
+                                              color: focused
+                                                  ? kFloxTvInvertedText
+                                                  : (isSelected
+                                                      ? _tvAccent
+                                                      : Colors.white60),
                                             ),
                                           ),
                                           const SizedBox(width: 9),
@@ -3184,12 +3226,14 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                                                 Text(
                                                   item.title,
                                                   style: TextStyle(
-                                                    color: focused || isSelected
-                                                        ? Colors.white
-                                                        : Colors.white
-                                                            .withValues(
-                                                            alpha: 0.85,
-                                                          ),
+                                                    color: focused
+                                                        ? kFloxTvInvertedText
+                                                        : (isSelected
+                                                            ? Colors.white
+                                                            : Colors.white
+                                                                .withValues(
+                                                                alpha: 0.85,
+                                                              )),
                                                     fontSize: FloxTypography
                                                         .bodyTitleSize,
                                                     fontWeight: FontWeight.w700,
@@ -3201,9 +3245,13 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                                                   overflow:
                                                       TextOverflow.ellipsis,
                                                   style: TextStyle(
-                                                    color: Colors.white
-                                                        .withValues(
-                                                            alpha: 0.45),
+                                                    color: focused
+                                                        ? kFloxTvInvertedText
+                                                            .withValues(
+                                                                alpha: 0.78)
+                                                        : Colors.white
+                                                            .withValues(
+                                                                alpha: 0.45),
                                                     fontSize: FloxTypography
                                                         .badgeSize,
                                                   ),
@@ -3223,12 +3271,28 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                               ),
                               ),
                             ),
+                            const SizedBox(height: 10),
+                            FloxSlantedPill(
+                              label: 'Exit Application',
+                              icon: Icons.power_settings_new_rounded,
+                              fontSize: 12,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 9,
+                              ),
+                              inactiveColor: const Color(0x33EF4444),
+                              onTap: () => FloxNavShell.instance
+                                  .showExitConfirmation(context),
+                            ),
                           ],
                         ),
                       ),
                       const SizedBox(width: 22),
                       Expanded(
-                        child: FocusScope(
+                        child: FloxCurvedPanel(
+                          padding: const EdgeInsets.all(16),
+                          radius: 18,
+                          child: FocusScope(
                           node: _rightPaneScopeNode,
                           onKeyEvent: (node, event) {
                             if (event is! KeyDownEvent) {
@@ -3292,6 +3356,7 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                               },
                             ),
                           ),
+                        ),
                         ),
                       ),
                     ],

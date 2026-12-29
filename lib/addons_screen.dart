@@ -11,6 +11,7 @@ import 'services/stremio_addons_catalog_service.dart';
 import 'settings_screen.dart';
 import 'tv_focus.dart';
 import 'widgets/flox_filter_box_dialog.dart';
+import 'widgets/flox_slanted_ui.dart';
 
 export 'services/addons_registry.dart';
 
@@ -1439,66 +1440,45 @@ class _AddonsManagerScreenState extends State<AddonsManagerScreen> {
                                 });
                               },
                               builder: (context, focused) => AnimatedContainer(
-                                duration: const Duration(milliseconds: 140),
-                                width: 40,
+                                duration: kFloxFocusDuration,
+                                width: 42,
                                 height: 40,
-                                decoration: BoxDecoration(
+                                decoration: ShapeDecoration(
                                   color: focused
-                                      ? _tvFocusFill
-                                      : const Color(0xFF141824),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: focused ? _tvAccent : Colors.white12,
-                                    width: focused ? 2.0 : 1.0,
+                                      ? kFloxTvFocusFill
+                                      : kFloxGlassSurfaceSubtle,
+                                  shape: FloxSlantedRoundedBorder(
+                                    radius: 11,
+                                    slant: kFloxSlantFactor,
+                                    side: BorderSide(
+                                      color: focused
+                                          ? Colors.white
+                                          : kFloxHairlineBorder,
+                                      width: focused ? 1.8 : 1.0,
+                                    ),
                                   ),
+                                  shadows:
+                                      focused ? const [kFloxTvFocusGlow] : null,
                                 ),
                                 child: Icon(
                                   Icons.search_rounded,
-                                  color: focused ? _tvAccent : Colors.white,
+                                  color: focused
+                                      ? kFloxTvInvertedText
+                                      : Colors.white,
                                   size: 17,
                                 ),
                               ),
                             ),
                   if (uninstalledMatchingCount > 0)
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: _tvAccent,
-                        side: BorderSide(
-                          color: _tvAccent.withValues(alpha: 0.45),
-                        ),
-                        backgroundColor: const Color(0xFF141824),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 11,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      onPressed: () => installAllMatching(filteredItems),
-                      icon: const Icon(Icons.download_done_rounded, size: 16),
-                      label: Text(
-                        'Install All ($uninstalledMatchingCount)',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: FloxTypography.bodyTitleSize,
-                        ),
-                      ),
+                    FloxSlantedPill(
+                      icon: Icons.download_done_rounded,
+                      label: 'Install All ($uninstalledMatchingCount)',
+                      onTap: () => installAllMatching(filteredItems),
                     ),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: _tvAccent,
-                      side: const BorderSide(color: _tvAccent),
-                      backgroundColor: const Color(0xFF141824),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 13,
-                        vertical: 11,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    onPressed: () => FloxQrImportService.showImportDialog(
+                  FloxSlantedPill(
+                    icon: Icons.qr_code_scanner_rounded,
+                    label: 'QR Import',
+                    onTap: () => FloxQrImportService.showImportDialog(
                       context,
                       initialTarget:
                           selectedCategory == AddonCategory.cloudStreamRepos
@@ -1506,38 +1486,14 @@ class _AddonsManagerScreenState extends State<AddonsManagerScreen> {
                               : FloxQrTarget.addon,
                       onImported: () => setState(() {}),
                     ),
-                    icon: const Icon(Icons.qr_code_scanner_rounded, size: 16),
-                    label: const Text(
-                      'QR Import',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: FloxTypography.bodyTitleSize,
-                      ),
-                    ),
                   ),
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFF43F5E),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 15,
-                        vertical: 11,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    onPressed: addByUrlDialog,
-                    icon: const Icon(Icons.add_rounded, size: 16),
-                    label: Text(
-                      selectedCategory == AddonCategory.cloudStreamRepos
-                          ? 'Add CS Repo'
-                          : 'Add addon',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: FloxTypography.bodyTitleSize,
-                      ),
-                    ),
+                  FloxSlantedPill(
+                    icon: Icons.add_rounded,
+                    label: selectedCategory == AddonCategory.cloudStreamRepos
+                        ? 'Add CS Repo'
+                        : 'Add addon',
+                    isSelected: true,
+                    onTap: addByUrlDialog,
                   ),
                   FloxTvFocusable(
                     borderRadius: BorderRadius.circular(10),

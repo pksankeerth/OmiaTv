@@ -25,6 +25,7 @@ import 'widgets/flox_filter_box_dialog.dart';
 import 'widgets/flox_poster_action_menu.dart';
 import 'widgets/flox_quick_filter_chips.dart';
 import 'widgets/flox_search_bar.dart';
+import 'widgets/flox_slanted_ui.dart';
 
 enum FloxSearchBucket {
   all,
@@ -2294,13 +2295,9 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                 // =============================================================
                 Expanded(
                   flex: 33,
-                  child: Container(
+                  child: FloxCurvedPanel(
                     padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0E1422),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: Colors.white12),
-                    ),
+                    radius: 18,
                     child: FocusTraversalGroup(
                       policy: OrderedTraversalPolicy(),
                       child: Column(
@@ -2531,7 +2528,10 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                 // =============================================================
                 Expanded(
                   flex: 67,
-                  child: Column(
+                  child: FloxCurvedPanel(
+                    padding: const EdgeInsets.all(14),
+                    radius: 18,
+                    child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       // Source Filter Pills with Live Counts
@@ -2877,6 +2877,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                                 : _buildSingleSourceGrid(_selectedBucket),
                       ),
                     ],
+                  ),
                   ),
                 ),
               ],
@@ -3246,26 +3247,19 @@ class _SearchKeyTileState extends State<_SearchKeyTile> {
                 horizontal: widget.compact ? 6 : 4,
                 vertical: widget.compact ? 9 : 4,
               ),
-              decoration: BoxDecoration(
+              decoration: ShapeDecoration(
                 color: focused
                     ? _FloxSearchScreenState._accentCyan
-                    : const Color(0xEB141923),
-                borderRadius: BorderRadius.circular(9),
-                border: Border.all(
-                  color: focused
-                      ? _FloxSearchScreenState._accentCyan
-                      : Colors.white24,
-                  width: focused ? 2.0 : 1.2,
+                    : kFloxGlassSurfaceSubtle,
+                shape: FloxSlantedRoundedBorder(
+                  radius: 10,
+                  slant: 0.12,
+                  side: BorderSide(
+                    color: focused ? Colors.white : kFloxHairlineBorder,
+                    width: focused ? 1.8 : 1.0,
+                  ),
                 ),
-                boxShadow: focused
-                    ? [
-                        BoxShadow(
-                          color: _FloxSearchScreenState._accentCyan
-                              .withValues(alpha: 0.45),
-                          blurRadius: 12,
-                        ),
-                      ]
-                    : null,
+                shadows: focused ? const [kFloxTvFocusGlow] : null,
               ),
               child: Text(
                 widget.label,
@@ -3374,31 +3368,25 @@ class _SearchPillButtonState extends State<_SearchPillButton> {
                 horizontal: widget.compact ? 11 : 14,
                 vertical: widget.compact ? 5 : 7,
               ),
-              decoration: BoxDecoration(
+              decoration: ShapeDecoration(
                 color: focused
                     ? _FloxSearchScreenState._accentCyan
                     : widget.selected
-                        ? const Color(0xFF192739)
-                        : const Color(0xEB141923),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: focused
-                      ? _FloxSearchScreenState._accentCyan
-                      : widget.selected
-                          ? _FloxSearchScreenState._accentCyan
-                              .withValues(alpha: 0.75)
-                          : Colors.white24,
-                  width: focused ? 2.0 : 1.2,
+                        ? const Color(0xFF00B8E6)
+                        : kFloxGlassSurfaceSubtle,
+                shape: FloxSlantedRoundedBorder(
+                  radius: 12,
+                  slant: kFloxSlantFactor,
+                  side: BorderSide(
+                    color: focused
+                        ? Colors.white
+                        : widget.selected
+                            ? kFloxTvAccentLight
+                            : kFloxHairlineBorder,
+                    width: focused ? 1.8 : 1.0,
+                  ),
                 ),
-                boxShadow: focused
-                    ? [
-                        BoxShadow(
-                          color: _FloxSearchScreenState._accentCyan
-                              .withValues(alpha: 0.42),
-                          blurRadius: 12,
-                        ),
-                      ]
-                    : null,
+                shadows: focused ? const [kFloxTvFocusGlow] : null,
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -3407,18 +3395,16 @@ class _SearchPillButtonState extends State<_SearchPillButton> {
                     Icon(
                       widget.icon,
                       size: 14,
-                      color: focused
+                      color: (focused || widget.selected)
                           ? _FloxSearchScreenState._focusTextNavy
-                          : (widget.selected
-                              ? _FloxSearchScreenState._accentCyan
-                              : Colors.white),
+                          : Colors.white,
                     ),
                     const SizedBox(width: 6),
                   ],
                   Text(
                     widget.label,
                     style: TextStyle(
-                      color: focused
+                      color: (focused || widget.selected)
                           ? _FloxSearchScreenState._focusTextNavy
                           : Colors.white,
                       fontSize: 12.5,
@@ -3640,23 +3626,14 @@ class _SearchResultPosterCardState extends State<_SearchResultPosterCard> {
             onTap: widget.onTap,
             child: ValueListenableBuilder<bool>(
               valueListenable: _focused,
-              builder: (_, focused, cardBody) => AnimatedScale(
-                duration: const Duration(milliseconds: 50),
-                scale: focused ? 1.04 : 1.0,
-                child: Container(
-                  width: 138,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF121826),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: focused
-                          ? _FloxSearchScreenState._accentCyan
-                          : Colors.white12,
-                      width: focused ? 2.5 : 1.2,
-                    ),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: cardBody,
+              builder: (_, focused, cardBody) => SizedBox(
+                width: 146,
+                child: FloxSlantedCardFrame(
+                  focused: focused,
+                  radius: 16,
+                  scaleOnFocus: 1.04,
+                  backgroundColor: const Color(0xFF121826),
+                  child: cardBody!,
                 ),
               ),
               child: Stack(

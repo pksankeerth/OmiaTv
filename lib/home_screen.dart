@@ -43,6 +43,7 @@ import 'widgets/flox_ott_hub_screen.dart';
 import 'widgets/flox_quick_filter_chips.dart';
 import 'widgets/flox_poster_action_menu.dart';
 import 'widgets/flox_poster_artwork.dart';
+import 'widgets/flox_slanted_ui.dart';
 
 class _CinemetaItem {
   final String id;
@@ -267,6 +268,13 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   late final List<FocusNode> _drawerItemNodes;
   final FocusNode _drawerProfileNode = FocusNode(debugLabel: 'drawer_profile');
   final FocusNode _homeMenuPillNode = FocusNode(debugLabel: 'home_menu_pill');
+  final FocusNode _navHomePillNode = FocusNode(debugLabel: 'nav_home_pill');
+  final FocusNode _navLiveTvPillNode = FocusNode(debugLabel: 'nav_livetv_pill');
+  final FocusNode _navVodPillNode = FocusNode(debugLabel: 'nav_vod_pill');
+  final FocusNode _navSportsPillNode = FocusNode(debugLabel: 'nav_sports_pill');
+  final FocusNode _navAddonsPillNode = FocusNode(debugLabel: 'nav_addons_pill');
+  final FocusNode _navWatchlistPillNode =
+      FocusNode(debugLabel: 'nav_watchlist_pill');
   final FocusNode _homeSettingsPillNode =
       FocusNode(debugLabel: 'home_settings_pill');
   final FocusNode _homeReorderPillNode =
@@ -667,6 +675,12 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     _homeScrollController.dispose();
     _drawerProfileNode.dispose();
     _homeMenuPillNode.dispose();
+    _navHomePillNode.dispose();
+    _navLiveTvPillNode.dispose();
+    _navVodPillNode.dispose();
+    _navSportsPillNode.dispose();
+    _navAddonsPillNode.dispose();
+    _navWatchlistPillNode.dispose();
     _homeSettingsPillNode.dispose();
     _homeReorderPillNode.dispose();
     _homeCategoryPillNode.dispose();
@@ -3100,8 +3114,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                                 onTap: _openMenuDrawer,
                                 onMoveLeft: _openMenuDrawer,
                                 onMoveRight: selectedMenuIndex == 1
-                                    ? () => _focusTopBarNode(
-                                        _homeSettingsPillNode)
+                                    ? () => _focusTopBarNode(_navHomePillNode)
                                     : () => FocusScope.of(context)
                                         .focusInDirection(
                                             TraversalDirection.right),
@@ -3109,30 +3122,240 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                               ),
                             ),
                             if (selectedMenuIndex == 1) ...[
-                              const SizedBox(width: 12),
+                              const SizedBox(width: 10),
                               FocusTraversalOrder(
                                 order: const NumericFocusOrder(1),
+                                child: FloxSlantedPill(
+                                  focusNode: _navHomePillNode,
+                                  label: 'HOME',
+                                  icon: Icons.home_rounded,
+                                  isSelected: selectedMenuIndex == 1,
+                                  fontSize: 11.5,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 8),
+                                  onTap: () => _selectMenuIndex(1),
+                                  onKeyEvent: (_, event) {
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowLeft) {
+                                      _focusTopBarNode(_homeMenuPillNode);
+                                      return KeyEventResult.handled;
+                                    }
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowRight) {
+                                      _focusTopBarNode(_navLiveTvPillNode);
+                                      return KeyEventResult.handled;
+                                    }
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowDown) {
+                                      _moveDownFromTopNav();
+                                      return KeyEventResult.handled;
+                                    }
+                                    return KeyEventResult.ignored;
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              FocusTraversalOrder(
+                                order: const NumericFocusOrder(2),
+                                child: FloxSlantedPill(
+                                  focusNode: _navLiveTvPillNode,
+                                  label: 'LIVE TV',
+                                  icon: Icons.live_tv_rounded,
+                                  isSelected: selectedMenuIndex == 3,
+                                  fontSize: 11.5,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 8),
+                                  onTap: () => _selectMenuIndex(3),
+                                  onKeyEvent: (_, event) {
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowLeft) {
+                                      _focusTopBarNode(_navHomePillNode);
+                                      return KeyEventResult.handled;
+                                    }
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowRight) {
+                                      _focusTopBarNode(_navVodPillNode);
+                                      return KeyEventResult.handled;
+                                    }
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowDown) {
+                                      _moveDownFromTopNav();
+                                      return KeyEventResult.handled;
+                                    }
+                                    return KeyEventResult.ignored;
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              FocusTraversalOrder(
+                                order: const NumericFocusOrder(3),
+                                child: FloxSlantedPill(
+                                  focusNode: _navVodPillNode,
+                                  label: 'VOD',
+                                  icon: Icons.movie_creation_outlined,
+                                  isSelected: selectedMenuIndex == 2,
+                                  fontSize: 11.5,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 8),
+                                  onTap: () => _selectMenuIndex(2),
+                                  onKeyEvent: (_, event) {
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowLeft) {
+                                      _focusTopBarNode(_navLiveTvPillNode);
+                                      return KeyEventResult.handled;
+                                    }
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowRight) {
+                                      _focusTopBarNode(_navSportsPillNode);
+                                      return KeyEventResult.handled;
+                                    }
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowDown) {
+                                      _moveDownFromTopNav();
+                                      return KeyEventResult.handled;
+                                    }
+                                    return KeyEventResult.ignored;
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              FocusTraversalOrder(
+                                order: const NumericFocusOrder(4),
+                                child: FloxSlantedPill(
+                                  focusNode: _navSportsPillNode,
+                                  label: 'SPORTSHUB',
+                                  icon: Icons.sports_soccer_rounded,
+                                  isSelected: selectedMenuIndex == 4,
+                                  fontSize: 11.5,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 8),
+                                  onTap: () => _selectMenuIndex(4),
+                                  onKeyEvent: (_, event) {
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowLeft) {
+                                      _focusTopBarNode(_navVodPillNode);
+                                      return KeyEventResult.handled;
+                                    }
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowRight) {
+                                      _focusTopBarNode(_navAddonsPillNode);
+                                      return KeyEventResult.handled;
+                                    }
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowDown) {
+                                      _moveDownFromTopNav();
+                                      return KeyEventResult.handled;
+                                    }
+                                    return KeyEventResult.ignored;
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              FocusTraversalOrder(
+                                order: const NumericFocusOrder(5),
+                                child: FloxSlantedPill(
+                                  focusNode: _navAddonsPillNode,
+                                  label: 'ADDONS',
+                                  icon: Icons.extension_rounded,
+                                  isSelected: selectedMenuIndex == 5,
+                                  fontSize: 11.5,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 8),
+                                  onTap: () => _selectMenuIndex(5),
+                                  onKeyEvent: (_, event) {
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowLeft) {
+                                      _focusTopBarNode(_navSportsPillNode);
+                                      return KeyEventResult.handled;
+                                    }
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowRight) {
+                                      _focusTopBarNode(_navWatchlistPillNode);
+                                      return KeyEventResult.handled;
+                                    }
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowDown) {
+                                      _moveDownFromTopNav();
+                                      return KeyEventResult.handled;
+                                    }
+                                    return KeyEventResult.ignored;
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              FocusTraversalOrder(
+                                order: const NumericFocusOrder(6),
+                                child: FloxSlantedPill(
+                                  focusNode: _navWatchlistPillNode,
+                                  label: 'WATCHLIST',
+                                  icon: Icons.bookmark_rounded,
+                                  isSelected: selectedMenuIndex == 6,
+                                  fontSize: 11.5,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 8),
+                                  onTap: () => _selectMenuIndex(6),
+                                  onKeyEvent: (_, event) {
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowLeft) {
+                                      _focusTopBarNode(_navAddonsPillNode);
+                                      return KeyEventResult.handled;
+                                    }
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowRight) {
+                                      _focusTopBarNode(_homeSettingsPillNode);
+                                      return KeyEventResult.handled;
+                                    }
+                                    if (event is KeyDownEvent &&
+                                        event.logicalKey ==
+                                            LogicalKeyboardKey.arrowDown) {
+                                      _moveDownFromTopNav();
+                                      return KeyEventResult.handled;
+                                    }
+                                    return KeyEventResult.ignored;
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              FocusTraversalOrder(
+                                order: const NumericFocusOrder(7),
                                 child: ListenableBuilder(
                                   listenable: UpdateService.instance,
                                   builder: (_, _) => _FloatingPillButton(
                                     focusNode: _homeSettingsPillNode,
                                     icon: Icons.settings_rounded,
-                                    tooltip: 'Settings',
+                                    tooltip: 'SETTINGS',
                                     alwaysShowLabel: true,
                                     showUpdateBadge:
                                         UpdateService.instance.hasUpdate,
                                     onTap: () => _selectMenuIndex(8),
                                     onMoveLeft: () =>
-                                        _focusTopBarNode(_homeMenuPillNode),
+                                        _focusTopBarNode(_navWatchlistPillNode),
                                     onMoveRight: () =>
                                         _focusTopBarNode(_homeReorderPillNode),
                                     onMoveDown: _moveDownFromTopNav,
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 12),
+                              const SizedBox(width: 8),
                               FocusTraversalOrder(
-                                order: const NumericFocusOrder(2),
+                                order: const NumericFocusOrder(8),
                                 child: _FloatingPillButton(
                                   focusNode: _homeReorderPillNode,
                                   icon: Icons.swap_vert_rounded,
@@ -3785,7 +4008,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
       slivers: [
         SliverToBoxAdapter(
           child: SizedBox(
-            height: screenHeight,
+            height: (screenHeight * 0.80).clamp(430.0, 740.0),
             width: double.infinity,
             child: Stack(
               fit: StackFit.expand,
@@ -3800,156 +4023,192 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                     ),
                   ),
                 ),
-                if (currentHero != null)
-                  Positioned.fill(
-                    child: RepaintBoundary(
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 280),
-                        switchInCurve: Curves.easeOut,
-                        switchOutCurve: Curves.easeIn,
-                        layoutBuilder: (currentChild, previousChildren) =>
-                            Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            ...previousChildren,
-                            if (currentChild != null) currentChild,
-                          ],
+                // ~80% height full-bleed curved Hero Banner with subtle bottom-left scrim
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    24,
+                    topSafeInset + 56,
+                    24,
+                    8,
+                  ),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        color: kFloxHairlineBorder,
+                        width: 1.2,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.55),
+                          blurRadius: 28,
+                          offset: const Offset(0, 10),
                         ),
-                        child: currentHero.mediaType == 'sports' &&
-                                currentHero.backdropUrl.trim().isEmpty
-                            ? _buildSportsHeroBackdrop(
-                                currentHero,
-                                key: ValueKey<String>(currentHero.id),
-                              )
-                            : SizedBox.expand(
-                                key: ValueKey<String>(currentHero.id),
-                                child: FloxPosterArtwork(
-                                  key: ValueKey<String>(
-                                    'hero_art_${currentHero.id}',
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(21),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (currentHero != null)
+                            RepaintBoundary(
+                              child: AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 280),
+                                switchInCurve: Curves.easeOut,
+                                switchOutCurve: Curves.easeIn,
+                                layoutBuilder:
+                                    (currentChild, previousChildren) => Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    ...previousChildren,
+                                    if (currentChild != null) currentChild,
+                                  ],
+                                ),
+                                child: currentHero.mediaType == 'sports' &&
+                                        currentHero.backdropUrl.trim().isEmpty
+                                    ? _buildSportsHeroBackdrop(
+                                        currentHero,
+                                        key: ValueKey<String>(currentHero.id),
+                                      )
+                                    : SizedBox.expand(
+                                        key: ValueKey<String>(currentHero.id),
+                                        child: FloxPosterArtwork(
+                                          key: ValueKey<String>(
+                                            'hero_${currentHero.id}_${currentHero.mediaType}',
+                                          ),
+                                          primaryUrl: currentHero.backdropUrl,
+                                          fallbackBackdropUrl:
+                                              currentHero.posterUrl,
+                                          imdbId: RegExp(
+                                            r'^tt\d+$',
+                                            caseSensitive: false,
+                                          ).hasMatch(currentHero.id.trim())
+                                              ? currentHero.id.trim()
+                                              : '',
+                                          title: currentHero.title,
+                                          badge: currentHero.heroBadge,
+                                          year: currentHero.year,
+                                          isBackdrop: true,
+                                          cacheWidth: 1280,
+                                          fit: BoxFit.cover,
+                                          alignment: Alignment.center,
+                                        ),
+                                      ),
+                              ),
+                            ),
+                          // Shared muted inline trailer overlay inside the full-bleed Hero.
+                          if (currentHero != null &&
+                              currentHero.mediaType != 'sports')
+                            Positioned.fill(
+                              child: ValueListenableBuilder<
+                                  _InlineTrailerViewState>(
+                                valueListenable: _inlineTrailerNotifier,
+                                builder: (_, trailerState, _) {
+                                  final isThisHero = trailerState.targetKey ==
+                                      'hero:${currentHero.id}';
+                                  final vc = trailerState.controller;
+                                  final show = isThisHero &&
+                                      vc != null &&
+                                      trailerState.ready &&
+                                      vc.value.isInitialized &&
+                                      !vc.value.hasError &&
+                                      vc.value.size.width > 0 &&
+                                      vc.value.size.height > 0;
+                                  return IgnorePointer(
+                                    child: AnimatedSwitcher(
+                                      duration:
+                                          const Duration(milliseconds: 350),
+                                      switchInCurve: Curves.easeOut,
+                                      switchOutCurve: Curves.easeIn,
+                                      child: show
+                                          ? SizedBox.expand(
+                                              key: ValueKey<String>(
+                                                'hero_vid_${currentHero.id}',
+                                              ),
+                                              child: FittedBox(
+                                                fit: BoxFit.cover,
+                                                clipBehavior: Clip.hardEdge,
+                                                child: SizedBox(
+                                                  width: vc.value.size.width,
+                                                  height: vc.value.size.height,
+                                                  child: VideoPlayer(vc),
+                                                ),
+                                              ),
+                                            )
+                                          : const SizedBox.shrink(
+                                              key: ValueKey<String>(
+                                                  'hero_vid_empty'),
+                                            ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          // Bright artwork scrim: dark gradient ONLY behind bottom-left text/buttons.
+                          const Positioned.fill(
+                            child: IgnorePointer(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: RadialGradient(
+                                    center: Alignment(-0.88, 0.92),
+                                    radius: 1.05,
+                                    stops: [0.0, 0.42, 0.72, 1.0],
+                                    colors: [
+                                      Color(0xDE070A10),
+                                      Color(0x9E070A10),
+                                      Color(0x38070A10),
+                                      Colors.transparent,
+                                    ],
                                   ),
-                                  primaryUrl: currentHero.backdropUrl,
-                                  fallbackBackdropUrl: currentHero.posterUrl,
-                                  imdbId: RegExp(
-                                    r'^tt\d+$',
-                                    caseSensitive: false,
-                                  ).hasMatch(currentHero.id.trim())
-                                      ? currentHero.id.trim()
-                                      : '',
-                                  title: currentHero.title,
-                                  badge: currentHero.heroBadge,
-                                  year: currentHero.year,
-                                  isBackdrop: true,
-                                  cacheWidth: 1280,
-                                  fit: BoxFit.cover,
-                                  alignment: Alignment.center,
                                 ),
                               ),
-                      ),
-                    ),
-                  ),
-                // Shared muted inline trailer overlay inside the full-bleed Hero.
-                if (currentHero != null && currentHero.mediaType != 'sports')
-                  Positioned.fill(
-                    child: ValueListenableBuilder<_InlineTrailerViewState>(
-                      valueListenable: _inlineTrailerNotifier,
-                      builder: (_, trailerState, _) {
-                        final isThisHero =
-                            trailerState.targetKey == 'hero:${currentHero.id}';
-                        final vc = trailerState.controller;
-                        final show = isThisHero &&
-                            vc != null &&
-                            trailerState.ready &&
-                            vc.value.isInitialized &&
-                            !vc.value.hasError &&
-                            vc.value.size.width > 0 &&
-                            vc.value.size.height > 0;
-                        return IgnorePointer(
-                          child: AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 350),
-                            switchInCurve: Curves.easeOut,
-                            switchOutCurve: Curves.easeIn,
-                            child: show
-                                ? SizedBox.expand(
-                                    key: ValueKey<String>(
-                                      'hero_vid_${currentHero.id}',
-                                    ),
-                                    child: FittedBox(
-                                      fit: BoxFit.cover,
-                                      clipBehavior: Clip.hardEdge,
-                                      child: SizedBox(
-                                        width: vc.value.size.width,
-                                        height: vc.value.size.height,
-                                        child: VideoPlayer(vc),
-                                      ),
-                                    ),
-                                  )
-                                : const SizedBox.shrink(
-                                    key: ValueKey<String>('hero_vid_empty'),
-                                  ),
+                            ),
                           ),
-                        );
-                      },
-                    ),
-                  ),
-                // Subtle top scrim strictly behind floating top navigation pills.
-                const Positioned(
-                  left: 0,
-                  right: 0,
-                  top: 0,
-                  height: 110,
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Color(0x6606090F),
-                            Colors.transparent,
+                          if (heroItems.length > 1) ...[
+                            Positioned(
+                              left: 14,
+                              top: 0,
+                              bottom: 0,
+                              child: Center(
+                                child: FloxSlantedPill(
+                                  icon: Icons.chevron_left_rounded,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 10),
+                                  onTap: () {
+                                    _pauseHeroAutoRotateBriefly();
+                                    setState(() {
+                                      heroIndex =
+                                          (heroIndex - 1 + heroItems.length) %
+                                              heroItems.length;
+                                    });
+                                    _precacheAdjacentHeroSlides();
+                                  },
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              right: 14,
+                              top: 0,
+                              bottom: 0,
+                              child: Center(
+                                child: FloxSlantedPill(
+                                  icon: Icons.chevron_right_rounded,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 10),
+                                  onTap: () {
+                                    _pauseHeroAutoRotateBriefly();
+                                    setState(() {
+                                      heroIndex =
+                                          (heroIndex + 1) % heroItems.length;
+                                    });
+                                    _precacheAdjacentHeroSlides();
+                                  },
+                                ),
+                              ),
+                            ),
                           ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                // Bright artwork scrim: dark gradient ONLY behind bottom-left text/buttons.
-                const Positioned.fill(
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: RadialGradient(
-                          center: Alignment(-0.88, 0.92),
-                          radius: 1.05,
-                          stops: [0.0, 0.42, 0.72, 1.0],
-                          colors: [
-                            Color(0xDE070A10),
-                            Color(0x9E070A10),
-                            Color(0x38070A10),
-                            Colors.transparent,
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                // Thin bottom lip blend into the rows background below the hero.
-                const Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: 92,
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.bottomCenter,
-                          end: Alignment.topCenter,
-                          colors: [
-                            Color(0xE6070A10),
-                            Color(0x66070A10),
-                            Colors.transparent,
-                          ],
-                        ),
+                        ],
                       ),
                     ),
                   ),
@@ -4869,7 +5128,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
             ),
             const SizedBox(height: 6),
             SizedBox(
-              height: 256,
+              height: 304,
               child: ListView.separated(
                 clipBehavior: Clip.none,
                 padding:
@@ -5243,16 +5502,14 @@ class _HeroActionPillState extends State<_HeroActionPill> {
 
   @override
   Widget build(BuildContext context) {
-    const accent = Color(0xFF38BDF8);
-    const bgDark = Color(0xFF090B10);
-    final bgColor = widget.isPrimary
-        ? (_focused ? accent : const Color(0xFFF43F5E))
-        : (_focused
-            ? const Color(0xFF162032)
-            : const Color(0xFF141824).withValues(alpha: 0.85));
-    final fgColor = widget.isPrimary
-        ? (_focused ? bgDark : Colors.white)
-        : (_focused ? accent : Colors.white);
+    final bgColor = _focused
+        ? kFloxTvFocusFill
+        : (widget.isPrimary
+            ? const Color(0xFF00B8E6)
+            : kFloxGlassSurfaceSubtle);
+    final fgColor = (_focused || widget.isPrimary)
+        ? kFloxTvInvertedText
+        : Colors.white;
 
     return MouseRegion(
       onEnter: (_) => _setFocused(true),
@@ -5293,44 +5550,46 @@ class _HeroActionPillState extends State<_HeroActionPill> {
         child: GestureDetector(
           onTap: widget.onTap,
           child: AnimatedScale(
-            scale: _focused ? 1.07 : 1.0,
-            duration: const Duration(milliseconds: 115),
-            curve: Curves.easeOutCubic,
+            scale: _focused ? 1.05 : 1.0,
+            duration: kFloxFocusDuration,
+            curve: Curves.easeOut,
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 100),
+              duration: kFloxFocusDuration,
               curve: Curves.easeOut,
               padding: EdgeInsets.symmetric(
-                horizontal: widget.isPrimary ? 15 : 13,
-                vertical: 9.5,
+                horizontal: widget.isPrimary ? 18 : 15,
+                vertical: 10,
               ),
-              decoration: BoxDecoration(
+              decoration: ShapeDecoration(
                 color: bgColor,
-                borderRadius: BorderRadius.circular(9),
-                border: Border.all(
-                  color: widget.isPrimary
-                      ? (_focused ? Colors.white : Colors.transparent)
-                      : (_focused ? accent : Colors.white24),
-                  width: _focused ? 1.8 : 1.0,
+                shape: FloxSlantedRoundedBorder(
+                  radius: 13,
+                  slant: kFloxSlantFactor,
+                  side: BorderSide(
+                    color: _focused
+                        ? Colors.white
+                        : (widget.isPrimary
+                            ? kFloxTvAccentLight
+                            : kFloxHairlineBorder),
+                    width: _focused ? 1.8 : 1.0,
+                  ),
                 ),
+                shadows: _focused ? const [kFloxTvFocusGlow] : null,
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
                     widget.icon,
-                    color: !widget.isPrimary && !_focused && widget.label == 'Streams'
-                        ? accent
-                        : (!widget.isPrimary && !_focused && widget.label == 'Trailer'
-                            ? Colors.white70
-                            : fgColor),
-                    size: widget.isPrimary ? 16 : 15,
+                    color: fgColor,
+                    size: widget.isPrimary ? 17 : 15,
                   ),
                   const SizedBox(width: 6),
                   Text(
                     widget.label,
                     style: TextStyle(
                       color: fgColor,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w800,
                       fontSize: FloxTypography.bodyTitleSize,
                     ),
                   ),
@@ -5696,35 +5955,16 @@ class _HomePosterCardState extends State<_HomePosterCard> {
           onLongPress: _openPosterActions,
           onSecondaryTapDown: (_) => _openPosterActions(),
           child: RepaintBoundary(
-            child: AnimatedScale(
-              scale: active ? 1.04 : 1.0,
-              duration: const Duration(milliseconds: 90),
-              curve: Curves.easeOut,
-              child: Container(
-                width: _fixedCardWidth,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(13),
-                  border: Border.all(
-                    color: active ? kFloxTvAccent : Colors.white12,
-                    width: active ? 3.5 : 1.0,
-                  ),
-                  boxShadow: active
-                      ? const [
-                          BoxShadow(
-                            color: Color(0x8800D4FF),
-                            blurRadius: 18,
-                            spreadRadius: 1,
-                          ),
-                        ]
-                      : null,
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(active ? 9.5 : 12),
-                  child: Container(
-                    color: const Color(0xFF141824),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
+            child: SizedBox(
+              width: _fixedCardWidth,
+              child: FloxSlantedCardFrame(
+                focused: active,
+                radius: 16,
+                scaleOnFocus: 1.04,
+                backgroundColor: const Color(0xFF141824),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
                         FloxPosterArtwork(
                           primaryUrl: primaryImageUrl,
                           fallbackBackdropUrl: normBackdrop,
@@ -6018,8 +6258,6 @@ class _HomePosterCardState extends State<_HomePosterCard> {
               ),
             ),
           ),
-        ),
-      ),
     );
   }
 }
@@ -6104,27 +6342,29 @@ class _FloatingPillButtonState extends State<_FloatingPillButton> {
           child: GestureDetector(
             onTap: widget.onTap,
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 100),
+              duration: kFloxFocusDuration,
               curve: Curves.easeOut,
               height: 36,
-              clipBehavior: Clip.antiAlias,
               padding: EdgeInsets.symmetric(
-                horizontal: showLabel ? 12 : 8,
+                horizontal: showLabel ? 13 : 9,
               ),
-              decoration: BoxDecoration(
+              decoration: ShapeDecoration(
                 color: isFocused
                     ? kFloxTvFocusFill
-                    : const Color(0xFF131824),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: isFocused
-                      ? kFloxTvAccent
-                      : (widget.isHighlighted
-                          ? kFloxTvAccent.withValues(alpha: 0.55)
-                          : Colors.white24),
-                  width: isFocused ? 2.0 : 1.0,
+                    : kFloxGlassSurfaceSubtle,
+                shape: FloxSlantedRoundedBorder(
+                  radius: 13,
+                  slant: kFloxSlantFactor,
+                  side: BorderSide(
+                    color: isFocused
+                        ? Colors.white
+                        : (widget.isHighlighted
+                            ? kFloxTvAccent.withValues(alpha: 0.65)
+                            : kFloxHairlineBorder),
+                    width: isFocused ? 1.8 : 1.0,
+                  ),
                 ),
-                boxShadow: isFocused ? kFloxTvDoubleRingShadows : null,
+                shadows: isFocused ? const [kFloxTvFocusGlow] : null,
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,

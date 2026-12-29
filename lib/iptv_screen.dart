@@ -19,6 +19,7 @@ import 'widgets/flox_channel_action_row.dart';
 import 'widgets/flox_filter_box_dialog.dart';
 import 'widgets/flox_quick_filter_chips.dart';
 import 'widgets/flox_search_bar.dart';
+import 'widgets/flox_slanted_ui.dart';
 import 'widgets/live_clock_widget.dart';
 
 export 'iptv_ingestion.dart';
@@ -3236,37 +3237,41 @@ class _LiveChipPillState extends State<_LiveChipPill> {
 
   @override
   Widget build(BuildContext context) {
+    final highlighted = _focused || widget.selected;
+    final fgColor = highlighted ? kFloxTvInvertedText : Colors.white;
     return FloxTvFocusable(
       focusNode: widget.focusNode,
       onFocusChange: (f) => setState(() => _focused = f),
       onTap: widget.onPressed,
       child: AnimatedScale(
-        duration: const Duration(milliseconds: 110),
-        scale: _focused ? 1.05 : 1.0,
+        duration: kFloxFocusDuration,
+        scale: _focused ? 1.04 : 1.0,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 110),
+          duration: kFloxFocusDuration,
           padding: EdgeInsets.symmetric(
-            horizontal: widget.compact ? 11 : 13,
-            vertical: widget.compact ? 5 : 7,
+            horizontal: widget.compact ? 12 : 14,
+            vertical: widget.compact ? 6 : 8,
           ),
           alignment: Alignment.center,
-          decoration: BoxDecoration(
-            gradient: _focused ? kTvFocusGradient : null,
+          decoration: ShapeDecoration(
             color: _focused
-                ? null
+                ? kFloxTvFocusFill
                 : widget.selected
-                    ? const Color(0xFF192739)
-                    : const Color(0xEB141923),
-            borderRadius: BorderRadius.circular(9),
-            border: Border.all(
-              color: _focused
-                  ? kFloxTvAccent
-                  : widget.selected
-                      ? widget.accentColor
-                      : Colors.white24,
-              width: _focused ? 2.0 : 1.5,
+                    ? const Color(0xFF00B8E6)
+                    : kFloxGlassSurfaceSubtle,
+            shape: FloxSlantedRoundedBorder(
+              radius: 12,
+              slant: kFloxSlantFactor,
+              side: BorderSide(
+                color: _focused
+                    ? Colors.white
+                    : widget.selected
+                        ? kFloxTvAccentLight
+                        : kFloxHairlineBorder,
+                width: _focused ? 1.8 : 1.0,
+              ),
             ),
-            boxShadow: _focused ? kFloxTvDoubleRingShadows : null,
+            shadows: _focused ? const [kFloxTvFocusGlow] : null,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -3276,7 +3281,7 @@ class _LiveChipPillState extends State<_LiveChipPill> {
                 Icon(
                   widget.icon,
                   size: widget.compact ? 14 : 16,
-                  color: _focused ? kFloxTvInvertedText : Colors.white,
+                  color: fgColor,
                 ),
                 const SizedBox(width: 5),
               ],
@@ -3285,7 +3290,7 @@ class _LiveChipPillState extends State<_LiveChipPill> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: _focused ? kFloxTvInvertedText : Colors.white,
+                  color: fgColor,
                   fontSize: 12.5,
                   fontWeight: FontWeight.w800,
                 ),

@@ -19,6 +19,7 @@ import 'widgets/flox_filter_box_dialog.dart';
 import 'widgets/flox_poster_action_menu.dart';
 import 'widgets/flox_poster_artwork.dart';
 import 'widgets/flox_quick_filter_chips.dart';
+import 'widgets/flox_slanted_ui.dart';
 
 enum _WatchlistSection { watchlist, continueWatching }
 
@@ -1699,31 +1700,27 @@ class _WatchlistHeaderPillState extends State<_WatchlistHeaderPill> {
         child: GestureDetector(
           onTap: widget.onTap,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 130),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
+            duration: kFloxFocusDuration,
+            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8),
+            decoration: ShapeDecoration(
               color: active
-                  ? const Color(0xFF162032)
+                  ? kFloxTvFocusFill
                   : widget.selected
-                      ? widget.accentColor.withValues(alpha: 0.18)
-                      : const Color(0xFF111622),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color: active
-                    ? widget.accentColor
-                    : widget.selected
-                        ? widget.accentColor.withValues(alpha: 0.7)
-                        : Colors.white12,
-                width: active ? 2 : 1,
+                      ? const Color(0xFF00B8E6)
+                      : kFloxGlassSurfaceSubtle,
+              shape: FloxSlantedRoundedBorder(
+                radius: 13,
+                slant: kFloxSlantFactor,
+                side: BorderSide(
+                  color: active
+                      ? Colors.white
+                      : widget.selected
+                          ? kFloxTvAccentLight
+                          : kFloxHairlineBorder,
+                  width: active ? 1.8 : 1.0,
+                ),
               ),
-              boxShadow: active
-                  ? [
-                      BoxShadow(
-                        color: widget.accentColor.withValues(alpha: 0.35),
-                        blurRadius: 12,
-                      ),
-                    ]
-                  : null,
+              shadows: active ? const [kFloxTvFocusGlow] : null,
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -1731,8 +1728,8 @@ class _WatchlistHeaderPillState extends State<_WatchlistHeaderPill> {
                 Icon(
                   widget.icon,
                   size: 15,
-                  color: active || widget.selected
-                      ? widget.accentColor
+                  color: (active || widget.selected)
+                      ? kFloxTvInvertedText
                       : Colors.white70,
                 ),
                 const SizedBox(width: 7),

@@ -24,6 +24,7 @@ import 'settings_screen.dart';
 import 'settings_theme_store.dart';
 import 'tv_focus.dart';
 import 'widgets/flox_seek_bar.dart';
+import 'widgets/flox_slanted_ui.dart';
 import 'widgets/live_clock_widget.dart';
 
 class FloxPlayerEpisodeItem {
@@ -4007,31 +4008,85 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                       onPressed: _exitPlayer,
                     ),
                   ),
-                const SizedBox(width: 16),
+                const SizedBox(width: 14),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _activeTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 19,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                      if (_activeSubtitle.isNotEmpty)
+                  child: FloxCurvedPanel(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    radius: 16,
+                    backgroundColor: kFloxGlassSurface,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                         Text(
-                          _activeSubtitle,
+                          'HOME > NOW PLAYING',
+                          style: TextStyle(
+                            color: kFloxTvAccent.withValues(alpha: 0.90),
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.0,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          _activeTitle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 12.5,
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w900,
                           ),
                         ),
+                        if (_activeSubtitle.isNotEmpty)
+                          Text(
+                            _activeSubtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 9,
+                  ),
+                  decoration: ShapeDecoration(
+                    color: kFloxGlassSurface,
+                    shape: const FloxSlantedRoundedBorder(
+                      radius: 12,
+                      slant: kFloxSlantFactor,
+                      side: BorderSide(color: kFloxHairlineBorder, width: 1.0),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.speed_rounded,
+                        size: 14,
+                        color: kFloxTvAccent,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        _showSeekBar ? 'VOD • STREAM' : 'LIVE • STREAM',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -4039,7 +4094,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
             ),
           ),
 
-          // Bottom Control Bar (Single all-corners-curved glass container)
+          // Bottom Control Bar (Curved-rectangle glass container)
           Center(
             child: Container(
               margin: EdgeInsets.fromLTRB(
@@ -4053,10 +4108,10 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                 vertical: _showSeekBar ? 14 : 10,
               ),
             decoration: BoxDecoration(
-              color: const Color(0xFF0E131F).withValues(alpha: 0.88),
-              borderRadius: BorderRadius.circular(24),
+              color: kFloxGlassSurface,
+              borderRadius: BorderRadius.circular(22),
               border: Border.all(
-                color: Colors.white.withValues(alpha: 0.14),
+                color: kFloxHairlineBorder,
                 width: 1.0,
               ),
               boxShadow: [
@@ -4667,28 +4722,31 @@ class _OsdChipButtonState extends State<_OsdChipButton> {
         onKeyEvent: widget.onKeyEvent,
         onTap: widget.enabled ? widget.onPressed : () {},
         child: AnimatedScale(
-        duration: const Duration(milliseconds: 110),
+        duration: kFloxFocusDuration,
         scale: _focused ? 1.04 : 1.0,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 110),
+          duration: kFloxFocusDuration,
           height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 13),
-          decoration: BoxDecoration(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: ShapeDecoration(
             color: _focused
                 ? kFloxTvFocusFill
                 : widget.highlight
                     ? kFloxTvAccent.withValues(alpha: 0.18)
-                    : const Color(0xD90E1522),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: _focused
-                  ? kFloxTvAccent
-                  : widget.highlight
-                      ? kFloxTvAccent.withValues(alpha: 0.55)
-                      : Colors.white.withValues(alpha: 0.14),
-              width: _focused ? 2.0 : 1.2,
+                    : kFloxGlassSurfaceSubtle,
+            shape: FloxSlantedRoundedBorder(
+              radius: 12,
+              slant: kFloxSlantFactor,
+              side: BorderSide(
+                color: _focused
+                    ? Colors.white
+                    : widget.highlight
+                        ? kFloxTvAccent.withValues(alpha: 0.65)
+                        : kFloxHairlineBorder,
+                width: _focused ? 1.8 : 1.0,
+              ),
             ),
-            boxShadow: _focused ? kFloxTvDoubleRingShadows : null,
+            shadows: _focused ? const [kFloxTvFocusGlow] : null,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
