@@ -1234,6 +1234,8 @@ class _AddonsManagerScreenState extends State<AddonsManagerScreen> {
                   children: [
                     Row(
                       children: [
+                        const FloxInnerBackHomeHeader(),
+                        const SizedBox(width: 14),
                         const Text(
                           'Addons',
                           style: TextStyle(

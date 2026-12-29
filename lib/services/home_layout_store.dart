@@ -30,6 +30,10 @@ class FloxHomeLayoutStore extends ChangeNotifier {
     FloxHomeRowMeta('genres', 'Genres'),
     FloxHomeRowMeta('new_movies', 'New Releases • Movies'),
     FloxHomeRowMeta('new_series', 'New Releases • Series'),
+    FloxHomeRowMeta('fresh_global_movies', 'Fresh Global Movies'),
+    FloxHomeRowMeta('fresh_global_series', 'Fresh Global Series'),
+    FloxHomeRowMeta('coming_soon_movies', 'Coming Soon Movies'),
+    FloxHomeRowMeta('coming_soon_series', 'Coming Soon Series'),
   ];
 
   static List<String> get defaultRowIds =>

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:qr_flutter/qr_flutter.dart';
+import 'addons_manager_pane.dart';
 import 'flox_media_engine.dart';
 import 'flox_qr_import.dart';
 import 'flox_typography.dart';
@@ -25,7 +26,6 @@ import 'settings_panes.dart';
 import 'settings_theme_store.dart';
 import 'sports_hub_screen.dart';
 import 'tv_focus.dart';
-import 'watchlist_screen.dart';
 import 'widgets/flox_poster_artwork.dart';
 import 'widgets/flox_slanted_ui.dart';
 import 'widgets/initial_sync_screen.dart';
@@ -35,12 +35,14 @@ export 'services/settings_store.dart';
 class FloxSettingsScreen extends StatefulWidget {
   final VoidCallback? onOpenSportsHub;
   final VoidCallback? onBackToHome;
+  final VoidCallback? onOpenAddons;
   final int initialCategoryIndex;
 
   const FloxSettingsScreen({
     super.key,
     this.onOpenSportsHub,
     this.onBackToHome,
+    this.onOpenAddons,
     this.initialCategoryIndex = 0,
   });
 
@@ -3026,22 +3028,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                 ),
                 const SizedBox(width: 8),
               ],
-              FloxSlantedPill(
-                label: 'Watchlist',
-                icon: Icons.bookmark_rounded,
-                fontSize: 11.5,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 7,
-                ),
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => const FloxWatchlistScreen(),
-                    ),
-                  );
-                },
-              ),
             ],
           ),
         ),
@@ -5283,6 +5269,35 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
           ),
         ),
         const SizedBox(height: 16),
+        _ConfigQuickActionCard(
+          icon: Icons.extension_rounded,
+          title: 'Browse & Manage Addons',
+          subtitle: 'Open the full Addons hub for community catalogs, repos & installed extensions',
+          onTap: () {
+            if (widget.onOpenAddons != null) {
+              widget.onOpenAddons!();
+              return;
+            }
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (routeCtx) => Scaffold(
+                  backgroundColor: FloxExtendedSettingsStore.effectiveBackground,
+                  body: SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(28, 16, 28, 16),
+                      child: FloxAddonsManagerPane(
+                        onBack: () => Navigator.of(routeCtx).maybePop(),
+                        onHome: () => Navigator.of(routeCtx)
+                            .popUntil((route) => route.isFirst),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 10),
         _ConfigQuickActionCard(
           icon: Icons.extension_rounded,
           title: 'Add Stremio Addon (manifest.json)',

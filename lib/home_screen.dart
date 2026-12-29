@@ -397,27 +397,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted && isMenuOpen) setState(() {});
     });
-    _heroAutoAdvanceTimer =
-        Timer.periodic(const Duration(seconds: 9), (_) {
-      final pausedByUser = _heroUserPausedUntil != null &&
-          DateTime.now().isBefore(_heroUserPausedUntil!);
-      final heroTrailerPlaying = _sharedTrailerReady &&
-          _sharedTrailerTargetKey != null &&
-          _sharedTrailerTargetKey!.startsWith('hero:') &&
-          _heroTrailerStartedAt != null &&
-          DateTime.now().difference(_heroTrailerStartedAt!) <
-              const Duration(seconds: 25);
-      if (!mounted ||
-          selectedMenuIndex != 1 ||
-          isMenuOpen ||
-          _appInBackground ||
-          pausedByUser ||
-          heroTrailerPlaying ||
-          heroItems.length <= 1) {
-        return;
-      }
-      _setHeroSlideIndex((heroIndex + 1) % heroItems.length);
-    });
+    _startHeroAutoAdvanceTimer();
     _lastMenuOpenState = isMenuOpen;
     FloxNavShell.instance.addListener(_onNavShellChanged);
     unawaited(FloxHomeLayoutStore.instance.load());
@@ -461,8 +441,33 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     }
   }
 
+  void _startHeroAutoAdvanceTimer() {
+    _heroAutoAdvanceTimer?.cancel();
+    _heroAutoAdvanceTimer = Timer.periodic(const Duration(seconds: 9), (_) {
+      final pausedByUser = _heroUserPausedUntil != null &&
+          DateTime.now().isBefore(_heroUserPausedUntil!);
+      final heroTrailerPlaying = _sharedTrailerReady &&
+          _sharedTrailerTargetKey != null &&
+          _sharedTrailerTargetKey!.startsWith('hero:') &&
+          _heroTrailerStartedAt != null &&
+          DateTime.now().difference(_heroTrailerStartedAt!) <
+              const Duration(seconds: 25);
+      if (!mounted ||
+          selectedMenuIndex != 1 ||
+          isMenuOpen ||
+          _appInBackground ||
+          pausedByUser ||
+          heroTrailerPlaying ||
+          heroItems.length <= 1) {
+        return;
+      }
+      _setHeroSlideIndex((heroIndex + 1) % heroItems.length);
+    });
+  }
+
   void _pauseHeroAutoRotateBriefly() {
     _heroUserPausedUntil = DateTime.now().add(const Duration(seconds: 12));
+    _startHeroAutoAdvanceTimer();
   }
 
   void _publishInlineTrailerState() {
@@ -3129,6 +3134,8 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                                                           _settingsInitialCategory,
                                                       onBackToHome: () =>
                                                           _selectMenuIndex(1),
+                                                      onOpenAddons: () =>
+                                                          _selectMenuIndex(5),
                                                       onOpenSportsHub: () =>
                                                           setState(() {
                                                         _openedSportsHubFromSettings =
@@ -3145,6 +3152,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
             if (!isMenuOpen &&
                 selectedMenuIndex != 2 &&
                 selectedMenuIndex != 3 &&
+                selectedMenuIndex != 5 &&
                 selectedMenuIndex != 6 &&
                 selectedMenuIndex != 7 &&
                 selectedMenuIndex != 8)
@@ -4161,13 +4169,19 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     final profileDisplayName =
         _activeProfile?.name ?? FloxProfileStorage.activeProfileId;
 
+    final topBarClearance = topSafeInset + 56.0;
+    final visibleBelowBar =
+        (screenHeight - topBarClearance).clamp(360.0, screenHeight);
+    final heroCardHeight =
+        (visibleBelowBar * 0.90).clamp(380.0, visibleBelowBar - 28.0);
+
     return CustomScrollView(
       controller: _homeScrollController,
       cacheExtent: 600,
       slivers: [
         SliverToBoxAdapter(
           child: SizedBox(
-            height: (screenHeight * 0.80).clamp(430.0, 740.0),
+            height: topBarClearance + heroCardHeight + 8.0,
             width: double.infinity,
             child: Stack(
               fit: StackFit.expand,
@@ -4182,11 +4196,11 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                     ),
                   ),
                 ),
-                // ~80% height full-bleed curved Hero Banner with subtle bottom-left scrim
+                // ~90% height full-bleed curved Hero Banner with subtle bottom-left scrim
                 Padding(
                   padding: EdgeInsets.fromLTRB(
                     24,
-                    topSafeInset + 56,
+                    topBarClearance,
                     24,
                     8,
                   ),
@@ -4852,212 +4866,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   Future<void> _openReorderHomeRowsDialog() async {
     await showFloxDialogWithFocusRestore<void>(
       context: context,
-      builder: (ctx) => ListenableBuilder(
-        listenable: FloxHomeLayoutStore.instance,
-        builder: (context, _) {
-          final rows = FloxHomeLayoutStore.instance.homeRowOrder;
-          return Dialog(
-            backgroundColor: const Color(0xFF0E131F),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
-              side: BorderSide(color: _tvAccent.withValues(alpha: 0.6)),
-            ),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520, maxHeight: 540),
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Row(
-                      children: [
-                        Icon(
-                          Icons.swap_vert_rounded,
-                          color: _tvAccent,
-                          size: 20,
-                        ),
-                        SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            'Reorder Home Screen Rows',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: FloxTypography.sectionHeaderSize,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Move Indian OTT, Rest of the World OTT, Live TV, or Movies/Series into your preferred order. Syncs automatically to Cloud Vault.',
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.65),
-                        fontSize: FloxTypography.subtitleSize,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Expanded(
-                      child: ListView.separated(
-                        itemCount: rows.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 8),
-                        itemBuilder: (_, idx) {
-                          final rowId = rows[idx];
-                          final label = FloxHomeLayoutStore.labelForRow(rowId);
-                          return Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF141824),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: Colors.white12),
-                            ),
-                            child: Row(
-                              children: [
-                                Text(
-                                  '${idx + 1}.',
-                                  style: const TextStyle(
-                                    color: _tvAccent,
-                                    fontWeight: FontWeight.w900,
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    label,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: FloxTypography.bodyTitleSize,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                                FloxTvFocusable(
-                                  autofocus: idx == 0,
-                                  borderRadius: BorderRadius.circular(8),
-                                  onTap: idx > 0
-                                      ? () => FloxHomeLayoutStore.instance
-                                          .moveHomeRow(rowId, -1)
-                                      : null,
-                                  builder: (_, focused) => Container(
-                                    padding: const EdgeInsets.all(6),
-                                    decoration: BoxDecoration(
-                                      color: focused
-                                          ? _tvAccent
-                                          : const Color(0xFF1E293B),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Icon(
-                                      Icons.arrow_upward_rounded,
-                                      size: 16,
-                                      color: focused
-                                          ? const Color(0xFF0A111F)
-                                          : (idx > 0
-                                              ? Colors.white
-                                              : Colors.white24),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                FloxTvFocusable(
-                                  borderRadius: BorderRadius.circular(8),
-                                  onTap: idx < rows.length - 1
-                                      ? () => FloxHomeLayoutStore.instance
-                                          .moveHomeRow(rowId, 1)
-                                      : null,
-                                  builder: (_, focused) => Container(
-                                    padding: const EdgeInsets.all(6),
-                                    decoration: BoxDecoration(
-                                      color: focused
-                                          ? _tvAccent
-                                          : const Color(0xFF1E293B),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Icon(
-                                      Icons.arrow_downward_rounded,
-                                      size: 16,
-                                      color: focused
-                                          ? const Color(0xFF0A111F)
-                                          : (idx < rows.length - 1
-                                              ? Colors.white
-                                              : Colors.white24),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        FloxTvFocusable(
-                          borderRadius: BorderRadius.circular(9),
-                          onTap: () =>
-                              FloxHomeLayoutStore.instance.resetToDefaults(),
-                          builder: (_, focused) => Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 9,
-                            ),
-                            decoration: BoxDecoration(
-                              color: focused
-                                  ? const Color(0xFF1E293B)
-                                  : Colors.white.withValues(alpha: 0.06),
-                              borderRadius: BorderRadius.circular(9),
-                              border: Border.all(
-                                color: focused ? _tvAccent : Colors.white24,
-                              ),
-                            ),
-                            child: const Text(
-                              'Reset Order',
-                              style: TextStyle(
-                                color: Colors.white70,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        FloxTvFocusable(
-                          borderRadius: BorderRadius.circular(9),
-                          onTap: () => Navigator.pop(ctx),
-                          builder: (_, focused) => Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 9,
-                            ),
-                            decoration: BoxDecoration(
-                              color: focused
-                                  ? const Color(0xFF34D399)
-                                  : _tvAccent,
-                              borderRadius: BorderRadius.circular(9),
-                            ),
-                            child: const Text(
-                              'Done',
-                              style: TextStyle(
-                                color: Color(0xFF0A111F),
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
+      builder: (ctx) => const _ReorderHomeRowsDialog(),
     );
   }
 
@@ -5449,10 +5258,13 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   Widget _buildAddonsHubView() {
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(40, 18, 40, 16),
+        padding: const EdgeInsets.fromLTRB(32, 16, 32, 16),
         child: FocusTraversalGroup(
           policy: OrderedTraversalPolicy(),
-          child: const FloxAddonsManagerPane(),
+          child: FloxAddonsManagerPane(
+            onBack: () => _selectMenuIndex(1),
+            onHome: () => _selectMenuIndex(1),
+          ),
         ),
       ),
     );
@@ -5687,6 +5499,304 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
             ),
           ),
         ),
+    );
+  }
+}
+
+class _ReorderHomeRowsDialog extends StatefulWidget {
+  const _ReorderHomeRowsDialog();
+
+  @override
+  State<_ReorderHomeRowsDialog> createState() => _ReorderHomeRowsDialogState();
+}
+
+class _ReorderHomeRowsDialogState extends State<_ReorderHomeRowsDialog> {
+  final ScrollController _scrollController =
+      ScrollController(initialScrollOffset: 0);
+  final FocusNode _firstArrowFocusNode =
+      FocusNode(debugLabel: 'reorder_row_0_up');
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
+      safeRequestFocus(_firstArrowFocusNode, isMounted: () => mounted);
+    });
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    _firstArrowFocusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: FloxHomeLayoutStore.instance,
+      builder: (context, _) {
+        final rows = FloxHomeLayoutStore.instance.homeRowOrder;
+        return Dialog(
+          backgroundColor: const Color(0xFF0E131F),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: BorderSide(color: kFloxTvAccent.withValues(alpha: 0.6)),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 540, maxHeight: 560),
+            child: FocusTraversalGroup(
+              policy: OrderedTraversalPolicy(),
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.swap_vert_rounded,
+                          color: kFloxTvAccent,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Reorder Home Screen Rows (${rows.length})',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: FloxTypography.sectionHeaderSize,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Scroll through all Home rows and move any row up or down. Changes sync automatically to Cloud Vault.',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.65),
+                        fontSize: FloxTypography.subtitleSize,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: Scrollbar(
+                        controller: _scrollController,
+                        thumbVisibility: true,
+                        trackVisibility: true,
+                        thickness: 6,
+                        radius: const Radius.circular(4),
+                        child: ListView.builder(
+                          controller: _scrollController,
+                          padding: const EdgeInsets.only(right: 10),
+                          itemCount: rows.length,
+                          itemBuilder: (_, idx) {
+                            final rowId = rows[idx];
+                            final label =
+                                FloxHomeLayoutStore.labelForRow(rowId);
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF141824),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: Colors.white12),
+                                ),
+                                child: Row(
+                                  children: [
+                                    SizedBox(
+                                      width: 28,
+                                      child: Text(
+                                        '${idx + 1}.',
+                                        style: const TextStyle(
+                                          color: kFloxTvAccent,
+                                          fontWeight: FontWeight.w900,
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: Text(
+                                        label,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize:
+                                              FloxTypography.bodyTitleSize,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    FocusTraversalOrder(
+                                      order: NumericFocusOrder(
+                                        (idx * 2).toDouble(),
+                                      ),
+                                      child: FloxTvFocusable(
+                                        focusNode: idx == 0
+                                            ? _firstArrowFocusNode
+                                            : null,
+                                        borderRadius: BorderRadius.circular(8),
+                                        onTap: idx > 0
+                                            ? () => FloxHomeLayoutStore.instance
+                                                .moveHomeRow(rowId, -1)
+                                            : null,
+                                        builder: (_, focused) => Container(
+                                          padding: const EdgeInsets.all(6),
+                                          decoration: BoxDecoration(
+                                            color: focused
+                                                ? kFloxTvFocusFill
+                                                : const Color(0xFF1E293B),
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                            boxShadow: focused
+                                                ? kFloxTvDoubleRingShadows
+                                                : null,
+                                          ),
+                                          child: Icon(
+                                            Icons.arrow_upward_rounded,
+                                            size: 16,
+                                            color: focused
+                                                ? kFloxTvInvertedText
+                                                : (idx > 0
+                                                    ? Colors.white
+                                                    : Colors.white24),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    FocusTraversalOrder(
+                                      order: NumericFocusOrder(
+                                        (idx * 2 + 1).toDouble(),
+                                      ),
+                                      child: FloxTvFocusable(
+                                        borderRadius: BorderRadius.circular(8),
+                                        onTap: idx < rows.length - 1
+                                            ? () => FloxHomeLayoutStore.instance
+                                                .moveHomeRow(rowId, 1)
+                                            : null,
+                                        builder: (_, focused) => Container(
+                                          padding: const EdgeInsets.all(6),
+                                          decoration: BoxDecoration(
+                                            color: focused
+                                                ? kFloxTvFocusFill
+                                                : const Color(0xFF1E293B),
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                            boxShadow: focused
+                                                ? kFloxTvDoubleRingShadows
+                                                : null,
+                                          ),
+                                          child: Icon(
+                                            Icons.arrow_downward_rounded,
+                                            size: 16,
+                                            color: focused
+                                                ? kFloxTvInvertedText
+                                                : (idx < rows.length - 1
+                                                    ? Colors.white
+                                                    : Colors.white24),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        FocusTraversalOrder(
+                          order: NumericFocusOrder(
+                            (rows.length * 2 + 1).toDouble(),
+                          ),
+                          child: FloxTvFocusable(
+                            borderRadius: BorderRadius.circular(9),
+                            onTap: () =>
+                                FloxHomeLayoutStore.instance.resetToDefaults(),
+                            builder: (_, focused) => Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 9,
+                              ),
+                              decoration: BoxDecoration(
+                                color: focused
+                                    ? kFloxTvFocusFill
+                                    : Colors.white.withValues(alpha: 0.06),
+                                borderRadius: BorderRadius.circular(9),
+                                border: Border.all(
+                                  color:
+                                      focused ? kFloxTvAccent : Colors.white24,
+                                ),
+                                boxShadow:
+                                    focused ? kFloxTvDoubleRingShadows : null,
+                              ),
+                              child: Text(
+                                'Reset Order',
+                                style: TextStyle(
+                                  color: focused
+                                      ? kFloxTvInvertedText
+                                      : Colors.white70,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        FocusTraversalOrder(
+                          order: NumericFocusOrder(
+                            (rows.length * 2 + 2).toDouble(),
+                          ),
+                          child: FloxTvFocusable(
+                            borderRadius: BorderRadius.circular(9),
+                            onTap: () => Navigator.pop(context),
+                            builder: (_, focused) => Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 9,
+                              ),
+                              decoration: BoxDecoration(
+                                color: focused
+                                    ? kFloxTvFocusFill
+                                    : kFloxTvAccent.withValues(alpha: 0.85),
+                                borderRadius: BorderRadius.circular(9),
+                                boxShadow:
+                                    focused ? kFloxTvDoubleRingShadows : null,
+                              ),
+                              child: const Text(
+                                'Done',
+                                style: TextStyle(
+                                  color: kFloxTvInvertedText,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -191,8 +191,14 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   /// `MARATHI`, `GUJARATI`, `KANNADA`, `MALAYALAM`, `TELUGU`, `TAMIL`,
   /// `SINHALA`, or `Other`).
   static String _classifyLanguageGroup(String rawName) {
-    var clean = rawName.trim();
+    final clean = rawName.trim();
     if (clean.isEmpty) return 'Other';
+
+    final rawLower = clean.toLowerCase();
+    final hasIndiaPrefix = RegExp(
+      r'^(?:(?:VOD|SRS|SERIES|MOVIES?|4K|UHD|FHD|HD)\s*(?:\||:|—|–|-|/|\s)+)?(?:IN|IND|INDIA|INDIAN|BOLLYWOOD|BWOOD|DESI)\b',
+      caseSensitive: false,
+    ).hasMatch(clean);
 
     // Strip leading catalog noise tags like "VOD |", "SRS |", "IN |", "IND -".
     final leadingNoise = RegExp(
@@ -222,13 +228,19 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         case 'eng':
         case 'en':
         case 'hollywood':
+        case 'hwood':
         case 'usa':
         case 'uk':
+        case 'british':
+        case 'american':
+        case 'western':
           return 'ENGLISH';
         case 'hindi':
         case 'hin':
         case 'hi':
         case 'bollywood':
+        case 'bwood':
+        case 'desi':
           return 'HINDI';
         case 'urdu':
         case 'pakistan':
@@ -237,38 +249,60 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         case 'lollywood':
           return 'URDU';
         case 'punjabi':
+        case 'panjabi':
         case 'punj':
         case 'pun':
+        case 'pjb':
+        case 'pollywood':
           return 'PUNJABI';
         case 'bengali':
+        case 'bangali':
         case 'bangla':
+        case 'beng':
         case 'ben':
+        case 'tollybangla':
+        case 'kolkata':
           return 'BENGALI';
         case 'marathi':
         case 'mar':
+        case 'maharashtra':
           return 'MARATHI';
         case 'gujarati':
+        case 'gujarathi':
+        case 'gujrat':
+        case 'gujarat':
         case 'guj':
+        case 'gujju':
           return 'GUJARATI';
         case 'kannada':
+        case 'kanada':
         case 'kan':
+        case 'knd':
         case 'sandalwood':
           return 'KANNADA';
         case 'malayalam':
+        case 'malyalam':
         case 'mal':
+        case 'mlm':
         case 'mollywood':
+        case 'kerala':
           return 'MALAYALAM';
         case 'telugu':
+        case 'telgu':
         case 'tel':
         case 'tollywood':
+        case 'andhra':
           return 'TELUGU';
         case 'tamil':
         case 'tam':
         case 'kollywood':
+        case 'chennai':
           return 'TAMIL';
         case 'sinhala':
+        case 'sinhalese':
         case 'sin':
         case 'srilanka':
+        case 'srilankan':
           return 'SINHALA';
         default:
           return null;
@@ -278,30 +312,73 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     final firstMatch = matchToken(firstToken);
     if (firstMatch != null) return firstMatch;
 
-    if (lower.contains('sri lanka')) return 'SINHALA';
+    // Multi-word phrase checks before generic fallback.
+    if (rawLower.contains('sri lanka') || rawLower.contains('sinhalese')) {
+      return 'SINHALA';
+    }
+    if (rawLower.contains('hindi dub') ||
+        rawLower.contains('south dub') ||
+        rawLower.contains('south indian dub') ||
+        rawLower.contains('dubbed hindi') ||
+        rawLower.contains('hin dub') ||
+        rawLower.contains('bollywood')) {
+      return 'HINDI';
+    }
 
-    // Secondary scan for full language names anywhere in the category label.
+    // Secondary scan for language names / codes anywhere in the category label.
     const fullWordMap = <(String, String)>[
       ('malayalam', 'MALAYALAM'),
+      ('malyalam', 'MALAYALAM'),
+      ('mollywood', 'MALAYALAM'),
       ('telugu', 'TELUGU'),
+      ('telgu', 'TELUGU'),
+      ('tollywood', 'TELUGU'),
       ('tamil', 'TAMIL'),
+      ('kollywood', 'TAMIL'),
       ('kannada', 'KANNADA'),
+      ('kanada', 'KANNADA'),
+      ('sandalwood', 'KANNADA'),
       ('bengali', 'BENGALI'),
+      ('bangali', 'BENGALI'),
       ('bangla', 'BENGALI'),
+      ('beng', 'BENGALI'),
       ('punjabi', 'PUNJABI'),
+      ('panjabi', 'PUNJABI'),
+      ('pollywood', 'PUNJABI'),
+      ('punj', 'PUNJABI'),
       ('marathi', 'MARATHI'),
       ('gujarati', 'GUJARATI'),
+      ('gujarathi', 'GUJARATI'),
+      ('gujrat', 'GUJARATI'),
+      ('gujju', 'GUJARATI'),
       ('sinhala', 'SINHALA'),
+      ('sinhalese', 'SINHALA'),
       ('urdu', 'URDU'),
+      ('pakistan', 'URDU'),
+      ('pakistani', 'URDU'),
+      ('lollywood', 'URDU'),
       ('hindi', 'HINDI'),
+      ('hin', 'HINDI'),
       ('bollywood', 'HINDI'),
+      ('bwood', 'HINDI'),
+      ('desi', 'HINDI'),
       ('english', 'ENGLISH'),
       ('hollywood', 'ENGLISH'),
-      ('pakistan', 'URDU'),
+      ('hwood', 'ENGLISH'),
     ];
     for (final (word, group) in fullWordMap) {
       if (tokenSet.contains(word)) return group;
     }
+
+    // Substring fallback for concatenated provider tags (e.g. "HINDI4K", "ENG-UHD").
+    for (final (word, group) in fullWordMap) {
+      if (word.length >= 4 && lower.contains(word)) return group;
+    }
+
+    // Fallback: categories prefixed with IND/INDIA/IN (e.g. "IND | NETFLIX",
+    // "IN | AMAZON PRIME", "INDIA 4K UHD", "IN | UPCOMING") belong under HINDI
+    // unless another specific language matched above.
+    if (hasIndiaPrefix) return 'HINDI';
 
     return 'Other';
   }
@@ -324,6 +401,13 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     _groupChildrenMap
       ..clear()
       ..addAll(buckets);
+    final summary = [
+      for (final k in _languageGroupOrder)
+        if ((buckets[k]?.length ?? 0) > 0) '$k=${buckets[k]!.length}',
+    ].join(', ');
+    debugPrint(
+      '[VODHub] kind=$_kind totalCategories=${_groups.length} groups: $summary',
+    );
 
     final out = <_VodAccordionEntry>[
       _VodAccordionEntry(

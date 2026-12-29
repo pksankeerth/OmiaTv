@@ -2250,6 +2250,9 @@ class FloxIptvDatabase {
         );
       }
       await _persistVodCategories(src, normKind, playlistKey, parsed);
+      debugPrint(
+        '[VODCats] ${src.name} ($action): raw=${list.length}, parsed=${parsed.length}',
+      );
       src.serverStatus = 'Online';
       FloxIptvIngestionStore.serverStatus = 'Online';
       return (categories: parsed, error: null, usedStaleCache: false);

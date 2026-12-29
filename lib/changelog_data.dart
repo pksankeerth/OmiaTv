@@ -13,6 +13,18 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.93',
+      title: '90% Hero Banner, Complete Reorder Modal, Slanted Cyan Addons, TV Banner & VOD Grouping',
+      changes: [
+        'Expanded the Home Hero Banner to ~90% of the visible viewport height below the top navigation bar while keeping rounded corners, BoxFit.cover framing, bottom-left scrim, peeking 16:9 poster row underneath, manual Left/Right slide controls, and auto-advance timer reset',
+        'Registered Fresh Global Movies/Series and Coming Soon Movies/Series in the Home row layout store so Reorder Home Screen Rows displays all 12 rows with a visible Scrollbar starting at row 1 and smooth #00D4FF D-pad traversal',
+        'Removed the duplicate Watchlist sub-tab from Settings → GENERAL, added a Browse & Manage Addons shortcut inside Settings → SOURCES → Addons & Filters, replaced the Addons top-left Menu area with universal slanted Back and Home icon pills, and restyled Addons controls and cards in the slanted #00D4FF dark-glass theme',
+        'Updated all density-qualified Android TV Leanback banners and stale launcher icon files from the current OmiaTV brand artwork at clean 16:9 aspect ratio, and added android:roundIcon to the manifest',
+        'Expanded VOD hub language classification for Indian/regional and dubbed subcategories with debug logging of total fetched and per-language grouped category counts',
+        'Updated the 4-digit PIN keypad bottom row order to CLR | Backspace | 0 with explicit D-pad left-to-right focus order',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.92',
       title: 'Fix CI Release Build Analyzer Warnings',
       changes: [

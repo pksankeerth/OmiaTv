@@ -11,6 +11,7 @@ import 'settings_screen.dart';
 import 'settings_theme_store.dart';
 import 'tv_focus.dart';
 import 'widgets/flox_filter_box_dialog.dart';
+import 'widgets/flox_slanted_ui.dart';
 
 enum _AddonSourceTab {
   installed,
@@ -48,15 +49,24 @@ class _AddonCardFocusNodes {
 }
 
 class FloxAddonsManagerPane extends StatefulWidget {
-  const FloxAddonsManagerPane({super.key});
+  final VoidCallback? onBack;
+  final VoidCallback? onHome;
+  final bool showHeaderNav;
+
+  const FloxAddonsManagerPane({
+    super.key,
+    this.onBack,
+    this.onHome,
+    this.showHeaderNav = true,
+  });
 
   @override
   State<FloxAddonsManagerPane> createState() => _FloxAddonsManagerPaneState();
 }
 
 class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
-  static const Color _cardSurface = Color(0xFF111520);
-  static const Color _pillBg = Color(0xFF171E2E);
+  static const Color _cardSurface = Color(0xCC0D131F);
+  static const Color _pillBg = Color(0x990B101B);
   static const Color _purple = Color(0xFF8B5CF6);
   static const Color _coral = Color(0xFFF43F5E);
   static const Color _mint = Color(0xFF34D399);
@@ -85,6 +95,8 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
   bool _hasMoreCommunity = false;
   bool _usingFallbackCatalog = false;
 
+  final FocusNode _backFocusNode = FocusNode(debugLabel: 'addons_back_pill');
+  final FocusNode _homeFocusNode = FocusNode(debugLabel: 'addons_home_pill');
   final FocusNode _manageFocusNode = FocusNode(debugLabel: 'addons_manage_pill');
   final FocusNode _sourceFocusNode = FocusNode(debugLabel: 'addons_source_pill');
   final FocusNode _typeFocusNode = FocusNode(debugLabel: 'addons_type_pill');
@@ -114,12 +126,18 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
     unawaited(_ensureCommunityCatalogLoaded());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      safeRequestFocus(_manageFocusNode, isMounted: () => mounted);
+      final initialNode =
+          widget.showHeaderNav && (widget.onBack != null || widget.onHome != null)
+              ? (widget.onBack != null ? _backFocusNode : _homeFocusNode)
+              : _manageFocusNode;
+      safeRequestFocus(initialNode, isMounted: () => mounted);
     });
   }
 
   @override
   void dispose() {
+    _backFocusNode.dispose();
+    _homeFocusNode.dispose();
     _manageFocusNode.dispose();
     _sourceFocusNode.dispose();
     _typeFocusNode.dispose();
@@ -280,6 +298,18 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
       if (index - 1 >= 0 &&
           _moveFocusTo(topBarNodes[index - 1], alignment: 0.5)) {
         return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      if (widget.showHeaderNav && widget.onBack != null) {
+        if (_moveFocusTo(_backFocusNode, alignment: 0.0)) {
+          return KeyEventResult.handled;
+        }
+      } else if (widget.showHeaderNav && widget.onHome != null) {
+        if (_moveFocusTo(_homeFocusNode, alignment: 0.0)) {
+          return KeyEventResult.handled;
+        }
       }
       return KeyEventResult.ignored;
     }
@@ -1184,60 +1214,91 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
     final addAddonIdx = hasInstallAll ? 4 : 3;
     final overflowIdx = hasInstallAll ? 5 : 4;
 
+    final hasHeaderNav =
+        widget.showHeaderNav && (widget.onBack != null || widget.onHome != null);
     return FocusTraversalGroup(
-      policy: ReadingOrderTraversalPolicy(),
+      policy: OrderedTraversalPolicy(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Compact Top Header Row (with left clearance for floating Home pill)
-          Padding(
-            padding: const EdgeInsets.only(left: 56),
-            child: Row(
-              children: [
-                Text(
+          // Universal slanted Back + Home header row (replaces old ≡ Menu button)
+          Row(
+            children: [
+              if (hasHeaderNav) ...[
+                FloxInnerBackHomeHeader(
+                  backFocusNode: _backFocusNode,
+                  homeFocusNode: _homeFocusNode,
+                  onBack: widget.onBack,
+                  onHome: widget.onHome,
+                  onMoveRight: () =>
+                      _moveFocusTo(_manageFocusNode, alignment: 0.0),
+                  onMoveDown: () =>
+                      _moveFocusTo(_manageFocusNode, alignment: 0.0),
+                ),
+                const SizedBox(width: 14),
+              ],
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+                decoration: ShapeDecoration(
+                  color: kFloxTvAccent.withValues(alpha: 0.16),
+                  shape: FloxSlantedRoundedBorder(
+                    radius: 8,
+                    slant: kFloxSlantFactor,
+                    side: BorderSide(
+                      color: kFloxTvAccent.withValues(alpha: 0.55),
+                      width: 1.1,
+                    ),
+                  ),
+                ),
+                child: Text(
                   'ADDONS',
                   style: TextStyle(
                     color: accent,
                     fontSize: FloxTypography.badgeSize,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w900,
                     letterSpacing: 1.4,
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Curated Stremio & Torrent/Debrid addons.',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.68),
-                      fontSize: FloxTypography.subtitleSize,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Curated Stremio & Torrent/Debrid addons.',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.72),
+                    fontSize: FloxTypography.subtitleSize,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: ShapeDecoration(
+                  color: _pillBg,
+                  shape: FloxSlantedRoundedBorder(
+                    radius: 8,
+                    slant: kFloxSlantFactor,
+                    side: BorderSide(
+                      color: kFloxTvAccent.withValues(alpha: 0.28),
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: _pillBg,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.white12),
-                  ),
-                  child: Text(
-                    _usingFallbackCatalog
-                        ? 'Offline Catalog • stremio-addons.net'
-                        : 'Community catalog • stremio-addons.net',
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.65),
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                    ),
+                child: Text(
+                  _usingFallbackCatalog
+                      ? 'Offline Catalog • stremio-addons.net'
+                      : 'Community catalog • stremio-addons.net',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.70),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
 
           // Horizontal D-pad Top Filter & Action Bar
           Wrap(
@@ -1334,19 +1395,21 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
 
           // Category Chips Row (from stremio-addons.net/api/v0/categories + quick filters)
           if (showCategoryChips) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             SizedBox(
-              height: 32,
+              height: 36,
               child: ListView.separated(
+                clipBehavior: Clip.none,
                 scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                 itemCount: _apiCategories.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 6),
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
                 itemBuilder: (context, idx) {
                   final cat = _apiCategories[idx];
                   final isSelected = _selectedApiCategory == cat.id;
                   return FloxTvFocusable(
                     focusNode: _categoryChipNodeAt(idx),
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(12),
                     onKeyEvent: (_, event) => _handleCategoryChipKey(
                       idx,
                       event,
@@ -1360,27 +1423,34 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
                     builder: (_, focused) => AnimatedContainer(
                       duration: const Duration(milliseconds: 110),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
+                        horizontal: 14,
                         vertical: 5,
                       ),
-                      decoration: BoxDecoration(
+                      decoration: ShapeDecoration(
                         color: focused
                             ? kFloxTvFocusFill
                             : (isSelected
-                                ? accent.withValues(alpha: 0.20)
+                                ? kFloxTvAccent.withValues(alpha: 0.22)
                                 : _pillBg),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: focused
-                              ? accent
-                              : (isSelected ? accent : Colors.white12),
-                          width: focused ? 1.8 : 1.0,
+                        shape: FloxSlantedRoundedBorder(
+                          radius: 10,
+                          slant: kFloxSlantFactor,
+                          side: BorderSide(
+                            color: focused
+                                ? kFloxTvAccent
+                                : (isSelected
+                                    ? kFloxTvAccent
+                                    : kFloxTvAccent.withValues(alpha: 0.24)),
+                            width: focused ? 2.0 : 1.0,
+                          ),
                         ),
-                        boxShadow: focused ? kFloxTvDoubleRingShadows : null,
+                        shadows: focused ? kFloxTvDoubleRingShadows : null,
                       ),
                       alignment: Alignment.center,
                       child: Text(
-                        cat.count != null ? '${cat.label} (${cat.count})' : cat.label,
+                        cat.count != null
+                            ? '${cat.label} (${cat.count})'
+                            : cat.label,
                         style: TextStyle(
                           color: focused
                               ? kFloxTvInvertedText
@@ -1613,7 +1683,6 @@ class _TopDropdownPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = FloxExtendedSettingsStore.effectiveAccent;
     return FloxTvFocusable(
       focusNode: focusNode,
       onKeyEvent: onKeyEvent,
@@ -1621,15 +1690,20 @@ class _TopDropdownPill extends StatelessWidget {
       onTap: onTap,
       builder: (_, focused) => AnimatedContainer(
         duration: const Duration(milliseconds: 110),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: focused ? kFloxTvFocusFill : const Color(0xFF171E2E),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: focused ? accent : Colors.white12,
-            width: focused ? 2.0 : 1.0,
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 7),
+        decoration: ShapeDecoration(
+          color: focused ? kFloxTvFocusFill : kFloxGlassSurfaceSubtle,
+          shape: FloxSlantedRoundedBorder(
+            radius: 11,
+            slant: kFloxSlantFactor,
+            side: BorderSide(
+              color: focused
+                  ? kFloxTvAccent
+                  : kFloxTvAccent.withValues(alpha: 0.34),
+              width: focused ? 2.0 : 1.1,
+            ),
           ),
-          boxShadow: focused ? kFloxTvDoubleRingShadows : null,
+          shadows: focused ? kFloxTvDoubleRingShadows : null,
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -1641,9 +1715,11 @@ class _TopDropdownPill extends StatelessWidget {
                 Text(
                   eyebrow,
                   style: TextStyle(
-                    color: focused ? kFloxTvInvertedText : Colors.white54,
+                    color: focused
+                        ? kFloxTvInvertedText
+                        : kFloxTvAccent.withValues(alpha: 0.85),
                     fontSize: 9.5,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w900,
                     letterSpacing: 1.0,
                   ),
                 ),
@@ -1687,7 +1763,6 @@ class _BarIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = FloxExtendedSettingsStore.effectiveAccent;
     return Tooltip(
       message: tooltip,
       child: FloxTvFocusable(
@@ -1697,17 +1772,22 @@ class _BarIconButton extends StatelessWidget {
         onTap: onTap,
         builder: (_, focused) => AnimatedContainer(
           duration: const Duration(milliseconds: 110),
-          width: 42,
-          height: 42,
+          width: 44,
+          height: 40,
           alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: focused ? kFloxTvFocusFill : const Color(0xFF171E2E),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: focused ? accent : Colors.white12,
-              width: focused ? 2.0 : 1.0,
+          decoration: ShapeDecoration(
+            color: focused ? kFloxTvFocusFill : kFloxGlassSurfaceSubtle,
+            shape: FloxSlantedRoundedBorder(
+              radius: 11,
+              slant: kFloxSlantFactor,
+              side: BorderSide(
+                color: focused
+                    ? kFloxTvAccent
+                    : kFloxTvAccent.withValues(alpha: 0.34),
+                width: focused ? 2.0 : 1.1,
+              ),
             ),
-            boxShadow: focused ? kFloxTvDoubleRingShadows : null,
+            shadows: focused ? kFloxTvDoubleRingShadows : null,
           ),
           child: Icon(
             icon,
@@ -1741,7 +1821,6 @@ class _PrimaryPillButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = FloxExtendedSettingsStore.effectiveAccent;
     return FloxTvFocusable(
       focusNode: focusNode,
       onKeyEvent: onKeyEvent,
@@ -1749,15 +1828,20 @@ class _PrimaryPillButton extends StatelessWidget {
       onTap: onTap,
       builder: (_, focused) => AnimatedContainer(
         duration: const Duration(milliseconds: 110),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: focused ? kFloxTvFocusFill : fillColor.withValues(alpha: 0.90),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: focused ? accent : fillColor,
-            width: focused ? 2.0 : 1.0,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: ShapeDecoration(
+          color: focused ? kFloxTvFocusFill : fillColor.withValues(alpha: 0.85),
+          shape: FloxSlantedRoundedBorder(
+            radius: 11,
+            slant: kFloxSlantFactor,
+            side: BorderSide(
+              color: focused
+                  ? kFloxTvAccent
+                  : kFloxTvAccent.withValues(alpha: 0.38),
+              width: focused ? 2.0 : 1.0,
+            ),
           ),
-          boxShadow: focused ? kFloxTvDoubleRingShadows : null,
+          shadows: focused ? kFloxTvDoubleRingShadows : null,
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -1800,37 +1884,35 @@ class _MetadataProviderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const coral = Color(0xFFF43F5E);
+    const cyan = kFloxTvAccent;
     return FloxTvFocusable(
       focusNode: focusNode,
       onKeyEvent: onKeyEvent,
       borderRadius: BorderRadius.circular(16),
       onTap: onTap,
-      builder: (_, focused) => AnimatedContainer(
-        duration: const Duration(milliseconds: 110),
+      builder: (_, focused) => FloxCurvedPanel(
+        focused: focused,
+        backgroundColor:
+            focused ? const Color(0x2800D4FF) : kFloxGlassSurface,
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: focused ? const Color(0x2400D4FF) : const Color(0xFF111520),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: focused ? coral : coral.withValues(alpha: 0.35),
-            width: focused ? 2.5 : 1.0,
-          ),
-        ),
+        radius: 16,
         child: Row(
           children: [
             Container(
               width: 40,
               height: 40,
-              decoration: BoxDecoration(
-                color: coral.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: coral.withValues(alpha: 0.45)),
+              decoration: ShapeDecoration(
+                color: cyan.withValues(alpha: 0.14),
+                shape: FloxSlantedRoundedBorder(
+                  radius: 10,
+                  slant: kFloxSlantFactor,
+                  side: BorderSide(color: cyan.withValues(alpha: 0.45)),
+                ),
               ),
               child: const Icon(
                 Icons.auto_awesome_rounded,
                 size: 20,
-                color: coral,
+                color: cyan,
               ),
             ),
             const SizedBox(width: 14),
@@ -1855,13 +1937,14 @@ class _MetadataProviderCard extends StatelessWidget {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: coral.withValues(alpha: 0.18),
+                          color: cyan.withValues(alpha: 0.16),
                           borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: cyan.withValues(alpha: 0.4)),
                         ),
                         child: const Text(
                           'META',
                           style: TextStyle(
-                            color: coral,
+                            color: cyan,
                             fontSize: 10,
                             fontWeight: FontWeight.w800,
                           ),
@@ -1873,7 +1956,7 @@ class _MetadataProviderCard extends StatelessWidget {
                   Text(
                     'Used to enrich details from Trakt, Simkl and MDBList.',
                     style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.68),
+                      color: Colors.white.withValues(alpha: 0.72),
                       fontSize: FloxTypography.subtitleSize,
                     ),
                   ),
@@ -1882,12 +1965,15 @@ class _MetadataProviderCard extends StatelessWidget {
             ),
             const SizedBox(width: 12),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: const Color(0xFF171E2E),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: focused ? coral : Colors.white12,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: ShapeDecoration(
+                color: kFloxGlassSurfaceSubtle,
+                shape: FloxSlantedRoundedBorder(
+                  radius: 10,
+                  slant: kFloxSlantFactor,
+                  side: BorderSide(
+                    color: focused ? cyan : cyan.withValues(alpha: 0.34),
+                  ),
                 ),
               ),
               child: Row(
@@ -1948,9 +2034,8 @@ class _DebrifyAddonCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const purple = Color(0xFF8B5CF6);
+    const cyan = kFloxTvAccent;
     const mint = Color(0xFF34D399);
-    final accent = FloxExtendedSettingsStore.effectiveAccent;
     final mediaTypesText = item.types.isNotEmpty
         ? item.types.join(' • ')
         : item.categoryLabel;
@@ -1961,12 +2046,12 @@ class _DebrifyAddonCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFF111520),
+        color: kFloxGlassSurface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: item.isInstalled && item.isEnabled
-              ? purple.withValues(alpha: 0.45)
-              : Colors.white12,
+              ? cyan.withValues(alpha: 0.48)
+              : cyan.withValues(alpha: 0.20),
           width: 1.0,
         ),
       ),
@@ -1988,7 +2073,7 @@ class _DebrifyAddonCard extends StatelessWidget {
                       : Colors.transparent,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: infoFocused ? accent : Colors.transparent,
+                    color: infoFocused ? cyan : Colors.transparent,
                     width: infoFocused ? 2.0 : 1.0,
                   ),
                 ),
@@ -1998,15 +2083,18 @@ class _DebrifyAddonCard extends StatelessWidget {
                     Container(
                       width: 42,
                       height: 42,
-                      decoration: BoxDecoration(
-                        color: purple.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(11),
-                        border: Border.all(color: purple.withValues(alpha: 0.35)),
+                      decoration: ShapeDecoration(
+                        color: cyan.withValues(alpha: 0.14),
+                        shape: FloxSlantedRoundedBorder(
+                          radius: 10,
+                          slant: kFloxSlantFactor,
+                          side: BorderSide(color: cyan.withValues(alpha: 0.38)),
+                        ),
                       ),
                       child: const Icon(
                         Icons.extension_rounded,
                         size: 21,
-                        color: purple,
+                        color: cyan,
                       ),
                     ),
                     const SizedBox(width: 14),
@@ -2082,7 +2170,7 @@ class _DebrifyAddonCard extends StatelessWidget {
                               Text(
                                 mediaTypesText,
                                 style: TextStyle(
-                                  color: Colors.white.withValues(alpha: 0.56),
+                                  color: Colors.white.withValues(alpha: 0.58),
                                   fontSize: FloxTypography.badgeSize,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -2094,16 +2182,16 @@ class _DebrifyAddonCard extends StatelessWidget {
                                     vertical: 2,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: purple.withValues(alpha: 0.20),
+                                    color: cyan.withValues(alpha: 0.16),
                                     borderRadius: BorderRadius.circular(6),
                                     border: Border.all(
-                                      color: purple.withValues(alpha: 0.45),
+                                      color: cyan.withValues(alpha: 0.42),
                                     ),
                                   ),
                                   child: Text(
                                     badge.toUpperCase(),
                                     style: const TextStyle(
-                                      color: Color(0xFFC4B5FD),
+                                      color: Color(0xFF7AEBFF),
                                       fontSize: 9.5,
                                       fontWeight: FontWeight.w800,
                                       letterSpacing: 0.5,
@@ -2137,25 +2225,28 @@ class _DebrifyAddonCard extends StatelessWidget {
               FloxTvFocusable(
                 focusNode: actionFocusNode,
                 onKeyEvent: onActionKeyEvent,
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(12),
                 onTap: onActionTap,
                 builder: (_, btnFocused) {
                   if (!item.isInstalled) {
                     return Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
+                        horizontal: 15,
                         vertical: 8,
                       ),
-                      decoration: BoxDecoration(
+                      decoration: ShapeDecoration(
                         color: btnFocused
                             ? kFloxTvFocusFill
                             : mint.withValues(alpha: 0.16),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: btnFocused ? accent : mint,
-                          width: btnFocused ? 2.0 : 1.0,
+                        shape: FloxSlantedRoundedBorder(
+                          radius: 10,
+                          slant: kFloxSlantFactor,
+                          side: BorderSide(
+                            color: btnFocused ? cyan : mint,
+                            width: btnFocused ? 2.0 : 1.0,
+                          ),
                         ),
-                        boxShadow: btnFocused ? kFloxTvDoubleRingShadows : null,
+                        shadows: btnFocused ? kFloxTvDoubleRingShadows : null,
                       ),
                       child: isInstalling
                           ? SizedBox(
@@ -2182,30 +2273,35 @@ class _DebrifyAddonCard extends StatelessWidget {
                   final isOn = item.isEnabled;
                   return Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 13,
+                      horizontal: 14,
                       vertical: 7,
                     ),
-                    decoration: BoxDecoration(
+                    decoration: ShapeDecoration(
                       color: btnFocused
                           ? kFloxTvFocusFill
                           : (isOn
-                              ? purple.withValues(alpha: 0.88)
+                              ? cyan.withValues(alpha: 0.22)
                               : Colors.white.withValues(alpha: 0.08)),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: btnFocused
-                            ? accent
-                            : (isOn ? purple : Colors.white24),
-                        width: btnFocused ? 2.0 : 1.0,
+                      shape: FloxSlantedRoundedBorder(
+                        radius: 10,
+                        slant: kFloxSlantFactor,
+                        side: BorderSide(
+                          color: btnFocused
+                              ? cyan
+                              : (isOn
+                                  ? cyan.withValues(alpha: 0.85)
+                                  : Colors.white24),
+                          width: btnFocused ? 2.0 : 1.0,
+                        ),
                       ),
-                      boxShadow: btnFocused ? kFloxTvDoubleRingShadows : null,
+                      shadows: btnFocused ? kFloxTvDoubleRingShadows : null,
                     ),
                     child: Text(
                       isOn ? 'Installed • ON' : 'Installed • OFF',
                       style: TextStyle(
                         color: btnFocused
                             ? kFloxTvInvertedText
-                            : (isOn ? Colors.white : Colors.white60),
+                            : (isOn ? cyan : Colors.white60),
                         fontSize: FloxTypography.subtitleSize,
                         fontWeight: FontWeight.w900,
                       ),
@@ -2218,25 +2314,28 @@ class _DebrifyAddonCard extends StatelessWidget {
                 FloxTvFocusable(
                   focusNode: removeFocusNode,
                   onKeyEvent: onRemoveKeyEvent,
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(12),
                   onTap: onRemoveTap!,
                   builder: (_, rmFocused) => Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
+                      horizontal: 12,
                       vertical: 7,
                     ),
-                    decoration: BoxDecoration(
+                    decoration: ShapeDecoration(
                       color: rmFocused
                           ? kFloxTvFocusFill
                           : const Color(0xFFEF4444).withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color: rmFocused
-                            ? accent
-                            : const Color(0xFFEF4444).withValues(alpha: 0.65),
-                        width: rmFocused ? 2.0 : 1.0,
+                      shape: FloxSlantedRoundedBorder(
+                        radius: 10,
+                        slant: kFloxSlantFactor,
+                        side: BorderSide(
+                          color: rmFocused
+                              ? cyan
+                              : const Color(0xFFEF4444).withValues(alpha: 0.65),
+                          width: rmFocused ? 2.0 : 1.0,
+                        ),
                       ),
-                      boxShadow: rmFocused ? kFloxTvDoubleRingShadows : null,
+                      shadows: rmFocused ? kFloxTvDoubleRingShadows : null,
                     ),
                     child: Text(
                       'Remove',

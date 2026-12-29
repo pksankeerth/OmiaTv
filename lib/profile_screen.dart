@@ -4467,28 +4467,34 @@ class _PinKeypadGrid extends StatelessWidget {
       ['1', '2', '3'],
       ['4', '5', '6'],
       ['7', '8', '9'],
-      ['CLR', '0', 'DEL'],
+      ['CLR', 'DEL', '0'],
     ];
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (int r = 0; r < rows.length; r++) ...[
-          if (r > 0) const SizedBox(height: 8),
-          Row(
-            children: [
-              for (int c = 0; c < rows[r].length; c++) ...[
-                if (c > 0) const SizedBox(width: 8),
-                Expanded(
-                  child: _buildKey(
-                    rows[r][c],
-                    autofocus: autofocusFirstDigit && r == 0 && c == 0,
+    return FocusTraversalGroup(
+      policy: OrderedTraversalPolicy(),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (int r = 0; r < rows.length; r++) ...[
+            if (r > 0) const SizedBox(height: 8),
+            Row(
+              children: [
+                for (int c = 0; c < rows[r].length; c++) ...[
+                  if (c > 0) const SizedBox(width: 8),
+                  Expanded(
+                    child: FocusTraversalOrder(
+                      order: NumericFocusOrder((r * 3 + c).toDouble()),
+                      child: _buildKey(
+                        rows[r][c],
+                        autofocus: autofocusFirstDigit && r == 0 && c == 0,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ],
-            ],
-          ),
+            ),
+          ],
         ],
-      ],
+      ),
     );
   }
 

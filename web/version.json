@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.92",
-  "build_number": "225",
-  "buildNumber": 225,
+  "version": "1.7.93",
+  "build_number": "226",
+  "buildNumber": 226,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.92+225/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.93+226/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.92+225: Resolved CI analyzer warnings in build-apk."
+  "notes": "v1.7.93+226: Expanded Home Hero Banner to ~90% height with peeking 16:9 poster row and timer reset, included all 12 Home rows in the Reorder modal with Scrollbar, removed duplicate Watchlist sub-tab from Settings → GENERAL, added Addons shortcut in Settings → SOURCES and restyled Addons with universal slanted Back+Home cyan header, updated all Android TV banners and launcher icons, expanded VOD language category matching with debug logging, and updated PIN keypad bottom row to CLR | Backspace | 0."
 }
