@@ -13,6 +13,16 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.100',
+      title: 'Split View (Movie + Live Channel) & Phone/Tablet PiP Mode',
+      changes: [
+        'Added Split View during Movie/Series playback to watch a live TV channel side-by-side without interrupting the primary movie (capped at 2 simultaneous decoders with graceful failure toast)',
+        'Added Split View controls for Active Audio Toggle (auto-mutes the other pane), Resize (50/50, 70/30 left, 30/70 right), Swap Sides, Change Channel, and asynchronous non-blocking Close',
+        'Added crisp D-pad Left/Right focus switching between panes and single-Back exit from Split View back to fullscreen playback',
+        'Added a top-right Picture in Picture (PiP) button on Android phones and tablets (hidden on Android TV / Fire TV Leanback devices) using native 16:9 PictureInPictureParams with seamless fullscreen return',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.99',
       title: 'More Like This (Details) & Suggested For You (Home)',
       changes: [

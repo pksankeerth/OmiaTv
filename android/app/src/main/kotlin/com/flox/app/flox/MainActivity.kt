@@ -2,13 +2,18 @@ package com.flox.app.flox
 
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
+import android.app.PictureInPictureParams
+import android.app.UiModeManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import android.util.Rational
 import android.view.WindowManager
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -21,13 +26,14 @@ import java.util.Locale
 
 class MainActivity : FlutterActivity() {
     private val systemChannelName = "com.flox.app.flox/system"
+    private var systemChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         FloxExoPlayerBridge.attach(this, flutterEngine)
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, systemChannelName)
-            .setMethodCallHandler { call, result ->
+        systemChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, systemChannelName).apply {
+            setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getApkCacheDir" -> {
                         result.success(cacheDir.absolutePath)
@@ -110,6 +116,17 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(true)
                     }
+                    "isTvDevice" -> {
+                        result.success(isTelevisionDevice())
+                    }
+                    "isPipSupported" -> {
+                        result.success(isPipFeatureSupported())
+                    }
+                    "enterPipMode" -> {
+                        val width = call.argument<Int>("width") ?: 16
+                        val height = call.argument<Int>("height") ?: 9
+                        result.success(enterPipModeSafe(width, height))
+                    }
                     "clearTempCache" -> {
                         Thread {
                             clearTempCacheContents()
@@ -119,6 +136,64 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        }
+    }
+
+    private fun isTelevisionDevice(): Boolean {
+        return try {
+            val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+            val isTvMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+            val hasLeanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+            val isFireTv = Build.MODEL.startsWith("AFT", ignoreCase = true)
+            isTvMode || hasLeanback || isFireTv
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun isPipFeatureSupported(): Boolean {
+        if (isTelevisionDevice()) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return try {
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun enterPipModeSafe(width: Int, height: Int): Boolean {
+        if (!isPipFeatureSupported()) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return try {
+            val safeW = if (width > 0) width else 16
+            val safeH = if (height > 0) height else 9
+            val ratio = (safeW.toDouble() / safeH.toDouble()).coerceIn(0.42, 2.38)
+            val aspect = if (ratio >= 1.0) {
+                Rational((ratio * 1000).toInt(), 1000)
+            } else {
+                Rational(1000, ((1.0 / ratio) * 1000).toInt())
+            }
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(aspect)
+                .build()
+            enterPictureInPictureMode(params)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        try {
+            systemChannel?.invokeMethod(
+                "onPipModeChanged",
+                mapOf("inPip" to isInPictureInPictureMode)
+            )
+        } catch (_: Exception) {
+        }
     }
 
     override fun onPause() {
@@ -127,6 +202,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        systemChannel?.setMethodCallHandler(null)
+        systemChannel = null
         FloxExoPlayerBridge.detach()
         super.onDestroy()
     }

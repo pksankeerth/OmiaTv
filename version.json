@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.99",
-  "build_number": "232",
-  "buildNumber": 232,
+  "version": "1.7.100",
+  "build_number": "233",
+  "buildNumber": 233,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.99+232/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.100+233/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.99+232: Added client-side More Like This row on Movie & Series detail pages (Wave 1 16:9 card, max 15, smooth D-pad Up/Down), watch-history-driven Suggested For You row on Home with View All grid (Back + Home header), and Reorder/Toggle visibility in Reorder Home Screen Rows."
+  "notes": "v1.7.100+233: Added Split View (Movie/Series + Live TV channel side by side with active audio toggle, 50/50 & 70/30 resize, swap sides, async non-blocking close, and 2-decoder cap) plus native 16:9 Picture in Picture (PiP) mode on Android phones/tablets (hidden on TV/Leanback)."
 }

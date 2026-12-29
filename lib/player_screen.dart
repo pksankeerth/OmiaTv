@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
 import 'flox_media_engine.dart';
 import 'iptv_ingestion.dart';
 import 'iptv_service.dart';
@@ -264,6 +265,24 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   static const MethodChannel _systemChannel =
       MethodChannel('com.flox.app.flox/system');
 
+  // Phone/Tablet Picture-in-Picture state (always hidden on Android TV / Fire TV Leanback)
+  bool _isTvDevice = true;
+  bool _isPipSupported = false;
+  bool _inPipMode = false;
+
+  // Split View state (Movie/Series primary decoder + at most 1 secondary Live TV decoder)
+  bool _splitViewActive = false;
+  IptvChannelEntry? _splitLiveChannel;
+  VideoPlayerController? _splitLiveController;
+  bool _splitLiveReady = false;
+  bool _splitLiveLoading = false;
+  String? _splitLiveError;
+  int _splitLiveRequestToken = 0;
+  int _splitAudioPane = 0; // 0 = Movie/Series, 1 = Live TV channel
+  int _splitFocusPane = 0; // 0 = Left pane, 1 = Right pane
+  int _splitLayoutMode = 0; // 0 = 50/50, 1 = 70/30 left, 2 = 30/70 right
+  bool _splitSwapped = false; // false = Movie left / Live right
+
   final FocusNode _rootFocus = FocusNode();
   final FocusNode _errorVlcFocusNode = FocusNode(debugLabel: 'ErrorVlcButton');
   final FocusNode _osdPlayFocusNode = FocusNode(debugLabel: 'OsdPlayButton');
@@ -281,6 +300,8 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   final FocusNode _osdAudioFocusNode = FocusNode(debugLabel: 'OsdAudioButton');
   final FocusNode _osdSubFocusNode = FocusNode(debugLabel: 'OsdSubButton');
   final FocusNode _osdAspectFocusNode = FocusNode(debugLabel: 'OsdAspectButton');
+  final FocusNode _osdSplitViewFocusNode = FocusNode(debugLabel: 'OsdSplitViewButton');
+  final FocusNode _osdPipFocusNode = FocusNode(debugLabel: 'OsdPipButton');
   final FocusNode _osdVlcFocusNode = FocusNode(debugLabel: 'OsdVlcButton');
   final FocusNode _topLeftBackFocus = FocusNode(debugLabel: 'TopLeftBackButton');
   final FocusNode _quickSyncHudFocusNode = FocusNode(debugLabel: 'QuickSyncHud');
@@ -468,6 +489,10 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     _scheduleOsdHide();
     _applySavedSubtitleOffsetForActiveMedia();
     _startStallWatchdog(resetPosition: true);
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      _systemChannel.setMethodCallHandler(_handleSystemMethodCall);
+      unawaited(_detectPipCapability());
+    }
     _bootPlayback();
   }
 
@@ -567,6 +592,10 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     _player.videoSize.removeListener(_onVideoSizeForVerifier);
     _player.position.removeListener(_onPositionForSkipSegments);
     FloxIptvDatabase.instance.revision.removeListener(_onIptvDbRevisionChanged);
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      _systemChannel.setMethodCallHandler(null);
+    }
+    _closeSplitView(notify: false);
     _player.cancelPendingOpens();
     _activeUrl = '';
     _activeChannelEntry = null;
@@ -587,6 +616,8 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     _osdAudioFocusNode.dispose();
     _osdSubFocusNode.dispose();
     _osdAspectFocusNode.dispose();
+    _osdSplitViewFocusNode.dispose();
+    _osdPipFocusNode.dispose();
     _osdVlcFocusNode.dispose();
     _topLeftBackFocus.dispose();
     _quickSyncHudFocusNode.dispose();
@@ -2464,6 +2495,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     _stopStallWatchdog();
     _upNextCountdownTimer?.cancel();
     _player.cancelPendingOpens();
+    _closeSplitView(notify: false);
 
     if (mounted) {
       setState(() {
@@ -2824,6 +2856,734 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     _scheduleOsdHide();
   }
 
+  Future<dynamic> _handleSystemMethodCall(MethodCall call) async {
+    if (call.method == 'onPipModeChanged') {
+      final args = call.arguments;
+      final inPip = (args is Map && args['inPip'] == true);
+      if (!mounted) return;
+      setState(() {
+        _inPipMode = inPip;
+        if (inPip) {
+          _showOsd = false;
+        }
+      });
+    }
+    return null;
+  }
+
+  Future<void> _detectPipCapability() async {
+    try {
+      final isTv = await _systemChannel.invokeMethod<bool>('isTvDevice') ?? true;
+      final pipOk = isTv
+          ? false
+          : (await _systemChannel.invokeMethod<bool>('isPipSupported') ?? false);
+      if (!mounted) return;
+      setState(() {
+        _isTvDevice = isTv;
+        _isPipSupported = pipOk;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isTvDevice = true;
+        _isPipSupported = false;
+      });
+    }
+  }
+
+  Future<void> _enterPipMode() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (_isTvDevice || !_isPipSupported) {
+      _showActionBadge('PiP not supported on this device', Icons.picture_in_picture_alt_rounded);
+      return;
+    }
+    if (_splitViewActive) {
+      _closeSplitView(notify: true);
+    }
+    try {
+      final sz = _player.videoSize.value;
+      final w = sz.width > 0 ? sz.width.round() : 16;
+      final h = sz.height > 0 ? sz.height.round() : 9;
+      final entered = await _systemChannel.invokeMethod<bool>(
+            'enterPipMode',
+            {'width': w, 'height': h},
+          ) ??
+          false;
+      if (!entered && mounted) {
+        _showActionBadge('Unable to enter PiP mode', Icons.picture_in_picture_alt_rounded);
+      }
+    } catch (_) {
+      if (mounted) {
+        _showActionBadge('PiP unavailable on this device', Icons.picture_in_picture_alt_rounded);
+      }
+    }
+  }
+
+  void _disposeSplitControllerAsync(VideoPlayerController? ctrl) {
+    if (ctrl == null) return;
+    unawaited(() async {
+      try {
+        await ctrl.pause();
+      } catch (_) {}
+      try {
+        await ctrl.dispose();
+      } catch (_) {}
+    }());
+  }
+
+  void _applySplitAudio() {
+    if (!_splitViewActive) {
+      final targetPrimary = _isMuted ? 0.0 : (_preMuteVolume > 0.05 ? _preMuteVolume : 1.0);
+      unawaited(_player.setVolume(targetPrimary));
+      return;
+    }
+    final liveCtrl = _splitLiveController;
+    if (_splitAudioPane == 0) {
+      unawaited(_player.setVolume(1.0));
+      if (liveCtrl != null && liveCtrl.value.isInitialized) {
+        unawaited(liveCtrl.setVolume(0.0));
+      }
+    } else {
+      unawaited(_player.setVolume(0.0));
+      if (liveCtrl != null && liveCtrl.value.isInitialized) {
+        unawaited(liveCtrl.setVolume(1.0));
+      }
+    }
+  }
+
+  void _closeSplitView({bool notify = true}) {
+    _splitLiveRequestToken++;
+    final oldCtrl = _splitLiveController;
+    _splitLiveController = null;
+    _splitViewActive = false;
+    _splitLiveChannel = null;
+    _splitLiveReady = false;
+    _splitLiveLoading = false;
+    _splitLiveError = null;
+    _splitAudioPane = 0;
+    _splitFocusPane = 0;
+    _splitSwapped = false;
+    _splitLayoutMode = 0;
+    _disposeSplitControllerAsync(oldCtrl);
+    if (!_exiting) {
+      _applySplitAudio();
+    }
+    if (notify && mounted) {
+      setState(() {});
+      _showActionBadge('Split View closed', Icons.fullscreen_rounded);
+    }
+  }
+
+  Future<void> _openSplitViewWithChannel(IptvChannelEntry channel) async {
+    final streamUrl = channel.streamUrl.trim();
+    final uri = Uri.tryParse(streamUrl);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF7F1D1D),
+            content: Text('Split View: "${channel.name}" has an invalid stream URL.'),
+          ),
+        );
+      }
+      return;
+    }
+
+    // Cap strictly at 2 simultaneous decoders: asynchronously dispose any previous live controller.
+    final prevCtrl = _splitLiveController;
+    _splitLiveController = null;
+    _disposeSplitControllerAsync(prevCtrl);
+
+    final token = ++_splitLiveRequestToken;
+    setState(() {
+      _splitViewActive = true;
+      _splitLiveChannel = channel;
+      _splitLiveReady = false;
+      _splitLiveLoading = true;
+      _splitLiveError = null;
+      _splitAudioPane = 0; // Keep movie audio active until user switches
+      _splitFocusPane = _splitSwapped ? 0 : 1;
+    });
+
+    VideoPlayerController? ctrl;
+    try {
+      ctrl = VideoPlayerController.networkUrl(
+        uri,
+        httpHeaders: FloxPlayerService.buildPlaybackHeaders(
+          customHeader: channel.customHeader,
+        ),
+      );
+      await ctrl.initialize().timeout(const Duration(seconds: 12));
+      if (!mounted || token != _splitLiveRequestToken || _exiting) {
+        _disposeSplitControllerAsync(ctrl);
+        return;
+      }
+      await ctrl.setVolume(_splitAudioPane == 1 ? 1.0 : 0.0);
+      await ctrl.play();
+      if (!mounted || token != _splitLiveRequestToken || _exiting) {
+        _disposeSplitControllerAsync(ctrl);
+        return;
+      }
+      setState(() {
+        _splitLiveController = ctrl;
+        _splitLiveReady = true;
+        _splitLiveLoading = false;
+        _splitLiveError = null;
+      });
+      _applySplitAudio();
+      _showActionBadge('Split View: ${channel.name}', Icons.view_column_rounded);
+    } catch (e) {
+      _disposeSplitControllerAsync(ctrl);
+      if (!mounted || token != _splitLiveRequestToken || _exiting) return;
+      _closeSplitView(notify: false);
+      if (mounted) {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF7F1D1D),
+            content: Text(
+              'Split View could not start "${channel.name}" (decoder unavailable).',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _openSplitViewChannelPicker() async {
+    List<IptvChannelEntry> channels = const [];
+    try {
+      final res = await FloxIptvDatabase.instance.queryLiveChannels(
+        group: 'All',
+        limit: 120,
+        offset: 0,
+      );
+      final allowAdult = ParentalControlService.instance.isAdultUnlocked;
+      channels = res.channels.where((ch) {
+        if (ch.streamUrl.trim().isEmpty) return false;
+        if (!allowAdult &&
+            (ch.isRestricted ||
+                ParentalControlService.instance
+                    .isAdultIptvText('${ch.name} ${ch.group}'))) {
+          return false;
+        }
+        return true;
+      }).toList(growable: false);
+    } catch (_) {}
+
+    if (!mounted) return;
+    if (channels.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFF1E293B),
+          content: Text(
+            'No cached Live TV channels found. Open Live TV first to load channels.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    String query = '';
+    IptvChannelEntry? picked;
+    await _showStickyOptionDialog(
+      returnFocusNode: _osdSplitViewFocusNode,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final filtered = query.trim().isEmpty
+              ? channels
+              : channels
+                  .where((c) =>
+                      c.name.toLowerCase().contains(query.toLowerCase()) ||
+                      c.group.toLowerCase().contains(query.toLowerCase()))
+                  .toList(growable: false);
+          return AlertDialog(
+            backgroundColor: const Color(0xFF0E131F),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: _accentCyan.withValues(alpha: 0.5)),
+            ),
+            title: const Row(
+              children: [
+                Icon(Icons.view_column_rounded, color: kFloxTvAccent, size: 20),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Split View — Add a Live Channel',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 460,
+              height: 360,
+              child: Column(
+                children: [
+                  TextField(
+                    style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'Filter live channels...',
+                      hintStyle: const TextStyle(color: Colors.white38),
+                      prefixIcon: const Icon(Icons.search_rounded,
+                          size: 18, color: Colors.white54),
+                      filled: true,
+                      fillColor: const Color(0xFF151E30),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                    onChanged: (v) => setModalState(() => query = v),
+                  ),
+                  const SizedBox(height: 10),
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? const Center(
+                            child: Text(
+                              'No channels match your filter.',
+                              style: TextStyle(color: Colors.white54),
+                            ),
+                          )
+                        : ListView.separated(
+                            itemCount: filtered.length,
+                            separatorBuilder: (_, _) => const SizedBox(height: 6),
+                            itemBuilder: (_, idx) {
+                              final ch = filtered[idx];
+                              return FloxTvFocusable(
+                                autofocus: idx == 0,
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () {
+                                  picked = ch;
+                                  Navigator.of(dialogCtx).pop();
+                                },
+                                builder: (_, focused) => Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 9,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: focused
+                                        ? kFloxTvFocusFill
+                                        : const Color(0xFF141D2F),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: focused
+                                          ? kFloxTvAccent
+                                          : Colors.white12,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.live_tv_rounded,
+                                        size: 16,
+                                        color: focused
+                                            ? kFloxTvInvertedText
+                                            : kFloxTvAccent,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              ch.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: focused
+                                                    ? kFloxTvInvertedText
+                                                    : Colors.white,
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            if (ch.group.trim().isNotEmpty)
+                                              Text(
+                                                ch.group,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: focused
+                                                      ? kFloxTvInvertedText
+                                                          .withValues(alpha: 0.72)
+                                                      : Colors.white54,
+                                                  fontSize: 11,
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogCtx).pop(),
+                child: const Text('Cancel', style: TextStyle(color: Colors.white70)),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (picked != null && mounted) {
+      await _openSplitViewWithChannel(picked!);
+    }
+  }
+
+  Future<void> _openSplitViewMenu() async {
+    if (!_splitViewActive) {
+      await _openSplitViewChannelPicker();
+      return;
+    }
+    final sizeLabel = switch (_splitLayoutMode) {
+      1 => '70/30 Left',
+      2 => '30/70 Right',
+      _ => '50/50',
+    };
+    final audioLabel = _splitAudioPane == 0
+        ? 'Movie / Series'
+        : (_splitLiveChannel?.name ?? 'Live Channel');
+    await _showStickyOptionDialog(
+      returnFocusNode: _osdSplitViewFocusNode,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: const Color(0xFF0E131F),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: _accentCyan.withValues(alpha: 0.5)),
+        ),
+        title: const Text(
+          'Split View Controls',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+        ),
+        content: SizedBox(
+          width: 380,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _splitMenuRow(
+                icon: Icons.volume_up_rounded,
+                label: 'Active Audio: $audioLabel',
+                autofocus: true,
+                onTap: () {
+                  Navigator.of(dialogCtx).pop();
+                  setState(() => _splitAudioPane = _splitAudioPane == 0 ? 1 : 0);
+                  _applySplitAudio();
+                },
+              ),
+              _splitMenuRow(
+                icon: Icons.aspect_ratio_rounded,
+                label: 'Layout: $sizeLabel (Tap to cycle)',
+                onTap: () {
+                  Navigator.of(dialogCtx).pop();
+                  setState(() => _splitLayoutMode = (_splitLayoutMode + 1) % 3);
+                },
+              ),
+              _splitMenuRow(
+                icon: Icons.swap_horiz_rounded,
+                label: 'Swap Sides',
+                onTap: () {
+                  Navigator.of(dialogCtx).pop();
+                  setState(() => _splitSwapped = !_splitSwapped);
+                },
+              ),
+              _splitMenuRow(
+                icon: Icons.live_tv_rounded,
+                label: 'Change Live Channel',
+                onTap: () {
+                  Navigator.of(dialogCtx).pop();
+                  unawaited(_openSplitViewChannelPicker());
+                },
+              ),
+              _splitMenuRow(
+                icon: Icons.close_fullscreen_rounded,
+                label: 'Close Split View',
+                isDanger: true,
+                onTap: () {
+                  Navigator.of(dialogCtx).pop();
+                  _closeSplitView(notify: true);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _splitMenuRow({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    bool autofocus = false,
+    bool isDanger = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: FloxTvFocusable(
+        autofocus: autofocus,
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        builder: (_, focused) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: focused
+                ? kFloxTvFocusFill
+                : (isDanger
+                    ? const Color(0x28EF4444)
+                    : const Color(0xFF151E30)),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: focused
+                  ? kFloxTvAccent
+                  : (isDanger ? const Color(0x66EF4444) : Colors.white12),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: 18,
+                color: focused
+                    ? kFloxTvInvertedText
+                    : (isDanger ? const Color(0xFFF87171) : kFloxTvAccent),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: focused ? kFloxTvInvertedText : Colors.white,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPrimaryVideoSurface() {
+    return ValueListenableBuilder<String>(
+      valueListenable: _player.activeUrl,
+      builder: (context, activeUrl, _) {
+        if (_exiting ||
+            (_appInBackground && !_inPipMode) ||
+            _activeUrl.trim().isEmpty ||
+            activeUrl.trim().isEmpty) {
+          return const ColoredBox(color: Colors.black);
+        }
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            _player.buildVideoSurface(
+              aspectMode: _aspectMode,
+              surfaceKey: ValueKey(
+                'player_${_ownerId}_${_player.currentGeneration}_$_activeUrl',
+              ),
+            ),
+            ListenableBuilder(
+              listenable: Listenable.merge([
+                _player.firstFrameRendered,
+                _player.errorMessage,
+              ]),
+              builder: (context, _) {
+                final ready = _player.firstFrameRendered.value &&
+                    _player.errorMessage.value == null;
+                if (ready) return const SizedBox.shrink();
+                return const ColoredBox(color: Colors.black);
+              },
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildSecondaryLivePane() {
+    final ctrl = _splitLiveController;
+    final hasVideo =
+        _splitLiveReady && ctrl != null && ctrl.value.isInitialized;
+    return ColoredBox(
+      color: Colors.black,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (hasVideo)
+            Center(
+              child: AspectRatio(
+                aspectRatio:
+                    ctrl.value.aspectRatio > 0 ? ctrl.value.aspectRatio : 16 / 9,
+                child: VideoPlayer(ctrl),
+              ),
+            )
+          else if (_splitLiveLoading)
+            const Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(color: kFloxTvAccent),
+                  SizedBox(height: 10),
+                  Text(
+                    'Loading live channel...',
+                    style: TextStyle(color: Colors.white70, fontSize: 12.5),
+                  ),
+                ],
+              ),
+            )
+          else
+            Center(
+              child: Text(
+                _splitLiveError ?? 'Live channel unavailable',
+                style: const TextStyle(color: Colors.white60, fontSize: 12.5),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSplitPaneWrapper({
+    required int visualIndex,
+    required bool isMoviePane,
+    required Widget child,
+  }) {
+    final audioActive = isMoviePane ? _splitAudioPane == 0 : _splitAudioPane == 1;
+    final focused = _splitFocusPane == visualIndex;
+    final label = isMoviePane
+        ? _activeTitle
+        : (_splitLiveChannel?.name ?? 'Live Channel');
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        setState(() {
+          _splitFocusPane = visualIndex;
+          _splitAudioPane = isMoviePane ? 0 : 1;
+        });
+        _applySplitAudio();
+        _revealOsd();
+      },
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border.all(
+            color: (focused || audioActive)
+                ? kFloxTvAccent
+                : Colors.white.withValues(alpha: 0.14),
+            width: focused ? 3.0 : (audioActive ? 2.0 : 1.0),
+          ),
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            child,
+            Positioned(
+              top: 10,
+              left: 10,
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 260),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: audioActive
+                      ? kFloxTvAccent.withValues(alpha: 0.92)
+                      : Colors.black.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: audioActive ? kFloxTvAccent : Colors.white24,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      audioActive
+                          ? Icons.volume_up_rounded
+                          : Icons.volume_off_rounded,
+                      size: 13,
+                      color: audioActive ? kFloxTvInvertedText : Colors.white70,
+                    ),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        '${isMoviePane ? 'MOVIE' : 'LIVE'} • $label',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color:
+                              audioActive ? kFloxTvInvertedText : Colors.white,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSplitViewSurfaces() {
+    final leftFlex = switch (_splitLayoutMode) {
+      1 => 70,
+      2 => 30,
+      _ => 50,
+    };
+    final rightFlex = 100 - leftFlex;
+    final leftIsMovie = !_splitSwapped;
+    return Row(
+      children: [
+        Expanded(
+          flex: leftFlex,
+          child: _buildSplitPaneWrapper(
+            visualIndex: 0,
+            isMoviePane: leftIsMovie,
+            child: leftIsMovie
+                ? _buildPrimaryVideoSurface()
+                : _buildSecondaryLivePane(),
+          ),
+        ),
+        Expanded(
+          flex: rightFlex,
+          child: _buildSplitPaneWrapper(
+            visualIndex: 1,
+            isMoviePane: !leftIsMovie,
+            child: leftIsMovie
+                ? _buildSecondaryLivePane()
+                : _buildPrimaryVideoSurface(),
+          ),
+        ),
+      ],
+    );
+  }
+
   Future<void> _openInVlc() async {
     final url = _activeUrl.trim();
     if (url.isEmpty) return;
@@ -2910,6 +3670,10 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
         }
         if (_resumePromptMs != null) {
           _dismissResumePrompt();
+          return;
+        }
+        if (_splitViewActive) {
+          _closeSplitView(notify: true);
           return;
         }
         if (_showOsd && _player.errorMessage.value == null) {
@@ -3014,12 +3778,32 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                   }
                 }
                 if (isTvBackKey(key)) {
-                  if (_showOsd && _player.errorMessage.value == null) {
+                  if (_splitViewActive) {
+                    _closeSplitView(notify: true);
+                  } else if (_showOsd && _player.errorMessage.value == null) {
                     _hideOsdNow();
                   } else {
                     _exitPlayer();
                   }
                   return KeyEventResult.handled;
+                }
+                if (_splitViewActive && !_showOsd) {
+                  if (key == LogicalKeyboardKey.arrowLeft) {
+                    setState(() => _splitFocusPane = 0);
+                    return KeyEventResult.handled;
+                  }
+                  if (key == LogicalKeyboardKey.arrowRight) {
+                    setState(() => _splitFocusPane = 1);
+                    return KeyEventResult.handled;
+                  }
+                  if (isTvSelectKey(key)) {
+                    final targetIsMovie =
+                        (_splitFocusPane == 0 && !_splitSwapped) ||
+                        (_splitFocusPane == 1 && _splitSwapped);
+                    setState(() => _splitAudioPane = targetIsMovie ? 0 : 1);
+                    _applySplitAudio();
+                    return KeyEventResult.handled;
+                  }
                 }
                 if (key == LogicalKeyboardKey.arrowDown ||
                     key == LogicalKeyboardKey.arrowUp) {
@@ -3079,41 +3863,9 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                     child: Focus(
                       canRequestFocus: false,
                       descendantsAreFocusable: false,
-                      child: ValueListenableBuilder<String>(
-                        valueListenable: _player.activeUrl,
-                        builder: (context, activeUrl, _) {
-                          if (_exiting ||
-                              _appInBackground ||
-                              _activeUrl.trim().isEmpty ||
-                              activeUrl.trim().isEmpty) {
-                            return const ColoredBox(color: Colors.black);
-                          }
-                          return Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              _player.buildVideoSurface(
-                                aspectMode: _aspectMode,
-                                surfaceKey: ValueKey(
-                                  'player_${_ownerId}_${_player.currentGeneration}_$_activeUrl',
-                                ),
-                              ),
-                              ListenableBuilder(
-                                listenable: Listenable.merge([
-                                  _player.firstFrameRendered,
-                                  _player.errorMessage,
-                                ]),
-                                builder: (context, _) {
-                                  final ready =
-                                      _player.firstFrameRendered.value &&
-                                          _player.errorMessage.value == null;
-                                  if (ready) return const SizedBox.shrink();
-                                  return const ColoredBox(color: Colors.black);
-                                },
-                              ),
-                            ],
-                          );
-                        },
-                      ),
+                      child: _splitViewActive && !_inPipMode
+                          ? _buildSplitViewSurfaces()
+                          : _buildPrimaryVideoSurface(),
                     ),
                   ),
 
@@ -3943,8 +4695,8 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                       },
                     ),
 
-                  // D-pad OSD Controls Overlay
-                  if (_showOsd) _buildOsdOverlay(),
+                  // D-pad OSD Controls Overlay (hidden while in floating PiP window)
+                  if (_showOsd && !_inPipMode) _buildOsdOverlay(),
                 ],
               ),
             ),
@@ -3969,7 +4721,17 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
           children: [
             // Top Header Bar
             Container(
-              padding: const EdgeInsets.fromLTRB(26, 20, 90, 24),
+              padding: EdgeInsets.fromLTRB(
+                26,
+                20,
+                (!kIsWeb &&
+                        defaultTargetPlatform == TargetPlatform.android &&
+                        !_isTvDevice &&
+                        _isPipSupported)
+                    ? 26
+                    : 90,
+                24,
+              ),
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   colors: [Colors.black.withValues(alpha: 0.8), Colors.transparent],
@@ -4056,6 +4818,19 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                   ),
                 ),
                 const SizedBox(width: 12),
+                if (!kIsWeb &&
+                    defaultTargetPlatform == TargetPlatform.android &&
+                    !_isTvDevice &&
+                    _isPipSupported) ...[
+                  _OsdChipButton(
+                    focusNode: _osdPipFocusNode,
+                    icon: Icons.picture_in_picture_alt_rounded,
+                    label: 'PiP',
+                    highlight: true,
+                    onPressed: _enterPipMode,
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
@@ -4233,6 +5008,9 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                         audioFocusNode: _osdAudioFocusNode,
                         subFocusNode: _osdSubFocusNode,
                         aspectFocusNode: _osdAspectFocusNode,
+                        showSplitView: !_isLiveMode,
+                        splitViewActive: _splitViewActive,
+                        splitViewFocusNode: _osdSplitViewFocusNode,
                         vlcFocusNode: _osdVlcFocusNode,
                         backFocusNode: _topLeftBackFocus,
                         seekBarFocusNode:
@@ -4285,6 +5063,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                         onOpenAudio: _openAudioTrackPicker,
                         onOpenSubtitles: _openSubtitlePicker,
                         onCycleAspect: _cycleAspectMode,
+                        onOpenSplitView: _openSplitViewMenu,
                         onOpenInVlc: _openInVlc,
                       );
                     },
@@ -4334,6 +5113,9 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
   final FocusNode audioFocusNode;
   final FocusNode subFocusNode;
   final FocusNode aspectFocusNode;
+  final bool showSplitView;
+  final bool splitViewActive;
+  final FocusNode? splitViewFocusNode;
   final FocusNode vlcFocusNode;
   final FocusNode backFocusNode;
   final FocusNode? seekBarFocusNode;
@@ -4356,6 +5138,7 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
   final VoidCallback onOpenAudio;
   final VoidCallback onOpenSubtitles;
   final VoidCallback onCycleAspect;
+  final VoidCallback? onOpenSplitView;
   final VoidCallback onOpenInVlc;
 
   const FloxPlayerBottomControlBar({
@@ -4391,6 +5174,9 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
     required this.audioFocusNode,
     required this.subFocusNode,
     required this.aspectFocusNode,
+    this.showSplitView = false,
+    this.splitViewActive = false,
+    this.splitViewFocusNode,
     required this.vlcFocusNode,
     required this.backFocusNode,
     this.seekBarFocusNode,
@@ -4412,6 +5198,7 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
     required this.onOpenAudio,
     required this.onOpenSubtitles,
     required this.onCycleAspect,
+    this.onOpenSplitView,
     required this.onOpenInVlc,
   });
 
@@ -4434,6 +5221,7 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
       audioFocusNode,
       subFocusNode,
       aspectFocusNode,
+      if (showSplitView && splitViewFocusNode != null) splitViewFocusNode!,
       vlcFocusNode,
     ];
 
@@ -4637,6 +5425,19 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
           onPressed: onCycleAspect,
         ),
       ),
+      if (showSplitView && splitViewFocusNode != null && onOpenSplitView != null)
+        wrapOrder(
+          _OsdChipButton(
+            focusNode: splitViewFocusNode,
+            icon: splitViewActive
+                ? Icons.view_column_rounded
+                : Icons.splitscreen_rounded,
+            label: splitViewActive ? 'Split View: ON' : 'Split View',
+            highlight: splitViewActive,
+            onKeyEvent: (n, ev) => handleDeckKey(n, ev),
+            onPressed: onOpenSplitView!,
+          ),
+        ),
       wrapOrder(
         _OsdChipButton(
           focusNode: vlcFocusNode,
