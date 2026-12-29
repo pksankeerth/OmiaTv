@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.89",
-  "build_number": "222",
-  "buildNumber": 222,
+  "version": "1.7.90",
+  "build_number": "223",
+  "buildNumber": 223,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.89+222/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.90+223/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.89+222: Matched Update Now dialog, Home update banner, and non-focusable status toasts to the slanted cyan UI theme."
+  "notes": "v1.7.90+223: Finalized top bar with VOD+OTT, manual hero slide D-pad control, 16:9 posters with inline trailers, Hindi VOD fetch fix, detail back arrow fix, and 6-tab unified Settings."
 }

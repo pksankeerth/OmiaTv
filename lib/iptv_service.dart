@@ -668,7 +668,8 @@ List<Map<String, Object?>> _parseXtreamVodSqlRowsIsolate(Map<String, Object> arg
     final extRaw = (item['container_extension'] ?? 'mp4').toString().trim();
     final ext = extRaw.isEmpty ? 'mp4' : extRaw;
     final cid = (item['category_id'] ?? '').toString().trim();
-    final group = catMap[cid] ?? 'VOD Movies';
+    final group = catMap[cid] ??
+        (catMap.length == 1 ? catMap.values.first : 'VOD Movies');
     final poster = (item['stream_icon'] ?? '').toString().trim();
     final addedTs = int.tryParse((item['added'] ?? '0').toString()) ?? 0;
     final rating = (item['rating'] ?? item['rating_5based'] ?? '').toString().trim();
@@ -742,7 +743,8 @@ List<Map<String, Object?>> _parseXtreamSeriesSqlRowsIsolate(Map<String, Object> 
     final rawName = (item['name'] ?? 'Series ${i + 1}').toString().trim();
     final name = normalizeVodTitle(rawName);
     final cid = (item['category_id'] ?? '').toString().trim();
-    final group = catMap[cid] ?? 'VOD Series';
+    final group = catMap[cid] ??
+        (catMap.length == 1 ? catMap.values.first : 'VOD Series');
     final cover = (item['cover'] ?? '').toString().trim();
     String backdrop = cover;
     final rawBackdrops = item['backdrop_path'];
@@ -2522,6 +2524,10 @@ class FloxIptvDatabase {
         sortBy: sortBy,
         limit: limit,
         offset: 0,
+      );
+      debugPrint(
+        '[XtreamVOD] $action category_id=$encCat ($categoryName) -> '
+        'parsed=${rows.length}, rendered=${refreshed.items.length}',
       );
       return (
         items: refreshed.items,

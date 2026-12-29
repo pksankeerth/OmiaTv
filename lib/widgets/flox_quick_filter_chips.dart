@@ -163,6 +163,7 @@ class FloxRatingsFilterChip extends StatelessWidget {
   final VoidCallback? onChanged;
   final double height;
   final BorderRadius? borderRadius;
+  final String? labelOverride;
 
   const FloxRatingsFilterChip({
     super.key,
@@ -174,6 +175,7 @@ class FloxRatingsFilterChip extends StatelessWidget {
     this.onChanged,
     this.height = 38,
     this.borderRadius,
+    this.labelOverride,
   });
 
   static String currentLabel() {
@@ -450,7 +452,7 @@ class FloxRatingsFilterChip extends StatelessWidget {
         return ValueListenableBuilder<bool>(
           valueListenable: ParentalControlService.instance.isAdultUnlockedNotifier,
           builder: (context, unlocked, _) {
-            final label = currentLabel();
+            final label = labelOverride ?? currentLabel();
             final isRestricted = !unlocked ||
                 (ParentalControlService.instance.effectiveMaxRating.isNotEmpty);
             return FloxTvFocusable(

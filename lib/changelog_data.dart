@@ -13,6 +13,18 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.90',
+      title: 'Top Bar VOD+OTT Split, 16:9 Posters/Trailers, Hindi VOD & 6-Tab Settings',
+      changes: [
+        'Reordered Home top slanted navigation bar to HOME, LIVE TV, VOD (accordion VOD Hub), OTT (OTT Hub), SPORTSHUB, and SETTINGS; removed Addons & Watchlist from top bar, simplified Ratings label, and fixed symmetric left/right D-pad traversal',
+        'Wired manual D-pad Left/Right slide controls on the Home Hero Banner with auto-rotation pause/reset',
+        'Widened Home poster cards to 300x172 (16:9 landscape) with fixed bounds and ~1.5s dwell inline muted trailer playback',
+        'Fixed PrimeReserve Xtream lazy VOD/Series single-category group mapping so Hindi and all other VOD categories populate and render reliably',
+        'Wired the Movie/Series detail screen top-left Back Arrow directly to clean 1-step maybePop() navigation',
+        'Removed the redundant left sidebar inside Settings and unified all settings under 6 top slanted cyan tabs (GENERAL, SOURCES, PLAYER, NETWORK, PARENTAL, ABOUT)',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.89',
       title: 'UI: Slanted Cyan Update Available Dialog & Status Toasts',
       changes: [

@@ -5419,7 +5419,15 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                     children: [
                       FloxCompactBackButton(
                         tooltip: 'Back',
-                        onPressed: () => Navigator.of(context).pop(),
+                        onPressed: () {
+                          if (FloxTvBackCoordinator.tryDismissActiveTextInput(
+                            context,
+                          )) {
+                            return;
+                          }
+                          unawaited(_stopBackgroundTrailer());
+                          Navigator.of(context).maybePop();
+                        },
                       ),
                       const SizedBox(width: 8),
                       const FloxMenuHeaderButton(),

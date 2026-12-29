@@ -25,8 +25,8 @@ import 'settings_panes.dart';
 import 'settings_theme_store.dart';
 import 'sports_hub_screen.dart';
 import 'tv_focus.dart';
+import 'watchlist_screen.dart';
 import 'widgets/flox_poster_artwork.dart';
-import 'widgets/flox_search_bar.dart';
 import 'widgets/flox_slanted_ui.dart';
 import 'widgets/initial_sync_screen.dart';
 
@@ -52,7 +52,9 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
   static const Color _tvBg = Color(0xFF090B10);
 
   int selectedCategoryIndex = 0;
-  String settingsSearch = '';
+  int _generalSubIndex = 0;
+  int _sourcesSubIndex = 0;
+  int _networkSubIndex = 0;
   FloxProfile? _activeProfile;
   WebDavSyncConfig _webDavSyncConfig = const WebDavSyncConfig();
   Timer? _configSyncTimer;
@@ -61,13 +63,8 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
   BuildContext? _activeQrDialogContext;
   final FocusNode _watchRegionFocusNode = FocusNode();
   final FocusNode _defaultPlayerFocusNode = FocusNode();
-  final TextEditingController _settingsSearchController =
-      TextEditingController();
-  final FocusNode _settingsSearchFocusNode =
-      FocusNode(debugLabel: 'settings_search');
   final FocusScopeNode _rightPaneScopeNode =
       FocusScopeNode(debugLabel: 'settings_right_pane');
-  final ScrollController _leftRailScrollController = ScrollController();
   final ScrollController _configScrollController = ScrollController();
   final ScrollController _trackersScrollController = ScrollController();
   final ScrollController _metadataScrollController = ScrollController();
@@ -80,67 +77,49 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
   String _lastExitDiagnostic = '';
 
   List<_SettingsNavEntry> get navEntries => [
-    _SettingsNavEntry(
-      icon: Icons.tune_rounded,
-      title: 'Configuration',
-      subtitle: 'Mobile QR, sync, playlists & servers',
-    ),
-    _SettingsNavEntry(
-      icon: Icons.hub_outlined,
-      title: 'Connections',
-      subtitle: 'Debrid, cloud & IPTV services',
-    ),
-    _SettingsNavEntry(
-      icon: Icons.sync_alt_rounded,
-      title: 'Trackers',
-      subtitle: 'Trakt, Simkl & MDBList sync',
-    ),
-    _SettingsNavEntry(
-      icon: Icons.data_object_rounded,
-      title: 'Metadata',
-      subtitle: 'Providers, artwork & regions',
-    ),
-    _SettingsNavEntry(
-      icon: Icons.palette_outlined,
-      title: 'Appearance',
-      subtitle: 'OmiaTV looks, tokens & TV layout',
-    ),
-    _SettingsNavEntry(
-      icon: Icons.play_circle_outline_rounded,
-      title: 'Playback',
-      subtitle: 'Player, video, audio & subtitles',
-    ),
-    _SettingsNavEntry(
-      icon: Icons.home_outlined,
-      title: 'Home & Display',
-      subtitle: 'Home screen & OmiaTV Keyboard',
-    ),
-    _SettingsNavEntry(
-      icon: Icons.collections_bookmark_outlined,
-      title: 'Collections',
-      subtitle: 'Lists, JSON imports & folders',
-    ),
-    _SettingsNavEntry(
-      icon: Icons.people_alt_outlined,
-      title: 'Profiles',
-      subtitle: 'Who can use this device',
-    ),
-    _SettingsNavEntry(
-      icon: Icons.live_tv_outlined,
-      title: 'Live TV & EPG',
-      subtitle: 'IPTV playlists & EPG portals',
-    ),
-    _SettingsNavEntry(
-      icon: Icons.layers_outlined,
-      title: 'Stream Filters',
-      subtitle: 'Stream sorting & quality filters',
-    ),
-    _SettingsNavEntry(
-      icon: Icons.info_outline_rounded,
-      title: 'About',
-      subtitle: 'OmiaTV v$_installedVersionLabel, story & core USPs',
-    ),
-  ];
+        _SettingsNavEntry(
+          icon: Icons.tune_rounded,
+          title: 'GENERAL',
+          subtitle: 'Startup, theme, language, watchlist & exit',
+        ),
+        _SettingsNavEntry(
+          icon: Icons.live_tv_outlined,
+          title: 'SOURCES',
+          subtitle: 'IPTV playlists, addons, debrid & EPG',
+        ),
+        _SettingsNavEntry(
+          icon: Icons.play_circle_outline_rounded,
+          title: 'PLAYER',
+          subtitle: 'Playback engine, HEVC/4K, trailers & audio',
+        ),
+        _SettingsNavEntry(
+          icon: Icons.hub_outlined,
+          title: 'NETWORK',
+          subtitle: 'Cache, timeouts, cloud & device sync',
+        ),
+        _SettingsNavEntry(
+          icon: Icons.people_alt_outlined,
+          title: 'PARENTAL',
+          subtitle: 'PIN lock, category filters & age ratings',
+        ),
+        _SettingsNavEntry(
+          icon: Icons.info_outline_rounded,
+          title: 'ABOUT',
+          subtitle: 'OmiaTV v$_installedVersionLabel, changelog & diagnostics',
+        ),
+      ];
+
+  int _mapLegacyCategoryIndex(int raw) {
+    return switch (raw) {
+      0 || 4 || 6 || 7 => 0,
+      1 || 9 || 10 => 1,
+      5 => 2,
+      2 || 3 => 3,
+      8 => 4,
+      11 => 5,
+      _ => raw.clamp(0, 5),
+    };
+  }
 
   int get _safeSelectedIndex =>
       navEntries.isEmpty ? 0 : selectedCategoryIndex.clamp(0, navEntries.length - 1);
@@ -159,9 +138,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
   bool _handleSettingsInnerBack() {
     if (!mounted) return false;
     if (FloxTvBackCoordinator.tryDismissActiveTextInput(context)) {
-      if (settingsSearch.isNotEmpty) {
-        setState(() => settingsSearch = '');
-      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _focusCategoryNode(_safeSelectedIndex);
       });
@@ -171,13 +147,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
       if (_focusCategoryNode(_safeSelectedIndex)) {
         return true;
       }
-    }
-    if (settingsSearch.isNotEmpty) {
-      setState(() => settingsSearch = '');
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _focusCategoryNode(_safeSelectedIndex);
-      });
-      return true;
     }
     return false;
   }
@@ -210,7 +179,7 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     super.initState();
     _loadLastExitDiagnostic();
     selectedCategoryIndex =
-        widget.initialCategoryIndex.clamp(0, navEntries.length - 1);
+        _mapLegacyCategoryIndex(widget.initialCategoryIndex);
     FloxTvBackCoordinator.register(_handleSettingsInnerBack);
     _categoryFocusNodes = List.generate(
       navEntries.length,
@@ -243,7 +212,7 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
   void didUpdateWidget(covariant FloxSettingsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialCategoryIndex != widget.initialCategoryIndex) {
-      final idx = widget.initialCategoryIndex.clamp(0, navEntries.length - 1);
+      final idx = _mapLegacyCategoryIndex(widget.initialCategoryIndex);
       setState(() => selectedCategoryIndex = idx);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _focusCategoryNode(idx);
@@ -266,10 +235,7 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     _configSyncTimer?.cancel();
     _watchRegionFocusNode.dispose();
     _defaultPlayerFocusNode.dispose();
-    _settingsSearchController.dispose();
-    _settingsSearchFocusNode.dispose();
     _rightPaneScopeNode.dispose();
-    _leftRailScrollController.dispose();
     _configScrollController.dispose();
     _trackersScrollController.dispose();
     _metadataScrollController.dispose();
@@ -2990,16 +2956,176 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     }
   }
 
+  Widget _buildUnifiedSubPillBar(
+    List<({String label, IconData icon})> items,
+    int activeIndex,
+    ValueChanged<int> onSelect,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        child: Row(
+          children: [
+            for (var i = 0; i < items.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              FloxSlantedPill(
+                label: items[i].label,
+                icon: items[i].icon,
+                isSelected: activeIndex == i,
+                fontSize: 11.5,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                onTap: () => onSelect(i),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildUnifiedGeneralPane() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          clipBehavior: Clip.none,
+          child: Row(
+            children: [
+              for (final sub in const [
+                (label: 'General', icon: Icons.tune_rounded, idx: 0),
+                (label: 'Appearance', icon: Icons.palette_outlined, idx: 1),
+                (label: 'Home & Display', icon: Icons.home_outlined, idx: 2),
+                (
+                  label: 'Collections',
+                  icon: Icons.collections_bookmark_outlined,
+                  idx: 3
+                ),
+              ]) ...[
+                FloxSlantedPill(
+                  label: sub.label,
+                  icon: sub.icon,
+                  isSelected: _generalSubIndex == sub.idx,
+                  fontSize: 11.5,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 7,
+                  ),
+                  onTap: () => setState(() => _generalSubIndex = sub.idx),
+                ),
+                const SizedBox(width: 8),
+              ],
+              FloxSlantedPill(
+                label: 'Watchlist',
+                icon: Icons.bookmark_rounded,
+                fontSize: 11.5,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const FloxWatchlistScreen(),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(width: 8),
+              FloxSlantedPill(
+                label: 'Exit Application',
+                icon: Icons.power_settings_new_rounded,
+                fontSize: 11.5,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                inactiveColor: const Color(0x33EF4444),
+                onTap: () =>
+                    FloxNavShell.instance.showExitConfirmation(context),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: switch (_generalSubIndex) {
+            1 => const FloxAppearancePane(),
+            2 => const FloxHomeAndDisplayPane(),
+            3 => const FloxCollectionsPane(),
+            _ => buildConfigurationPane(),
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildUnifiedSourcesPane() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildUnifiedSubPillBar(
+          const [
+            (label: 'IPTV & EPG', icon: Icons.live_tv_outlined),
+            (label: 'Addons & Filters', icon: Icons.extension_rounded),
+            (label: 'Debrid & Cloud', icon: Icons.cloud_outlined),
+            (label: 'Trackers', icon: Icons.sync_alt_rounded),
+          ],
+          _sourcesSubIndex,
+          (i) {
+            setState(() => _sourcesSubIndex = i);
+            if (i == 2 || i == 3) {
+              Future.microtask(
+                () => _fetchAndApplyVercelSync(
+                  onlyIfNewer: true,
+                  showErrors: false,
+                ),
+              );
+            }
+          },
+        ),
+        Expanded(
+          child: switch (_sourcesSubIndex) {
+            1 => buildSourcesAndAddonsPane(),
+            2 => buildConnectionsPane(),
+            3 => buildTrackersPane(),
+            _ => buildLiveTvPane(),
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildUnifiedNetworkPane() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildUnifiedSubPillBar(
+          const [
+            (label: 'Cloud & Sync', icon: Icons.cloud_sync_outlined),
+            (label: 'Metadata & Cache', icon: Icons.data_object_rounded),
+          ],
+          _networkSubIndex,
+          (i) => setState(() => _networkSubIndex = i),
+        ),
+        Expanded(
+          child: _networkSubIndex == 1
+              ? FloxMetadataPane(onEditTmdbKey: _openTmdbKeyDialog)
+              : buildConnectionsPane(),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final safeIdx = _safeSelectedIndex;
     final activeCategory = navEntries[safeIdx];
-    final filteredNav = navEntries.asMap().entries.where((entry) {
-      if (settingsSearch.isEmpty) return true;
-      final q = settingsSearch.toLowerCase();
-      return entry.value.title.toLowerCase().contains(q) ||
-          entry.value.subtitle.toLowerCase().contains(q);
-    }).toList();
     final isStandaloneRoute = widget.onOpenSportsHub == null;
 
     Widget content = Scaffold(
@@ -3010,356 +3136,126 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
           child: FocusTraversalGroup(
             policy: OrderedTraversalPolicy(),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Top slanted category tabs
+                // Single top row of 6 slanted #00D4FF cyan tabs
                 SizedBox(
-                  height: 42,
-                  child: ListView(
+                  height: 44,
+                  child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     clipBehavior: Clip.none,
-                    children: [
-                      for (final tab in const [
-                        (label: 'GENERAL', idx: 0),
-                        (label: 'PLAYLISTS', idx: 9),
-                        (label: 'PLAYER SETTINGS', idx: 5),
-                        (label: 'NETWORK & SYNC', idx: 1),
-                        (label: 'PARENTAL', idx: 8),
-                        (label: 'ABOUT', idx: 11),
-                      ]) ...[
-                        FloxSlantedPill(
-                          label: tab.label,
-                          isSelected: safeIdx == tab.idx,
-                          fontSize: 11.5,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < navEntries.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 10),
+                          FocusTraversalOrder(
+                            order: NumericFocusOrder(i.toDouble()),
+                            child: FloxSlantedPill(
+                              focusNode: _categoryFocusNodes[i],
+                              autofocus: i == safeIdx,
+                              label: navEntries[i].title,
+                              icon: navEntries[i].icon,
+                              isSelected: safeIdx == i,
+                              fontSize: 12.0,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 9,
+                              ),
+                              onTap: () {
+                                _focusCategoryNode(i);
+                                if (selectedCategoryIndex != i) {
+                                  setState(() => selectedCategoryIndex = i);
+                                }
+                                if (i == 1 || i == 3) {
+                                  Future.microtask(
+                                    () => _fetchAndApplyVercelSync(
+                                      onlyIfNewer: true,
+                                      showErrors: false,
+                                    ),
+                                  );
+                                }
+                              },
+                              onKeyEvent: (_, event) {
+                                if (event is! KeyDownEvent &&
+                                    event is! KeyRepeatEvent) {
+                                  return KeyEventResult.ignored;
+                                }
+                                if (event.logicalKey ==
+                                        LogicalKeyboardKey.arrowLeft &&
+                                    i > 0) {
+                                  final prev = i - 1;
+                                  setState(() => selectedCategoryIndex = prev);
+                                  _focusCategoryNode(prev);
+                                  return KeyEventResult.handled;
+                                }
+                                if (event.logicalKey ==
+                                        LogicalKeyboardKey.arrowRight &&
+                                    i < navEntries.length - 1) {
+                                  final next = i + 1;
+                                  setState(() => selectedCategoryIndex = next);
+                                  _focusCategoryNode(next);
+                                  return KeyEventResult.handled;
+                                }
+                                if (event.logicalKey ==
+                                    LogicalKeyboardKey.arrowDown) {
+                                  _focusRightPane();
+                                  return KeyEventResult.handled;
+                                }
+                                return KeyEventResult.ignored;
+                              },
+                            ),
                           ),
-                          onTap: () => setState(
-                            () => selectedCategoryIndex = tab.idx,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: 12),
                 Expanded(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(
-                        width: 242,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Settings',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: FloxTypography.screenTitleSize,
-                                fontWeight: FontWeight.w800,
+                  child: FloxCurvedPanel(
+                    padding: const EdgeInsets.all(16),
+                    radius: 18,
+                    child: FocusScope(
+                      node: _rightPaneScopeNode,
+                      onKeyEvent: (node, event) {
+                        if (event is! KeyDownEvent) {
+                          return KeyEventResult.ignored;
+                        }
+                        if (isTvBackKey(event.logicalKey) &&
+                            _rightPaneScopeNode.hasFocus) {
+                          if (FloxTvBackCoordinator.tryDismissActiveTextInput(
+                            context,
+                          )) {
+                            return KeyEventResult.handled;
+                          }
+                          if (_focusCategoryNode(safeIdx)) {
+                            return KeyEventResult.handled;
+                          }
+                        }
+                        return KeyEventResult.ignored;
+                      },
+                      child: FocusTraversalGroup(
+                        policy: ReadingOrderTraversalPolicy(),
+                        child: KeyedSubtree(
+                          key: ValueKey<String>(activeCategory.title),
+                          child: switch (safeIdx) {
+                            0 => _buildUnifiedGeneralPane(),
+                            1 => _buildUnifiedSourcesPane(),
+                            2 => const FloxPlaybackPane(),
+                            3 => _buildUnifiedNetworkPane(),
+                            4 => buildProfilesPane(),
+                            5 => Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  const Expanded(child: FloxAboutPane()),
+                                  _buildLastExitReasonLine(),
+                                ],
                               ),
-                            ),
-                            const SizedBox(height: 10),
-                            FloxSearchBar(
-                              height: 36,
-                              controller: _settingsSearchController,
-                              focusNode: _settingsSearchFocusNode,
-                              hintText: 'Search settings',
-                              onChanged: (v) =>
-                                  setState(() => settingsSearch = v),
-                              onSubmitted: (_) {
-                                _focusCategoryNode(safeIdx);
-                              },
-                              onClear: () =>
-                                  setState(() => settingsSearch = ''),
-                              onMoveDown: () {
-                                final targetIdx = filteredNav.isNotEmpty
-                                    ? filteredNav.first.key
-                                    : safeIdx;
-                                _focusCategoryNode(targetIdx);
-                              },
-                              onMoveRight: _focusRightPane,
-                            ),
-                            const SizedBox(height: 10),
-                            Expanded(
-                              child: Scrollbar(
-                                controller: _leftRailScrollController,
-                                thumbVisibility: true,
-                                trackVisibility: true,
-                                thickness: 8,
-                                radius: const Radius.circular(6),
-                                child: SingleChildScrollView(
-                                  controller: _leftRailScrollController,
-                                  padding: const EdgeInsets.only(right: 12),
-                                  child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    for (var idx = 0;
-                                        idx < filteredNav.length;
-                                        idx++) ...[
-                                      if (idx > 0) const SizedBox(height: 2),
-                                      Builder(
-                                        builder: (context) {
-                                          final realIndex =
-                                              filteredNav[idx].key;
-                                          final item = filteredNav[idx].value;
-                                          final isSelected =
-                                              realIndex == safeIdx;
-
-                                          return _TvFocusableContainer(
-                                    focusNode: _categoryFocusNodes[realIndex],
-                                    autofocus: realIndex == safeIdx,
-                                    onKeyEvent: (node, event) {
-                                      if (event is! KeyDownEvent) {
-                                        return KeyEventResult.ignored;
-                                      }
-                                      if (event.logicalKey ==
-                                          LogicalKeyboardKey.arrowRight) {
-                                        setState(
-                                          () =>
-                                              selectedCategoryIndex = realIndex,
-                                        );
-                                        WidgetsBinding.instance
-                                            .addPostFrameCallback((_) {
-                                          _focusRightPane();
-                                        });
-                                        return KeyEventResult.handled;
-                                      }
-                                      if (idx == 0 &&
-                                          event.logicalKey ==
-                                              LogicalKeyboardKey.arrowUp &&
-                                          safeRequestFocus(
-                                            _settingsSearchFocusNode,
-                                            isMounted: () => mounted,
-                                          )) {
-                                        return KeyEventResult.handled;
-                                      }
-                                      return KeyEventResult.ignored;
-                                    },
-                                    onTap: () {
-                                      _focusCategoryNode(realIndex);
-                                      if (selectedCategoryIndex != realIndex) {
-                                        setState(
-                                          () =>
-                                              selectedCategoryIndex = realIndex,
-                                        );
-                                      }
-                                      if (item.title == 'Connections' ||
-                                          item.title == 'Trackers') {
-                                        Future.microtask(
-                                          () => _fetchAndApplyVercelSync(
-                                            onlyIfNewer: true,
-                                            showErrors: false,
-                                          ),
-                                        );
-                                      }
-                                    },
-                                    builder: (context, focused) =>
-                                        AnimatedContainer(
-                                      duration: kFloxFocusDuration,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 8,
-                                      ),
-                                      decoration: ShapeDecoration(
-                                        color: focused
-                                            ? kFloxTvFocusFill
-                                            : (isSelected
-                                                ? kFloxTvAccent.withValues(
-                                                    alpha: 0.16,
-                                                  )
-                                                : kFloxGlassSurfaceSubtle),
-                                        shape: FloxSlantedRoundedBorder(
-                                          radius: 12,
-                                          slant: kFloxSlantFactor,
-                                          side: BorderSide(
-                                            color: focused
-                                                ? Colors.white
-                                                : (isSelected
-                                                    ? kFloxTvAccent
-                                                    : kFloxHairlineBorder),
-                                            width: focused ? 1.8 : 1.0,
-                                          ),
-                                        ),
-                                        shadows: focused
-                                            ? const [kFloxTvFocusGlow]
-                                            : null,
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          Container(
-                                            width: 28,
-                                            height: 28,
-                                            decoration: BoxDecoration(
-                                              color: focused
-                                                  ? kFloxTvInvertedText
-                                                      .withValues(alpha: 0.14)
-                                                  : (isSelected
-                                                      ? _tvAccent.withValues(
-                                                          alpha: 0.18,
-                                                        )
-                                                      : Colors.white.withValues(
-                                                          alpha: 0.05,
-                                                        )),
-                                              borderRadius:
-                                                  BorderRadius.circular(7),
-                                            ),
-                                            child: Icon(
-                                              item.icon,
-                                              size: 15,
-                                              color: focused
-                                                  ? kFloxTvInvertedText
-                                                  : (isSelected
-                                                      ? _tvAccent
-                                                      : Colors.white60),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 9),
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                Text(
-                                                  item.title,
-                                                  style: TextStyle(
-                                                    color: focused
-                                                        ? kFloxTvInvertedText
-                                                        : (isSelected
-                                                            ? Colors.white
-                                                            : Colors.white
-                                                                .withValues(
-                                                                alpha: 0.85,
-                                                              )),
-                                                    fontSize: FloxTypography
-                                                        .bodyTitleSize,
-                                                    fontWeight: FontWeight.w700,
-                                                  ),
-                                                ),
-                                                Text(
-                                                  item.subtitle,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    color: focused
-                                                        ? kFloxTvInvertedText
-                                                            .withValues(
-                                                                alpha: 0.78)
-                                                        : Colors.white
-                                                            .withValues(
-                                                                alpha: 0.45),
-                                                    fontSize: FloxTypography
-                                                        .badgeSize,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                        },
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            FloxSlantedPill(
-                              label: 'Exit Application',
-                              icon: Icons.power_settings_new_rounded,
-                              fontSize: 12,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 9,
-                              ),
-                              inactiveColor: const Color(0x33EF4444),
-                              onTap: () => FloxNavShell.instance
-                                  .showExitConfirmation(context),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 22),
-                      Expanded(
-                        child: FloxCurvedPanel(
-                          padding: const EdgeInsets.all(16),
-                          radius: 18,
-                          child: FocusScope(
-                          node: _rightPaneScopeNode,
-                          onKeyEvent: (node, event) {
-                            if (event is! KeyDownEvent) {
-                              return KeyEventResult.ignored;
-                            }
-                            if (isTvBackKey(event.logicalKey) &&
-                                _rightPaneScopeNode.hasFocus) {
-                              if (FloxTvBackCoordinator
-                                  .tryDismissActiveTextInput(context)) {
-                                return KeyEventResult.handled;
-                              }
-                              if (_focusCategoryNode(safeIdx)) {
-                                return KeyEventResult.handled;
-                              }
-                            }
-                            if (event.logicalKey ==
-                                    LogicalKeyboardKey.arrowLeft &&
-                                _rightPaneScopeNode.hasFocus) {
-                              final primary =
-                                  FocusManager.instance.primaryFocus;
-                              if (primary != null &&
-                                  primary != _rightPaneScopeNode &&
-                                  primary.focusInDirection(
-                                      TraversalDirection.left)) {
-                                return KeyEventResult.handled;
-                              }
-                              if (_focusCategoryNode(safeIdx)) {
-                                return KeyEventResult.handled;
-                              }
-                            }
-                            return KeyEventResult.ignored;
+                            _ => _buildUnifiedGeneralPane(),
                           },
-                          child: FocusTraversalGroup(
-                            policy: ReadingOrderTraversalPolicy(),
-                            child: KeyedSubtree(
-                              key: ValueKey<String>(activeCategory.title),
-                              child: switch (activeCategory.title) {
-                                'Configuration' => buildConfigurationPane(),
-                                'Connections' => buildConnectionsPane(),
-                                'Trackers' => buildTrackersPane(),
-                                'Metadata' => FloxMetadataPane(
-                                    onEditTmdbKey: _openTmdbKeyDialog,
-                                  ),
-                                'Appearance' => const FloxAppearancePane(),
-                                'Playback' => const FloxPlaybackPane(),
-                                'Home & Display' =>
-                                  const FloxHomeAndDisplayPane(),
-                                'Collections' => const FloxCollectionsPane(),
-                                'Profiles' => buildProfilesPane(),
-                                'Live TV & EPG' => buildLiveTvPane(),
-                                'Stream Filters' =>
-                                  buildSourcesAndAddonsPane(),
-                                'About' => Column(
-                                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                                    children: [
-                                      const Expanded(child: FloxAboutPane()),
-                                      _buildLastExitReasonLine(),
-                                    ],
-                                  ),
-                                _ => buildGenericSettingsPane(activeCategory),
-                              },
-                            ),
-                          ),
-                        ),
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ],
@@ -5533,26 +5429,17 @@ class _ConfigQuickActionCard extends StatelessWidget {
 }
 
 class _TvFocusableContainer extends StatelessWidget {
-  final FocusNode? focusNode;
   final VoidCallback onTap;
-  final bool autofocus;
-  final KeyEventResult Function(FocusNode, KeyEvent)? onKeyEvent;
   final Widget Function(BuildContext context, bool focused) builder;
 
   const _TvFocusableContainer({
-    this.focusNode,
     required this.onTap,
-    this.autofocus = false,
-    this.onKeyEvent,
     required this.builder,
   });
 
   @override
   Widget build(BuildContext context) {
     return FloxTvFocusable(
-      focusNode: focusNode,
-      autofocus: autofocus,
-      onKeyEvent: onKeyEvent,
       onTap: onTap,
       builder: builder,
     );
