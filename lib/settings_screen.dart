@@ -15,6 +15,7 @@ import 'flox_version_service.dart';
 import 'iptv_ingestion.dart';
 import 'iptv_screen.dart';
 import 'iptv_settings_panel.dart';
+import 'navigation/tv_back_handler.dart';
 import 'profile_screen.dart';
 import 'profile_storage.dart';
 import 'services/firebase_vault_service.dart';
@@ -530,22 +531,10 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
               .replaceFirst('https://', '')
               .replaceFirst('http://', '');
 
-          return PopScope(
+          return TvBackScope(
             canPop: true,
-            onPopInvokedWithResult: (didPop, _) {
-              if (didPop) countdownTimer?.cancel();
-            },
-            child: Focus(
-              canRequestFocus: false,
-              onKeyEvent: (_, event) {
-                if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
-                  countdownTimer?.cancel();
-                  Navigator.pop(ctx);
-                  return KeyEventResult.handled;
-                }
-                return KeyEventResult.ignored;
-              },
-              child: Dialog(
+            onBeforePop: () => countdownTimer?.cancel(),
+            child: Dialog(
             backgroundColor: const Color(0xFF0E131F),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(18),
@@ -706,7 +695,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
               ),
             ),
           ),
-        ),
       );
         },
       ),
@@ -745,22 +733,16 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
 
     await showFloxDialogWithFocusRestore<void>(
       context: context,
-      builder: (ctx) => PopScope(
+      builder: (ctx) => TvBackScope(
         canPop: true,
-        child: Focus(
-          canRequestFocus: false,
-          onKeyEvent: (_, event) {
-            if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
-              if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
-                if (saveFocus.canRequestFocus) saveFocus.requestFocus();
-              } else {
-                Navigator.pop(ctx);
-              }
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
-          },
-          child: StatefulBuilder(
+        onDismissOverlay: () {
+          if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
+            if (saveFocus.canRequestFocus) saveFocus.requestFocus();
+            return true;
+          }
+          return false;
+        },
+        child: StatefulBuilder(
             builder: (context, setDlgState) {
               String primaryLabel = 'M3U Playlist URL';
               String primaryHint = 'https://example.com/playlist.m3u';
@@ -1106,7 +1088,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
               );
             },
           ),
-        ),
       ),
     );
     nameCtrl.dispose();
@@ -1145,22 +1126,16 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
 
     await showFloxDialogWithFocusRestore<void>(
       context: context,
-      builder: (ctx) => PopScope(
+      builder: (ctx) => TvBackScope(
         canPop: true,
-        child: Focus(
-          canRequestFocus: false,
-          onKeyEvent: (_, event) {
-            if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
-              if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
-                if (connectFocus.canRequestFocus) connectFocus.requestFocus();
-              } else {
-                Navigator.pop(ctx);
-              }
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
-          },
-          child: StatefulBuilder(
+        onDismissOverlay: () {
+          if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
+            if (connectFocus.canRequestFocus) connectFocus.requestFocus();
+            return true;
+          }
+          return false;
+        },
+        child: StatefulBuilder(
             builder: (context, setDlgState) => AlertDialog(
               backgroundColor: const Color(0xFF131824),
               shape: RoundedRectangleBorder(
@@ -1333,7 +1308,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
               ],
             ),
           ),
-        ),
       ),
     );
     urlCtrl.dispose();
@@ -1355,22 +1329,16 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     final installFocus = FocusNode();
     await showFloxDialogWithFocusRestore<void>(
       context: context,
-      builder: (ctx) => PopScope(
+      builder: (ctx) => TvBackScope(
         canPop: true,
-        child: Focus(
-          canRequestFocus: false,
-          onKeyEvent: (_, event) {
-            if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
-              if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
-                if (installFocus.canRequestFocus) installFocus.requestFocus();
-              } else {
-                Navigator.pop(ctx);
-              }
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
-          },
-          child: AlertDialog(
+        onDismissOverlay: () {
+          if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
+            if (installFocus.canRequestFocus) installFocus.requestFocus();
+            return true;
+          }
+          return false;
+        },
+        child: AlertDialog(
             backgroundColor: const Color(0xFF131824),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
@@ -1432,7 +1400,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
               ),
             ],
           ),
-        ),
       ),
     );
     urlCtrl.dispose();
@@ -1451,22 +1418,16 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
 
     await showFloxDialogWithFocusRestore<void>(
       context: context,
-      builder: (ctx) => PopScope(
+      builder: (ctx) => TvBackScope(
         canPop: true,
-        child: Focus(
-          canRequestFocus: false,
-          onKeyEvent: (_, event) {
-            if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
-              if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
-                if (saveFocus.canRequestFocus) saveFocus.requestFocus();
-              } else {
-                Navigator.pop(ctx);
-              }
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
-          },
-          child: AlertDialog(
+        onDismissOverlay: () {
+          if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
+            if (saveFocus.canRequestFocus) saveFocus.requestFocus();
+            return true;
+          }
+          return false;
+        },
+        child: AlertDialog(
             backgroundColor: const Color(0xFF131824),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
@@ -1570,7 +1531,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
               ),
             ],
           ),
-        ),
       ),
     );
     proxyCtrl.dispose();
@@ -1587,22 +1547,16 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     bool isFetching = false;
     await showFloxDialogWithFocusRestore<void>(
       context: context,
-      builder: (ctx) => PopScope(
+      builder: (ctx) => TvBackScope(
         canPop: true,
-        child: Focus(
-          canRequestFocus: false,
-          onKeyEvent: (_, event) {
-            if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
-              if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
-                if (fetchFocus.canRequestFocus) fetchFocus.requestFocus();
-              } else {
-                Navigator.pop(ctx);
-              }
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
-          },
-          child: StatefulBuilder(
+        onDismissOverlay: () {
+          if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
+            if (fetchFocus.canRequestFocus) fetchFocus.requestFocus();
+            return true;
+          }
+          return false;
+        },
+        child: StatefulBuilder(
             builder: (context, setDlgState) => AlertDialog(
               backgroundColor: const Color(0xFF131824),
               shape: RoundedRectangleBorder(
@@ -1680,7 +1634,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
               ],
             ),
           ),
-        ),
       ),
     );
     urlCtrl.dispose();
@@ -1697,22 +1650,16 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     final saveFocus = FocusNode();
     await showFloxDialogWithFocusRestore<void>(
       context: context,
-      builder: (ctx) => PopScope(
+      builder: (ctx) => TvBackScope(
         canPop: true,
-        child: Focus(
-          canRequestFocus: false,
-          onKeyEvent: (_, event) {
-            if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
-              if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
-                if (saveFocus.canRequestFocus) saveFocus.requestFocus();
-              } else {
-                Navigator.pop(ctx);
-              }
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
-          },
-          child: StatefulBuilder(
+        onDismissOverlay: () {
+          if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
+            if (saveFocus.canRequestFocus) saveFocus.requestFocus();
+            return true;
+          }
+          return false;
+        },
+        child: StatefulBuilder(
             builder: (context, setDlgState) => AlertDialog(
               backgroundColor: const Color(0xFF131824),
               shape: RoundedRectangleBorder(
@@ -1828,7 +1775,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
               ],
             ),
           ),
-        ),
       ),
     );
     keyCtrl.dispose();
@@ -1887,22 +1833,16 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
 
     final updated = await showFloxDialogWithFocusRestore<FloxProfile>(
       context: context,
-      builder: (ctx) => PopScope(
+      builder: (ctx) => TvBackScope(
         canPop: true,
-        child: Focus(
-          canRequestFocus: false,
-          onKeyEvent: (_, event) {
-            if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
-              if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
-                if (saveFocus.canRequestFocus) saveFocus.requestFocus();
-              } else {
-                Navigator.pop(ctx);
-              }
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
-          },
-          child: StatefulBuilder(
+        onDismissOverlay: () {
+          if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
+            if (saveFocus.canRequestFocus) saveFocus.requestFocus();
+            return true;
+          }
+          return false;
+        },
+        child: StatefulBuilder(
             builder: (context, setDialogState) {
               return AlertDialog(
                 backgroundColor: const Color(0xFF131824),
@@ -2018,7 +1958,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
               );
             },
           ),
-        ),
       ),
     );
     nameController.dispose();
@@ -2079,24 +2018,18 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     await showFloxDialogWithFocusRestore<void>(
       context: context,
       builder: (ctx) {
-        return PopScope(
+        return TvBackScope(
           canPop: true,
-          child: Focus(
-            canRequestFocus: false,
-            onKeyEvent: (_, event) {
-              if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
-                if (MediaQuery.viewInsetsOf(ctx).bottom > 0) {
-                  FocusScope.of(ctx).unfocus();
-                  SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
-                  if (saveFocus.canRequestFocus) saveFocus.requestFocus();
-                } else {
-                  Navigator.pop(ctx);
-                }
-                return KeyEventResult.handled;
-              }
-              return KeyEventResult.ignored;
-            },
-            child: StatefulBuilder(
+          onDismissOverlay: () {
+            if (MediaQuery.viewInsetsOf(ctx).bottom > 0) {
+              FocusScope.of(ctx).unfocus();
+              SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+              if (saveFocus.canRequestFocus) saveFocus.requestFocus();
+              return true;
+            }
+            return false;
+          },
+          child: StatefulBuilder(
               builder: (context, setDialogState) {
                 return AlertDialog(
                   backgroundColor: const Color(0xFF131824),
@@ -2342,7 +2275,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                 );
               },
             ),
-          ),
         );
       },
     );
@@ -2494,18 +2426,9 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
       context: context,
       builder: (ctx) {
         _activeQrDialogContext = ctx;
-        return PopScope(
+        return TvBackScope(
           canPop: true,
-          child: Focus(
-            canRequestFocus: false,
-            onKeyEvent: (_, event) {
-              if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
-                Navigator.pop(ctx);
-                return KeyEventResult.handled;
-              }
-              return KeyEventResult.ignored;
-            },
-            child: Dialog(
+          child: Dialog(
           backgroundColor: const Color(0xFF0E131F),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
@@ -2707,7 +2630,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
             ),
           ),
         ),
-        ),
       );
       },
     ).whenComplete(() => _activeQrDialogContext = null);
@@ -2834,24 +2756,18 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     await showFloxDialogWithFocusRestore<void>(
       context: context,
       barrierDismissible: true,
-      builder: (ctx) => PopScope(
+      builder: (ctx) => TvBackScope(
         canPop: true,
-        child: Focus(
-          canRequestFocus: false,
-          onKeyEvent: (node, event) {
-            if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
-              if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
-                if (saveFocusNode.canRequestFocus) {
-                  saveFocusNode.requestFocus();
-                }
-              } else {
-                Navigator.pop(ctx);
-              }
-              return KeyEventResult.handled;
+        onDismissOverlay: () {
+          if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
+            if (saveFocusNode.canRequestFocus) {
+              saveFocusNode.requestFocus();
             }
-            return KeyEventResult.ignored;
-          },
-          child: AlertDialog(
+            return true;
+          }
+          return false;
+        },
+        child: AlertDialog(
             backgroundColor: const Color(0xFF131824),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
@@ -2951,7 +2867,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
               ),
             ],
           ),
-        ),
       ),
     );
 
@@ -3309,27 +3224,10 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
       ),
     );
     if (isStandaloneRoute) {
-      return PopScope(
+      return TvBackScope(
         canPop: false,
-        onPopInvokedWithResult: (didPop, _) {
-          if (didPop) return;
-          if (!FloxTvBackCoordinator.dispatchTopHandler() && mounted) {
-            Navigator.of(context).pop();
-          }
-        },
-        child: Focus(
-          canRequestFocus: false,
-          onKeyEvent: (_, event) {
-            if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
-              if (!FloxTvBackCoordinator.dispatchTopHandler() && mounted) {
-                Navigator.of(context).pop();
-              }
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
-          },
-          child: content,
-        ),
+        onDismissOverlay: FloxTvBackCoordinator.dispatchTopHandler,
+        child: content,
       );
     }
     return content;
@@ -3910,18 +3808,10 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     final label = target?.name ?? 'Active IPTV Connection';
     final confirmed = await showFloxDialogWithFocusRestore<bool>(
       context: context,
-      builder: (ctx) => PopScope(
+      builder: (ctx) => TvBackScope(
         canPop: true,
-        child: Focus(
-          canRequestFocus: false,
-          onKeyEvent: (_, event) {
-            if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
-              Navigator.pop(ctx, false);
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
-          },
-          child: AlertDialog(
+        popResult: false,
+        child: AlertDialog(
             backgroundColor: const Color(0xFF131824),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),
@@ -3996,7 +3886,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
               ),
             ],
           ),
-        ),
       ),
     );
 
@@ -4561,22 +4450,16 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
 
     await showFloxDialogWithFocusRestore<void>(
       context: context,
-      builder: (ctx) => PopScope(
+      builder: (ctx) => TvBackScope(
         canPop: true,
-        child: Focus(
-          canRequestFocus: false,
-          onKeyEvent: (_, event) {
-            if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
-              if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
-                safeRequestFocus(pullFocus);
-              } else {
-                Navigator.pop(ctx);
-              }
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
-          },
-          child: StatefulBuilder(
+        onDismissOverlay: () {
+          if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
+            safeRequestFocus(pullFocus);
+            return true;
+          }
+          return false;
+        },
+        child: StatefulBuilder(
             builder: (dialogContext, setDlgState) {
               Future<void> runSync({required bool isPull}) async {
                 if (isBusy) return;
@@ -4919,7 +4802,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
               );
             },
           ),
-        ),
       ),
     );
 
@@ -5801,18 +5683,10 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
   Future<void> _removePlaylistSource(IptvPlaylistSource src) async {
     final confirmed = await showFloxDialogWithFocusRestore<bool>(
       context: context,
-      builder: (ctx) => PopScope(
+      builder: (ctx) => TvBackScope(
         canPop: true,
-        child: Focus(
-          canRequestFocus: false,
-          onKeyEvent: (_, event) {
-            if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
-              Navigator.pop(ctx, false);
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
-          },
-          child: AlertDialog(
+        popResult: false,
+        child: AlertDialog(
         backgroundColor: const Color(0xFF131824),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
@@ -5883,7 +5757,6 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
           ),
         ],
       ),
-        ),
       ),
     );
     if (confirmed != true || !mounted) return;
@@ -5918,23 +5791,11 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
     final dispSeries = FloxIptvIngestionStore.effectiveSeriesCount;
     final dispProg = FloxIptvIngestionStore.effectiveProgramCount;
 
-    return PopScope(
+    return TvBackScope(
       canPop: true,
-      child: Focus(
-        canRequestFocus: false,
-        onKeyEvent: (_, event) {
-          if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
-            if (FloxTvBackCoordinator.tryDismissActiveTextInput(context)) {
-              return KeyEventResult.handled;
-            }
-            if (Navigator.of(context).canPop()) {
-              Navigator.of(context).pop();
-              return KeyEventResult.handled;
-            }
-          }
-          return KeyEventResult.ignored;
-        },
-        child: Scaffold(
+      onDismissOverlay: () =>
+          FloxTvBackCoordinator.tryDismissActiveTextInput(context),
+      child: Scaffold(
           backgroundColor: const Color(0xFF090B10),
           body: SafeArea(
             child: Padding(
@@ -6685,7 +6546,6 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
         ),
       ),
         ),
-      ),
     );
   }
 }
@@ -7487,49 +7347,27 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
     final vault = FloxFirebaseVaultService.instance;
     final signedIn = vault.isSignedIn;
 
-    return PopScope(
-      canPop: !_hasActiveTextInput,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
+    return TvBackScope(
+      canPop: false,
+      onDismissOverlay: () {
         if (_hasActiveTextInput ||
             MediaQuery.viewInsetsOf(context).bottom > 0) {
           _dismissTextInputAndMove(_navNodeForActiveInput());
+          return true;
         }
+        if (FloxTvBackCoordinator.tryDismissActiveTextInput(context)) {
+          _moveFocus(
+            vault.isSignedIn
+                ? signInNode
+                : (_isSignUpMode ? createAccountNode : signInNode),
+          );
+          return true;
+        }
+        return false;
       },
       child: FocusScope(
         node: _modalScopeNode,
         autofocus: true,
-        onKeyEvent: (_, event) {
-          if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-            return KeyEventResult.ignored;
-          }
-          if (isTvBackKey(event.logicalKey)) {
-            if (event is! KeyDownEvent) return KeyEventResult.handled;
-            if (_hasActiveTextInput ||
-                MediaQuery.viewInsetsOf(context).bottom > 0) {
-              _dismissTextInputAndMove(_navNodeForActiveInput());
-            } else if (FloxTvBackCoordinator.tryDismissActiveTextInput(
-                context)) {
-              _moveFocus(
-                vault.isSignedIn
-                    ? signInNode
-                    : (_isSignUpMode ? createAccountNode : signInNode),
-              );
-            } else if (mounted && Navigator.of(context).canPop()) {
-              Navigator.of(context).pop();
-            }
-            return KeyEventResult.handled;
-          }
-          // Trap any unhandled directional keys inside the modal so focus
-          // never leaks onto the background Settings screen.
-          if (event.logicalKey == LogicalKeyboardKey.arrowLeft ||
-              event.logicalKey == LogicalKeyboardKey.arrowRight ||
-              event.logicalKey == LogicalKeyboardKey.arrowUp ||
-              event.logicalKey == LogicalKeyboardKey.arrowDown) {
-            return KeyEventResult.handled;
-          }
-          return KeyEventResult.ignored;
-        },
         child: Dialog(
           backgroundColor: const Color(0xFF0E131F),
           shape: RoundedRectangleBorder(
@@ -8189,24 +8027,18 @@ Future<void> showFloxGeminiKeyDialog(
   await showFloxDialogWithFocusRestore<void>(
     context: context,
     barrierDismissible: true,
-    builder: (ctx) => PopScope(
+    builder: (ctx) => TvBackScope(
       canPop: true,
-      child: Focus(
-        canRequestFocus: false,
-        onKeyEvent: (node, event) {
-          if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
-            if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
-              if (saveFocusNode.canRequestFocus) {
-                saveFocusNode.requestFocus();
-              }
-            } else {
-              Navigator.pop(ctx);
-            }
-            return KeyEventResult.handled;
+      onDismissOverlay: () {
+        if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
+          if (saveFocusNode.canRequestFocus) {
+            saveFocusNode.requestFocus();
           }
-          return KeyEventResult.ignored;
-        },
-        child: AlertDialog(
+          return true;
+        }
+        return false;
+      },
+      child: AlertDialog(
           backgroundColor: const Color(0xFF131824),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
@@ -8306,7 +8138,6 @@ Future<void> showFloxGeminiKeyDialog(
             ),
           ],
         ),
-      ),
     ),
   );
 

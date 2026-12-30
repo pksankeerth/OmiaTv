@@ -6,6 +6,7 @@ import 'flox_media_engine.dart';
 import 'flox_multiview_screen.dart';
 import 'iptv_ingestion.dart';
 import 'iptv_service.dart';
+import 'navigation/tv_back_handler.dart';
 import 'player_screen.dart';
 import 'profile_storage.dart';
 import 'services/flox_nav_shell.dart';
@@ -313,7 +314,6 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   final Set<String> _hydratedSportsCategoryIds = {};
   bool _isModalOpen = false;
   DateTime? _lastModalClosedAt;
-  DateTime? _lastBackHandledAt;
   List<({String providerName, int count})> _providers = const [];
   List<FloxGroupCount> _groups = const [];
   List<IptvChannelEntry> _channels = const [];
@@ -448,7 +448,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     }
   }
 
-  Future<void> _handleBackExit() async {
+  void _prepareBackExit() {
     if (_isExiting) return;
     _isExiting = true;
     unawaited(FloxPlayerService.recordExitBreadcrumb('iptv_back'));
@@ -465,6 +465,11 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       _player.safeStopAndRelease(timeout: const Duration(milliseconds: 350)),
     );
     unawaited(FloxPlayerService.recordExitBreadcrumb('iptv_back_done'));
+  }
+
+  Future<void> _handleBackExit() async {
+    if (_isExiting) return;
+    _prepareBackExit();
     if (!mounted) return;
     if (widget.onBackToChannels != null) {
       widget.onBackToChannels!();
@@ -1405,25 +1410,23 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     }
   }
 
-  void _handleBackKey() {
-    if (_isExiting || _isModalOpen) return;
+  bool _dismissLiveOverlay() {
+    if (_isExiting || _isModalOpen) return true;
     final now = DateTime.now();
-    if (_lastBackHandledAt != null &&
-        now.difference(_lastBackHandledAt!) <
-            const Duration(milliseconds: 220)) {
-      return;
-    }
     if (_lastModalClosedAt != null &&
         now.difference(_lastModalClosedAt!) <
             const Duration(milliseconds: 400)) {
-      return;
+      return true;
     }
-    _lastBackHandledAt = now;
+    return false;
+  }
+
+  bool _returnLiveToTopBar() {
     if (!_menuButtonFocus.hasFocus && !_homeMenuBackFocus.hasFocus) {
       _focusNodeSafe(_menuButtonFocus);
-      return;
+      return true;
     }
-    unawaited(_handleBackExit());
+    return false;
   }
 
   String get _activeCategoryHeading {
@@ -1460,23 +1463,16 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
 
   @override
   Widget build(BuildContext context) {
-    return PopScope(
+    return TvBackScope(
       canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) {
-          unawaited(_stopAndBlankPlayback());
-          return;
-        }
-        _handleBackKey();
-      },
+      backDebounce: const Duration(milliseconds: 220),
+      onDismissOverlay: _dismissLiveOverlay,
+      onReturnToTopBar: _returnLiveToTopBar,
+      onBeforePop: _prepareBackExit,
+      onPop: widget.onBackToChannels,
       child: Scaffold(
-      backgroundColor: _bgDark,
-      body: CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape): _handleBackKey,
-          const SingleActivator(LogicalKeyboardKey.goBack): _handleBackKey,
-        },
-        child: SafeArea(
+        backgroundColor: _bgDark,
+        body: SafeArea(
           child: FocusTraversalGroup(
             policy: OrderedTraversalPolicy(),
             child: Column(
@@ -1491,7 +1487,6 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
           ),
         ),
       ),
-    ),
     );
   }
 

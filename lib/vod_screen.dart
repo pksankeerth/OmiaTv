@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 import 'flox_typography.dart';
 import 'iptv_service.dart';
+import 'navigation/tv_back_handler.dart';
 import 'services/content_rating_service.dart';
 import 'services/media_taxonomy.dart';
 import 'services/parental_control_service.dart';
@@ -2399,13 +2400,12 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         });
   }
 
-  /// Strict `Back` behavior: always returns to the immediate previous row,
-  /// panel, or screen with restored focus. Never exits the app.
-  void _handleBackAction() {
-    if (!mounted || _isPopping) return;
+  /// Step 1 for [TvBackScope]: dismiss search editing or expanded grid view.
+  bool _dismissVodOverlay() {
+    if (!mounted || _isPopping) return true;
     if (_isEditingSearch) {
       _exitSearchEditing();
-      return;
+      return true;
     }
     if (_expandGridView) {
       setState(() {
@@ -2413,8 +2413,14 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         _zone = _BrowserZone.grid;
       });
       unawaited(_reloadItems(resetOffset: false));
-      return;
+      return true;
     }
+    return false;
+  }
+
+  /// Step 2 for [TvBackScope]: return focus from content zones to the top bar.
+  bool _returnVodToTopBar() {
+    if (!mounted || _isPopping) return true;
     if (_zone == _BrowserZone.grid ||
         _zone == _BrowserZone.filters ||
         _zone == _BrowserZone.modeToggle ||
@@ -2424,9 +2430,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         _zone = _BrowserZone.header;
         _focusedHeaderIndex = 0;
       });
-      return;
+      return true;
     }
-    _returnToPreviousScreen();
+    return false;
   }
 
   Future<void> _activateFilterChip(int index) async {
@@ -2593,8 +2599,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     }
 
     if (isTvBackKey(key)) {
-      if (event is KeyDownEvent) _handleBackAction();
-      return KeyEventResult.handled;
+      return KeyEventResult.ignored;
     }
 
     final isSelect = isTvSelectKey(key) || key == LogicalKeyboardKey.space;
@@ -3044,12 +3049,15 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return PopScope(
+    return TvBackScope(
       canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop || _isPopping) return;
-        _handleBackAction();
+      onDismissOverlay: _dismissVodOverlay,
+      onReturnToTopBar: _returnVodToTopBar,
+      onBeforePop: () {
+        _isPopping = true;
+        _stopInlineTrailer(notify: false);
       },
+      onPop: widget.onBack,
       child: Focus(
         focusNode: _rootFocus,
         autofocus: true,

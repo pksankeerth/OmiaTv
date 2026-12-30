@@ -9,6 +9,7 @@ import '../flox_platform_io.dart';
 import '../flox_typography.dart';
 import '../flox_version_service.dart';
 import '../iptv_ingestion.dart';
+import '../navigation/tv_back_handler.dart';
 import '../profile_screen.dart';
 import '../profile_storage.dart';
 import '../tv_focus.dart';
@@ -340,34 +341,13 @@ class FloxNavShell extends ChangeNotifier {
       await showDialog<void>(
         context: navCtx,
         barrierDismissible: false,
-        builder: (dialogCtx) => PopScope(
+        builder: (dialogCtx) => TvBackScope(
           canPop: false,
-          onPopInvokedWithResult: (didPop, _) {
-            if (didPop) return;
-            if (Navigator.of(dialogCtx).canPop()) {
-              Navigator.of(dialogCtx).pop();
-            }
-          },
           child: FocusScope(
             autofocus: true,
             child: FocusTraversalGroup(
               policy: OrderedTraversalPolicy(),
-              child: Focus(
-                canRequestFocus: false,
-                onKeyEvent: (_, event) {
-                  if (isTvBackKey(event.logicalKey)) {
-                    if (event is KeyDownEvent) {
-                      if (Navigator.of(dialogCtx).canPop()) {
-                        Navigator.of(dialogCtx).pop();
-                      }
-                    }
-                    // Consume all Back key events so closing this dialog never
-                    // leaks through to close the Menu Drawer underneath.
-                    return KeyEventResult.handled;
-                  }
-                  return KeyEventResult.ignored;
-                },
-                child: AlertDialog(
+              child: AlertDialog(
                   backgroundColor: const Color(0xFF0E131F),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
@@ -445,7 +425,6 @@ class FloxNavShell extends ChangeNotifier {
                     ),
                   ],
                 ),
-              ),
             ),
           ),
         ),
@@ -1251,33 +1230,47 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
 
     return Material(
       type: MaterialType.transparency,
-      child: Focus(
-        canRequestFocus: false,
-        onKeyEvent: (_, event) {
-          if (event is! KeyDownEvent) return KeyEventResult.ignored;
+      child: TvBackScope(
+        canPop: false,
+        onDismissOverlay: () {
           if (_openFlyoutParentIndex != null) {
-            if (isTvBackKey(event.logicalKey)) {
-              _closeFlyout();
-              return KeyEventResult.handled;
+            _closeFlyout();
+            return true;
+          }
+          if (FloxNavShell.instance.isExitDialogOpen ||
+              FloxNavShell.instance.isExitingApp) {
+            return true;
+          }
+          if (FloxTvBackCoordinator.dispatchTopHandler()) {
+            return true;
+          }
+          if (FloxTvBackCoordinator.tryDismissActiveTextInput(context)) {
+            return true;
+          }
+          return false;
+        },
+        onPop: () {
+          FloxNavShell.instance.closeMenuDrawer(restoreFocus: true);
+        },
+        child: Focus(
+          canRequestFocus: false,
+          onKeyEvent: (_, event) {
+            if (event is! KeyDownEvent) return KeyEventResult.ignored;
+            if (_openFlyoutParentIndex != null) {
+              if (isTvMenuKey(event.logicalKey)) {
+                FloxNavShell.instance.closeMenuDrawer(restoreFocus: true);
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
             }
-            if (isTvMenuKey(event.logicalKey)) {
+            if (isTvMenuKey(event.logicalKey) ||
+                event.logicalKey == LogicalKeyboardKey.arrowRight) {
               FloxNavShell.instance.closeMenuDrawer(restoreFocus: true);
               return KeyEventResult.handled;
             }
             return KeyEventResult.ignored;
-          }
-          if (isTvBackKey(event.logicalKey)) {
-            FloxNavShell.instance.handleTopLevelBack(context);
-            return KeyEventResult.handled;
-          }
-          if (isTvMenuKey(event.logicalKey) ||
-              event.logicalKey == LogicalKeyboardKey.arrowRight) {
-            FloxNavShell.instance.closeMenuDrawer(restoreFocus: true);
-            return KeyEventResult.handled;
-          }
-          return KeyEventResult.ignored;
-        },
-        child: Container(
+          },
+          child: Container(
           decoration: const BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topLeft,
@@ -1324,6 +1317,7 @@ class _FloxMenuDrawerOverlayState extends State<_FloxMenuDrawerOverlay> {
               ),
             ),
           ),
+        ),
         ),
       ),
     );

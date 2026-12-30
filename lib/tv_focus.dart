@@ -71,10 +71,19 @@ class TvFocusHighlight extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final customKeyHandler = onKeyEvent;
     return FloxTvFocusable(
       onTap: onTap,
       onLongPress: onLongPress,
-      onKeyEvent: onKeyEvent,
+      onKeyEvent: customKeyHandler == null
+          ? null
+          : (node, event) {
+              // Never allow Back KeyUp/KeyRepeat to re-trigger pop handlers.
+              if (isTvBackKey(event.logicalKey) && event is! KeyDownEvent) {
+                return KeyEventResult.handled;
+              }
+              return customKeyHandler(node, event);
+            },
       onFocusChange: onFocusChange,
       focusNode: focusNode,
       autofocus: autofocus,
@@ -179,6 +188,7 @@ class _FloxModalFocusTrapState extends State<_FloxModalFocusTrap> {
     debugLabel: 'flox_modal_focus_trap',
     traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
   );
+  bool _isPopping = false;
 
   @override
   void dispose() {
@@ -196,14 +206,19 @@ class _FloxModalFocusTrapState extends State<_FloxModalFocusTrap> {
         child: Focus(
           canRequestFocus: false,
           onKeyEvent: (_, event) {
-            if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
+            if (isTvBackKey(event.logicalKey)) {
+              if (event is! KeyDownEvent || _isPopping) {
+                return KeyEventResult.handled;
+              }
               if (FloxTvBackCoordinator.tryDismissActiveTextInput(context)) {
                 return KeyEventResult.handled;
               }
-              if (Navigator.of(context).canPop()) {
-                Navigator.of(context).pop();
-                return KeyEventResult.handled;
+              final nav = Navigator.of(context);
+              if (mounted && nav.canPop()) {
+                _isPopping = true;
+                nav.pop();
               }
+              return KeyEventResult.handled;
             }
             return KeyEventResult.ignored;
           },

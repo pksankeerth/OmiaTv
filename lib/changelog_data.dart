@@ -13,6 +13,16 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.111',
+      title: 'Centralized TvBackScope Navigation Refactor (Wave 1)',
+      changes: [
+        'Added centralized lib/navigation/tv_back_handler.dart (TvBackScope) with strict KeyDownEvent-only Back handling, arrowLeft pop prevention, _isPopping/mounted/canPop guards, and ordered onDismissOverlay -> onReturnToTopBar -> single-level pop progression',
+        'Migrated IPTV VOD, IPTV Live TV, Settings (all 18 PopScope blocks), and FloxNavShell (exit dialog and drawer overlay) to TvBackScope',
+        'Removed duplicate CallbackShortcuts Back bindings in Live TV and directional traps in Cloud Vault dialog while keeping non-blocking cleanup on Back/dispose',
+        'Hardened TvFocusHighlight and modal focus traps so Back KeyUp/KeyRepeat events never blindly re-trigger pops',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.110',
       title: 'Global Back/Left Navigation & IPTV VOD Back Freeze/Crash Hotfix',
       changes: [
