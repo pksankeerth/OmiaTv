@@ -68,4 +68,12 @@ Whenever creating, editing, refactoring, or modifying ANY screen, tab, modal, di
    - **Player / Media3:** `lib/player_screen.dart`, `lib/flox_media_engine.dart`, `android/app/src/main/kotlin/com/flox/app/flox/FloxExoPlayerBridge.kt`
 7. **No Opportunistic Refactors:** Never rename `flox_` files/symbols or sweep hardcoded cyan hex colors outside the exact widget being modified. Keep `#00D4FF` (`kFloxTvFocusFill`) + `#06121E` (`kFloxTvInvertedText`) locally on touched widgets using `tv_focus.dart` constants.
 
+## Environment & Final Verification Rules
+- **ENV: Windows.** Always use `cmd /c` for shell commands so processes terminate cleanly and send EOF.
+- Always bump `PATCH+1` and `BUILD+1` in `pubspec.yaml`, `lib/changelog_data.dart`, `lib/flox_version_service.dart`, `version.json`, and `web/version.json` on every update.
+- At the end of every push/release task, finish with a 3-line summary:
+  1. **Android/Fire TV APK Build:** Did the release build succeed, and what version/build number?
+  2. **Web Deploy (Cloudflare Workers):** Did the deploy job succeed, or was it skipped/failed (and why)?
+  3. **Live `version.json` Check:** What exact version does `https://tv.omiahub.com/version.json` return right now?
+
 
