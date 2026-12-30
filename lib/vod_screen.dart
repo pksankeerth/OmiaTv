@@ -217,6 +217,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   int _focusedGridIndex = 0;
   int _focusedCarouselRow = 0;
   int _focusedCarouselCol = 0;
+  bool _focusedCarouselViewAll = false;
   bool _isEditingSearch = false;
   double _gridViewportWidth = 0.0;
   int _loadSeq = 0;
@@ -2672,12 +2673,13 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
               : 0;
 
           if (isArrowLeft) {
-            if (col == 0) {
+            if (_focusedCarouselViewAll || col == 0) {
               _stopInlineTrailer(notify: false);
               final targetSide = _selectedSidebarIndex
                   .clamp(0, math.max<int>(0, _sidebarCount - 1))
                   .toInt();
               setState(() {
+                _focusedCarouselViewAll = false;
                 _zone = _BrowserZone.sidebar;
                 _focusedSidebarIndex = targetSide;
               });
@@ -2693,6 +2695,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
             return KeyEventResult.handled;
           }
           if (isArrowRight) {
+            if (_focusedCarouselViewAll) {
+              return KeyEventResult.handled;
+            }
             if (col + 1 < rowItems.length) {
               final nextCol = col + 1;
               setState(() {
@@ -2704,6 +2709,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
             return KeyEventResult.handled;
           }
           if (isArrowUp) {
+            if (!_focusedCarouselViewAll && row == 0) {
+              setState(() => _focusedCarouselViewAll = true);
+              return KeyEventResult.handled;
+            }
             if (row > 0) {
               final nextRow = row - 1;
               final nextCat = cats[nextRow];
@@ -2714,6 +2723,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                   : 0;
               _scheduleCarouselLoad(nextCat);
               setState(() {
+                _focusedCarouselViewAll = false;
                 _focusedCarouselRow = nextRow;
                 _focusedCarouselCol = nextCol;
                 if (nextItems.isNotEmpty) _setFocusedItem(nextItems[nextCol]);
@@ -2722,6 +2732,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
             } else {
               _stopInlineTrailer(notify: false);
               setState(() {
+                _focusedCarouselViewAll = false;
                 _zone = _BrowserZone.modeToggle;
                 _focusedModeIndex = _modeIndexForKind(_kind);
               });
@@ -2729,6 +2740,11 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
             return KeyEventResult.handled;
           }
           if (isArrowDown) {
+            if (_focusedCarouselViewAll) {
+              setState(() => _focusedCarouselViewAll = false);
+              _scrollCarouselTo(row, col);
+              return KeyEventResult.handled;
+            }
             if (row + 1 < cats.length) {
               final nextRow = row + 1;
               final nextCat = cats[nextRow];
@@ -2755,6 +2771,17 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
             return KeyEventResult.handled;
           }
           if (isSelect && event is KeyDownEvent) {
+            if (_focusedCarouselViewAll) {
+              setState(() {
+                _focusedCarouselViewAll = false;
+                _selectedGroup = cat.uniqueKey;
+                _expandGridView = true;
+                _filterMode = 'all';
+                _focusedGridIndex = 0;
+              });
+              unawaited(_reloadItems(resetOffset: true));
+              return KeyEventResult.handled;
+            }
             if (rowItems.isNotEmpty) {
               _openItemDetails(rowItems[col], rowIndex: row, colIndex: col);
             } else {
@@ -3575,24 +3602,57 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                       ),
                     ],
                     const SizedBox(width: 10),
-                    GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          _selectedGroup = cat.uniqueKey;
-                          _expandGridView = true;
-                          _filterMode = 'all';
-                          _focusedGridIndex = 0;
-                        });
-                        unawaited(_reloadItems(resetOffset: true));
+                    Builder(
+                      builder: (context) {
+                        final isViewAllFocused = !_isEditingSearch &&
+                            _zone == _BrowserZone.grid &&
+                            _focusedCarouselRow == rowIdx &&
+                            _focusedCarouselViewAll;
+                        return GestureDetector(
+                          onTap: () {
+                            setState(() {
+                              _focusedCarouselViewAll = false;
+                              _selectedGroup = cat.uniqueKey;
+                              _expandGridView = true;
+                              _filterMode = 'all';
+                              _focusedGridIndex = 0;
+                            });
+                            unawaited(_reloadItems(resetOffset: true));
+                          },
+                          child: AnimatedContainer(
+                            duration: kFloxFocusDuration,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isViewAllFocused
+                                  ? kFloxTvFocusFill
+                                  : Colors.white.withValues(alpha: 0.05),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: isViewAllFocused
+                                    ? kFloxTvAccent
+                                    : const Color(0x4400D4FF),
+                                width: isViewAllFocused ? 2.0 : 1.0,
+                              ),
+                              boxShadow: isViewAllFocused
+                                  ? kFloxTvDoubleRingShadows
+                                  : null,
+                            ),
+                            child: Text(
+                              'View All →',
+                              style: TextStyle(
+                                color: isViewAllFocused
+                                    ? kFloxTvInvertedText
+                                    : _accentCyan,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        );
                       },
-                      child: const Text(
-                        'View All →',
-                        style: TextStyle(
-                          color: _accentCyan,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
                     ),
                   ],
                 ),

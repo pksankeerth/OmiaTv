@@ -2339,81 +2339,24 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          // Standardized On-Demand Search Bar + Explicit Clear/Search Buttons
-                          Row(
-                            children: [
-                              Expanded(
-                                child: FloxSearchBar(
-                                  controller: _searchController,
-                                  focusNode: _searchBarFocus,
-                                  hintText: 'Search movies, series, IPTV...',
-                                  showLoading: _isSearchingNetwork,
-                                  accentColor: _accentCyan,
-                                  fillColor: const Color(0xFF141B2B),
-                                  onChanged: _setQuery,
-                                  onSubmitted: _setQuery,
-                                  onClear: _clearQuery,
-                                  onMoveUp: widget.onMoveUpToExploreTab ??
-                                      () => _safeFocus(_backPillFocus),
-                                  onMoveDown: () => _safeFocusFirst(
-                                    [_actionSpaceFocus, _keyboardAnchorFocus],
-                                    fallback: _searchBarFocus,
-                                  ),
-                                  onMoveRight: _focusSearchRightTarget,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              _SearchPillButton(
-                                focusNode: _clearBtnFocus,
-                                icon: Icons.close_rounded,
-                                label: 'Clear',
-                                compact: true,
-                                selected: false,
-                                onArrowLeft: () => _safeFocus(_searchBarFocus),
-                                onArrowRight: () => _safeFocusFirst(
-                                  [_searchGoBtnFocus, _sourceTabNodes.first],
-                                  fallback: _clearBtnFocus,
-                                ),
-                                onArrowDown: () => _safeFocusFirst(
-                                  [_actionClearFocus, _keyboardAnchorFocus],
-                                  fallback: _searchBarFocus,
-                                ),
-                                onArrowUp: () => widget.onMoveUpToExploreTab != null
-                                    ? widget.onMoveUpToExploreTab!()
-                                    : _safeFocus(_backPillFocus),
-                                onTap: _clearQuery,
-                              ),
-                              const SizedBox(width: 6),
-                              _SearchPillButton(
-                                focusNode: _searchGoBtnFocus,
-                                icon: Icons.search_rounded,
-                                label: 'Go',
-                                compact: true,
-                                selected: _query.trim().isNotEmpty,
-                                onArrowLeft: () => _safeFocusFirst(
-                                  [_clearBtnFocus, _searchBarFocus],
-                                  fallback: _searchGoBtnFocus,
-                                ),
-                                onArrowRight: () => _safeFocusFirst(
-                                  [_sourceTabNodes.first, _filterGenreFocus],
-                                  fallback: _searchGoBtnFocus,
-                                ),
-                                onArrowDown: () => _safeFocusFirst(
-                                  [_actionModeFocus, _keyboardAnchorFocus],
-                                  fallback: _searchBarFocus,
-                                ),
-                                onArrowUp: () => widget.onMoveUpToExploreTab != null
-                                    ? widget.onMoveUpToExploreTab!()
-                                    : _safeFocus(_homePillFocus),
-                                onTap: () {
-                                  if (_query.trim().isNotEmpty) {
-                                    _triggerFederatedSearch(_query);
-                                  } else {
-                                    _triggerDiscoverBrowse();
-                                  }
-                                },
-                              ),
-                            ],
+                          // Full-width On-Demand Search Bar
+                          FloxSearchBar(
+                            controller: _searchController,
+                            focusNode: _searchBarFocus,
+                            hintText: 'Search movies, series, IPTV...',
+                            showLoading: _isSearchingNetwork,
+                            accentColor: _accentCyan,
+                            fillColor: const Color(0xFF141B2B),
+                            onChanged: _setQuery,
+                            onSubmitted: _setQuery,
+                            onClear: _clearQuery,
+                            onMoveUp: widget.onMoveUpToExploreTab ??
+                                () => _safeFocus(_backPillFocus),
+                            onMoveDown: () => _safeFocusFirst(
+                              [_actionSpaceFocus, _keyboardAnchorFocus],
+                              fallback: _searchBarFocus,
+                            ),
+                            onMoveRight: _focusSearchRightTarget,
                           ),
                           const SizedBox(height: 10),
 
@@ -2460,7 +2403,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                                   label: 'Clear',
                                   compact: true,
                                   onArrowUp: () =>
-                                      _safeFocus(_clearBtnFocus),
+                                      _safeFocus(_searchBarFocus),
                                   onArrowDown: () =>
                                       _safeFocus(_keyboardNodes[3]),
                                   onArrowLeft: () =>
@@ -2477,7 +2420,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                                   label: _isNumericKeyboard ? 'ABC' : '123',
                                   compact: true,
                                   onArrowUp: () =>
-                                      _safeFocus(_searchGoBtnFocus),
+                                      _safeFocus(_searchBarFocus),
                                   onArrowDown: () =>
                                       _safeFocus(_keyboardNodes[5]),
                                   onArrowLeft: () =>
@@ -2531,7 +2474,11 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                                       : () =>
                                           _safeFocus(_keyboardNodes[idx - 6]),
                                   onArrowDown: row == 5
-                                      ? () => _safeFocus(_keyboardNodes[idx])
+                                      ? () => _safeFocus(
+                                            col <= 2
+                                                ? _clearBtnFocus
+                                                : _searchGoBtnFocus,
+                                          )
                                       : () =>
                                           _safeFocus(_keyboardNodes[idx + 6]),
                                   onArrowLeft: isLeftEdge
@@ -2552,6 +2499,55 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                                 );
                               },
                             ),
+                          ),
+                          const SizedBox(height: 10),
+                          // Bottom Action Bar: Clear | Go / Search
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _SearchPillButton(
+                                  focusNode: _clearBtnFocus,
+                                  icon: Icons.close_rounded,
+                                  label: 'Clear',
+                                  selected: false,
+                                  onArrowLeft: () =>
+                                      _safeFocus(_clearBtnFocus),
+                                  onArrowRight: () =>
+                                      _safeFocus(_searchGoBtnFocus),
+                                  onArrowUp: () =>
+                                      _safeFocus(_keyboardNodes[31]),
+                                  onArrowDown: () =>
+                                      _safeFocus(_clearBtnFocus),
+                                  onTap: _clearQuery,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _SearchPillButton(
+                                  focusNode: _searchGoBtnFocus,
+                                  icon: Icons.search_rounded,
+                                  label: 'Go / Search',
+                                  selected: _query.trim().isNotEmpty,
+                                  onArrowLeft: () =>
+                                      _safeFocus(_clearBtnFocus),
+                                  onArrowRight: () => _safeFocusFirst(
+                                    [_sourceTabNodes.first, _filterGenreFocus],
+                                    fallback: _searchGoBtnFocus,
+                                  ),
+                                  onArrowUp: () =>
+                                      _safeFocus(_keyboardNodes[34]),
+                                  onArrowDown: () =>
+                                      _safeFocus(_searchGoBtnFocus),
+                                  onTap: () {
+                                    if (_query.trim().isNotEmpty) {
+                                      _triggerFederatedSearch(_query);
+                                    } else {
+                                      _triggerDiscoverBrowse();
+                                    }
+                                  },
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),

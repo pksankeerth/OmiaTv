@@ -562,7 +562,7 @@ class FloxBottomHintBar extends StatefulWidget {
 }
 
 class _FloxBottomHintBarState extends State<FloxBottomHintBar> {
-  static const Duration _autoHideDuration = Duration(seconds: 4);
+  static const Duration _autoHideDuration = Duration(milliseconds: 3500);
 
   bool _visible = false;
   bool _collapsed = true;

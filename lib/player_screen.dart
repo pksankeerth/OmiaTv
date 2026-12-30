@@ -286,6 +286,10 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   final FocusNode _rootFocus = FocusNode();
   final FocusNode _errorVlcFocusNode = FocusNode(debugLabel: 'ErrorVlcButton');
   final FocusNode _osdPlayFocusNode = FocusNode(debugLabel: 'OsdPlayButton');
+  final FocusNode _centerSeekBackFocusNode =
+      FocusNode(debugLabel: 'CenterSeekBackButton');
+  final FocusNode _centerSeekFwdFocusNode =
+      FocusNode(debugLabel: 'CenterSeekFwdButton');
   final FocusNode _osdSeekBarFocusNode = FocusNode(debugLabel: 'OsdSeekBar');
   final FocusNode _osdPrevFocusNode = FocusNode(debugLabel: 'OsdPrevButton');
   final FocusNode _osdNextFocusNode = FocusNode(debugLabel: 'OsdNextButton');
@@ -603,6 +607,8 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     _rootFocus.dispose();
     _errorVlcFocusNode.dispose();
     _osdPlayFocusNode.dispose();
+    _centerSeekBackFocusNode.dispose();
+    _centerSeekFwdFocusNode.dispose();
     _osdSeekBarFocusNode.dispose();
     _osdPrevFocusNode.dispose();
     _osdNextFocusNode.dispose();
@@ -1107,7 +1113,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   void _scheduleOsdHide() {
     _osdTimer?.cancel();
     if (_showingModalSheet || _resumePromptMs != null) return;
-    _osdTimer = Timer(const Duration(seconds: 4), () {
+    _osdTimer = Timer(const Duration(milliseconds: 3500), () {
       if (mounted &&
           !_showingModalSheet &&
           _resumePromptMs == null &&
@@ -1123,6 +1129,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     if (!_showOsd && mounted) {
       setState(() => _showOsd = true);
     }
+    FloxNavShell.instance.pulseBottomHint();
     if ((wasHidden || requestControlsFocus) && _resumePromptMs == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted ||
@@ -1131,7 +1138,9 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
             _resumePromptMs != null) {
           return;
         }
-        final target = _firstUtilityFocusNode;
+        final target = _osdPlayFocusNode.canRequestFocus
+            ? _osdPlayFocusNode
+            : _firstUtilityFocusNode;
         if (target.canRequestFocus && target.context != null) {
           target.requestFocus();
         }
@@ -3701,7 +3710,17 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
               onKeyEvent: (node, event) {
                 final key = event.logicalKey;
                 if (event is! KeyDownEvent) {
-                  if (isTvBackKey(key)) {
+                  if (_showOsd &&
+                    (key == LogicalKeyboardKey.arrowUp ||
+                        key == LogicalKeyboardKey.arrowDown ||
+                        key == LogicalKeyboardKey.arrowLeft ||
+                        key == LogicalKeyboardKey.arrowRight ||
+                        isTvSelectKey(key) ||
+                        isTvMenuKey(key))) {
+                  _scheduleOsdHide();
+                  FloxNavShell.instance.pulseBottomHint();
+                }
+                if (isTvBackKey(key)) {
                     return KeyEventResult.handled;
                   }
                   return KeyEventResult.ignored;
@@ -3716,7 +3735,17 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                   return KeyEventResult.handled;
                 }
                 if (_resumePromptMs != null) {
-                  if (isTvBackKey(key)) {
+                  if (_showOsd &&
+                    (key == LogicalKeyboardKey.arrowUp ||
+                        key == LogicalKeyboardKey.arrowDown ||
+                        key == LogicalKeyboardKey.arrowLeft ||
+                        key == LogicalKeyboardKey.arrowRight ||
+                        isTvSelectKey(key) ||
+                        isTvMenuKey(key))) {
+                  _scheduleOsdHide();
+                  FloxNavShell.instance.pulseBottomHint();
+                }
+                if (isTvBackKey(key)) {
                     _dismissResumePrompt();
                     return KeyEventResult.handled;
                   }
@@ -3752,7 +3781,17 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                     (!_showOsd ||
                         _skipActionFocusNode.hasFocus ||
                         _skipDismissFocusNode.hasFocus)) {
-                  if (isTvBackKey(key)) {
+                  if (_showOsd &&
+                    (key == LogicalKeyboardKey.arrowUp ||
+                        key == LogicalKeyboardKey.arrowDown ||
+                        key == LogicalKeyboardKey.arrowLeft ||
+                        key == LogicalKeyboardKey.arrowRight ||
+                        isTvSelectKey(key) ||
+                        isTvMenuKey(key))) {
+                  _scheduleOsdHide();
+                  FloxNavShell.instance.pulseBottomHint();
+                }
+                if (isTvBackKey(key)) {
                     _dismissSkipPrompt();
                     return KeyEventResult.handled;
                   }
@@ -3776,6 +3815,16 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                     }
                     return KeyEventResult.handled;
                   }
+                }
+                if (_showOsd &&
+                    (key == LogicalKeyboardKey.arrowUp ||
+                        key == LogicalKeyboardKey.arrowDown ||
+                        key == LogicalKeyboardKey.arrowLeft ||
+                        key == LogicalKeyboardKey.arrowRight ||
+                        isTvSelectKey(key) ||
+                        isTvMenuKey(key))) {
+                  _scheduleOsdHide();
+                  FloxNavShell.instance.pulseBottomHint();
                 }
                 if (isTvBackKey(key)) {
                   if (_splitViewActive) {
@@ -4645,7 +4694,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                                         onPressed: _exitPlayer,
                                       ),
                                     ),
-                                    if (_actionBadgeText == null)
+                                    if (_actionBadgeText == null && !_showOsd)
                                       IgnorePointer(
                                         child: Center(
                                           child: Container(
@@ -4869,6 +4918,171 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
             ),
           ),
 
+          // Center Overlay Controls: [ -10s ] [ Play / Pause ] [ +10s ]
+          Center(
+            child: FocusTraversalOrder(
+              order: const NumericFocusOrder(1),
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _player.isPlaying,
+                builder: (context, playing, _) {
+                  final showVodSeek =
+                      !_isLiveMode && !_isLiveWatchdogTarget;
+                  void seekBackward() {
+                    if (_isLiveWatchdogTarget) return;
+                    var target = _player.position.value -
+                        const Duration(seconds: 10);
+                    if (target < Duration.zero) target = Duration.zero;
+                    _lastWatchdogPos = target;
+                    _frozenWatchdogTicks = 0;
+                    _player.seekTo(target);
+                    _scheduleOsdHide();
+                    FloxNavShell.instance.pulseBottomHint();
+                  }
+
+                  void seekForward() {
+                    if (_isLiveWatchdogTarget) return;
+                    final dur = _player.duration.value;
+                    var target = _player.position.value +
+                        const Duration(seconds: 10);
+                    if (dur > Duration.zero && target > dur) target = dur;
+                    _lastWatchdogPos = target;
+                    _frozenWatchdogTicks = 0;
+                    _player.seekTo(target);
+                    _scheduleOsdHide();
+                    FloxNavShell.instance.pulseBottomHint();
+                  }
+
+                  void togglePlay() {
+                    if (playing) {
+                      _userPaused = true;
+                      _stopStallWatchdog();
+                      _sportsVerifyTimer?.cancel();
+                      _player.pause();
+                    } else {
+                      _userPaused = false;
+                      _startStallWatchdog();
+                      _scheduleSportsAutoLearn();
+                      _player.play();
+                    }
+                    _scheduleOsdHide();
+                    FloxNavShell.instance.pulseBottomHint();
+                  }
+
+                  KeyEventResult handleCenterKey(
+                    KeyEvent event, {
+                    FocusNode? leftTarget,
+                    FocusNode? rightTarget,
+                  }) {
+                    if (event is! KeyDownEvent &&
+                        event is! KeyRepeatEvent) {
+                      return KeyEventResult.ignored;
+                    }
+                    _scheduleOsdHide();
+                    FloxNavShell.instance.pulseBottomHint();
+                    if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                      if (_topLeftBackFocus.canRequestFocus) {
+                        _topLeftBackFocus.requestFocus();
+                      }
+                      return KeyEventResult.handled;
+                    }
+                    if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                      final target = (_showSeekBar &&
+                              _player.duration.value > Duration.zero &&
+                              _osdSeekBarFocusNode.canRequestFocus)
+                          ? _osdSeekBarFocusNode
+                          : _firstUtilityFocusNode;
+                      if (target.canRequestFocus) {
+                        target.requestFocus();
+                      }
+                      return KeyEventResult.handled;
+                    }
+                    if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
+                        leftTarget != null &&
+                        leftTarget.canRequestFocus) {
+                      leftTarget.requestFocus();
+                      return KeyEventResult.handled;
+                    }
+                    if (event.logicalKey == LogicalKeyboardKey.arrowRight &&
+                        rightTarget != null &&
+                        rightTarget.canRequestFocus) {
+                      rightTarget.requestFocus();
+                      return KeyEventResult.handled;
+                    }
+                    return KeyEventResult.ignored;
+                  }
+
+                  return Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xCC0D131F),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: kFloxHairlineBorder,
+                        width: 1.0,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.55),
+                          blurRadius: 24,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (showVodSeek) ...[
+                          _OsdChipButton(
+                            focusNode: _centerSeekBackFocusNode,
+                            icon: Icons.replay_10,
+                            label: '-10s',
+                            onKeyEvent: (_, ev) => handleCenterKey(
+                              ev,
+                              rightTarget: _osdPlayFocusNode,
+                            ),
+                            onPressed: seekBackward,
+                          ),
+                          const SizedBox(width: 14),
+                        ],
+                        _OsdChipButton(
+                          focusNode: _osdPlayFocusNode,
+                          autofocus: true,
+                          icon: playing ? Icons.pause : Icons.play_arrow,
+                          label: playing ? 'Pause' : 'Play',
+                          highlight: true,
+                          onKeyEvent: (_, ev) => handleCenterKey(
+                            ev,
+                            leftTarget:
+                                showVodSeek ? _centerSeekBackFocusNode : null,
+                            rightTarget:
+                                showVodSeek ? _centerSeekFwdFocusNode : null,
+                          ),
+                          onPressed: togglePlay,
+                        ),
+                        if (showVodSeek) ...[
+                          const SizedBox(width: 14),
+                          _OsdChipButton(
+                            focusNode: _centerSeekFwdFocusNode,
+                            icon: Icons.forward_10,
+                            label: '+10s',
+                            onKeyEvent: (_, ev) => handleCenterKey(
+                              ev,
+                              leftTarget: _osdPlayFocusNode,
+                            ),
+                            onPressed: seekForward,
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+
           // Bottom Control Bar (Curved-rectangle glass container)
           Center(
             child: Container(
@@ -4919,14 +5133,14 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                               accentColor: _accentCyan,
                               onInteraction: _scheduleOsdHide,
                               onMoveUp: () {
-                                if (_topLeftBackFocus.canRequestFocus) {
+                                if (_osdPlayFocusNode.canRequestFocus) {
+                                  _osdPlayFocusNode.requestFocus();
+                                } else if (_topLeftBackFocus.canRequestFocus) {
                                   _topLeftBackFocus.requestFocus();
                                 }
                               },
                               onMoveDown: () {
-                                final target = _osdPlayFocusNode.canRequestFocus
-                                    ? _osdPlayFocusNode
-                                    : _firstUtilityFocusNode;
+                                final target = _firstUtilityFocusNode;
                                 if (target.canRequestFocus) {
                                   target.requestFocus();
                                 }
@@ -5266,18 +5480,6 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
         );
 
     final chips = <Widget>[
-      if (showTransportAndVolume)
-        wrapOrder(
-          _OsdChipButton(
-            focusNode: playFocusNode,
-            autofocus: true,
-            icon: isPlaying ? Icons.pause : Icons.play_arrow,
-            label: isPlaying ? 'Pause' : 'Play',
-            highlight: true,
-            onKeyEvent: (n, ev) => handleDeckKey(n, ev),
-            onPressed: onPlayPause,
-          ),
-        ),
       if (showLiveZap) ...[
         wrapOrder(
           _OsdChipButton(
@@ -5295,25 +5497,6 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
             label: 'Next Ch',
             onKeyEvent: (n, ev) => handleDeckKey(n, ev),
             onPressed: onNextChannel,
-          ),
-        ),
-      ] else if (showVodSeek) ...[
-        wrapOrder(
-          _OsdChipButton(
-            focusNode: prevFocusNode,
-            icon: Icons.replay_10,
-            label: '-10s',
-            onKeyEvent: (n, ev) => handleDeckKey(n, ev),
-            onPressed: onSeekBackward,
-          ),
-        ),
-        wrapOrder(
-          _OsdChipButton(
-            focusNode: nextFocusNode,
-            icon: Icons.forward_10,
-            label: '+10s',
-            onKeyEvent: (n, ev) => handleDeckKey(n, ev),
-            onPressed: onSeekForward,
           ),
         ),
       ],

@@ -69,8 +69,8 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
   final FocusNode _defaultPlayerFocusNode = FocusNode();
   final FocusNode _headerBackNode = FocusNode(debugLabel: 'settings_back_pill');
   final FocusNode _headerHomeNode = FocusNode(debugLabel: 'settings_home_pill');
-  final FocusScopeNode _rightPaneScopeNode =
-      FocusScopeNode(debugLabel: 'settings_right_pane');
+  final FocusNode _rightPaneScopeNode =
+      FocusNode(debugLabel: 'settings_right_pane', skipTraversal: true);
   final ScrollController _configScrollController = ScrollController();
   final ScrollController _trackersScrollController = ScrollController();
   final ScrollController _metadataScrollController = ScrollController();
@@ -159,13 +159,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
 
   void _focusRightPane() {
     if (!mounted) return;
-    final currentChild = _rightPaneScopeNode.focusedChild;
-    if (currentChild != null &&
-        currentChild.context != null &&
-        currentChild.canRequestFocus) {
-      currentChild.requestFocus();
-      return;
-    }
     for (final desc in _rightPaneScopeNode.traversalDescendants) {
       if (desc.context != null &&
           desc.canRequestFocus &&
@@ -2988,6 +2981,14 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                   vertical: 7,
                 ),
                 onTap: () => onSelect(i),
+                onKeyEvent: (_, event) {
+                  if (event is KeyDownEvent &&
+                      event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                    _focusCategoryNode(selectedCategoryIndex);
+                    return KeyEventResult.handled;
+                  }
+                  return KeyEventResult.ignored;
+                },
               ),
             ],
           ],
@@ -3025,6 +3026,14 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                     vertical: 7,
                   ),
                   onTap: () => setState(() => _generalSubIndex = sub.idx),
+                  onKeyEvent: (_, event) {
+                    if (event is KeyDownEvent &&
+                        event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                      _focusCategoryNode(selectedCategoryIndex);
+                      return KeyEventResult.handled;
+                    }
+                    return KeyEventResult.ignored;
+                  },
                 ),
                 const SizedBox(width: 8),
               ],
@@ -3117,95 +3126,104 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Single top row: Back + Home + 6 slanted #00D4FF cyan tabs
+                // Single top row: Pinned Back + Home + 6 slanted #00D4FF cyan tabs
                 SizedBox(
                   height: 44,
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    clipBehavior: Clip.none,
-                    child: Row(
-                      children: [
-                        FloxInnerBackHomeHeader(
-                          backFocusNode: _headerBackNode,
-                          homeFocusNode: _headerHomeNode,
-                          onBack: isStandaloneRoute
-                              ? () => Navigator.of(context).maybePop()
-                              : widget.onBackToHome,
-                          onHome: isStandaloneRoute
-                              ? () => Navigator.of(context)
-                                  .popUntil((route) => route.isFirst)
-                              : widget.onBackToHome,
-                          onMoveRight: () => _focusCategoryNode(0),
-                          onMoveDown: _focusRightPane,
-                        ),
-                        const SizedBox(width: 14),
-                        for (var i = 0; i < navEntries.length; i++) ...[
-                          if (i > 0) const SizedBox(width: 10),
-                          FocusTraversalOrder(
-                            order: NumericFocusOrder(i.toDouble() + 1),
-                            child: FloxSlantedPill(
-                              focusNode: _categoryFocusNodes[i],
-                              autofocus: i == safeIdx,
-                              label: navEntries[i].title,
-                              icon: navEntries[i].icon,
-                              isSelected: safeIdx == i,
-                              fontSize: 12.0,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 9,
-                              ),
-                              onTap: () {
-                                _focusCategoryNode(i);
-                                if (selectedCategoryIndex != i) {
-                                  setState(() => selectedCategoryIndex = i);
-                                }
-                                if (i == 1 || i == 3) {
-                                  Future.microtask(
-                                    () => _fetchAndApplyVercelSync(
-                                      onlyIfNewer: true,
-                                      showErrors: false,
+                  child: Row(
+                    children: [
+                      FloxInnerBackHomeHeader(
+                        backFocusNode: _headerBackNode,
+                        homeFocusNode: _headerHomeNode,
+                        onBack: isStandaloneRoute
+                            ? () => Navigator.of(context).maybePop()
+                            : widget.onBackToHome,
+                        onHome: isStandaloneRoute
+                            ? () => Navigator.of(context)
+                                .popUntil((route) => route.isFirst)
+                            : widget.onBackToHome,
+                        onMoveRight: () => _focusCategoryNode(0),
+                        onMoveDown: _focusRightPane,
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          clipBehavior: Clip.none,
+                          child: Row(
+                            children: [
+                              for (var i = 0; i < navEntries.length; i++) ...[
+                                if (i > 0) const SizedBox(width: 10),
+                                FocusTraversalOrder(
+                                  order: NumericFocusOrder(i.toDouble() + 1),
+                                  child: FloxSlantedPill(
+                                    focusNode: _categoryFocusNodes[i],
+                                    autofocus: i == safeIdx,
+                                    label: navEntries[i].title,
+                                    icon: navEntries[i].icon,
+                                    isSelected: safeIdx == i,
+                                    fontSize: 12.0,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 9,
                                     ),
-                                  );
-                                }
-                              },
-                              onKeyEvent: (_, event) {
-                                if (event is! KeyDownEvent &&
-                                    event is! KeyRepeatEvent) {
-                                  return KeyEventResult.ignored;
-                                }
-                                if (event.logicalKey ==
-                                    LogicalKeyboardKey.arrowLeft) {
-                                  if (i > 0) {
-                                    final prev = i - 1;
-                                    setState(
-                                        () => selectedCategoryIndex = prev);
-                                    _focusCategoryNode(prev);
-                                  } else if (_headerHomeNode.canRequestFocus &&
-                                      _headerHomeNode.context != null) {
-                                    _headerHomeNode.requestFocus();
-                                  }
-                                  return KeyEventResult.handled;
-                                }
-                                if (event.logicalKey ==
-                                        LogicalKeyboardKey.arrowRight &&
-                                    i < navEntries.length - 1) {
-                                  final next = i + 1;
-                                  setState(() => selectedCategoryIndex = next);
-                                  _focusCategoryNode(next);
-                                  return KeyEventResult.handled;
-                                }
-                                if (event.logicalKey ==
-                                    LogicalKeyboardKey.arrowDown) {
-                                  _focusRightPane();
-                                  return KeyEventResult.handled;
-                                }
-                                return KeyEventResult.ignored;
-                              },
-                            ),
+                                    onTap: () {
+                                      _focusCategoryNode(i);
+                                      if (selectedCategoryIndex != i) {
+                                        setState(
+                                            () => selectedCategoryIndex = i);
+                                      }
+                                      if (i == 1 || i == 3) {
+                                        Future.microtask(
+                                          () => _fetchAndApplyVercelSync(
+                                            onlyIfNewer: true,
+                                            showErrors: false,
+                                          ),
+                                        );
+                                      }
+                                    },
+                                    onKeyEvent: (_, event) {
+                                      if (event is! KeyDownEvent &&
+                                          event is! KeyRepeatEvent) {
+                                        return KeyEventResult.ignored;
+                                      }
+                                      if (event.logicalKey ==
+                                          LogicalKeyboardKey.arrowLeft) {
+                                        if (i > 0) {
+                                          final prev = i - 1;
+                                          setState(() =>
+                                              selectedCategoryIndex = prev);
+                                          _focusCategoryNode(prev);
+                                        } else if (_headerHomeNode
+                                                .canRequestFocus &&
+                                            _headerHomeNode.context != null) {
+                                          _headerHomeNode.requestFocus();
+                                        }
+                                        return KeyEventResult.handled;
+                                      }
+                                      if (event.logicalKey ==
+                                              LogicalKeyboardKey.arrowRight &&
+                                          i < navEntries.length - 1) {
+                                        final next = i + 1;
+                                        setState(
+                                            () => selectedCategoryIndex = next);
+                                        _focusCategoryNode(next);
+                                        return KeyEventResult.handled;
+                                      }
+                                      if (event.logicalKey ==
+                                          LogicalKeyboardKey.arrowDown) {
+                                        _focusRightPane();
+                                        return KeyEventResult.handled;
+                                      }
+                                      return KeyEventResult.ignored;
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
-                        ],
-                      ],
-                    ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -3213,8 +3231,9 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                   child: FloxCurvedPanel(
                     padding: const EdgeInsets.all(16),
                     radius: 18,
-                    child: FocusScope(
-                      node: _rightPaneScopeNode,
+                    child: Focus(
+                      focusNode: _rightPaneScopeNode,
+                      canRequestFocus: false,
                       onKeyEvent: (node, event) {
                         if (event is! KeyDownEvent) {
                           return KeyEventResult.ignored;

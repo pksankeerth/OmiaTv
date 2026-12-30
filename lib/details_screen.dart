@@ -5423,11 +5423,23 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                         return;
                       }
                       unawaited(_stopBackgroundTrailer());
-                      Navigator.of(context).maybePop();
+                      final nav = Navigator.of(context);
+                      if (nav.canPop()) {
+                        nav.pop();
+                        return;
+                      }
+                      final rootNav =
+                          Navigator.of(context, rootNavigator: true);
+                      if (rootNav.canPop()) {
+                        rootNav.pop();
+                        return;
+                      }
+                      nav.popUntil((route) => route.isFirst);
                     },
                     onHome: () {
                       unawaited(_stopBackgroundTrailer());
-                      Navigator.of(context).popUntil((route) => route.isFirst);
+                      Navigator.of(context, rootNavigator: true)
+                          .popUntil((route) => route.isFirst);
                     },
                   ),
                 ),

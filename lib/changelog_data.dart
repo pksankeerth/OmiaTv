@@ -13,6 +13,19 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.101',
+      title: 'Fire TV UI & D-Pad Navigation Polish',
+      changes: [
+        'Fixed Detail screen top-left Back arrow button OK/Enter route popping with root-navigator and Home fallback',
+        'Moved Home top menu bar into the scrollable header so it scrolls off cleanly above poster rows',
+        'Moved player -10s, Play/Pause, and +10s controls into the auto-hiding center overlay and auto-hid bottom hint bar after 3.5s',
+        'Made IPTV VOD View All pill D-pad focusable with #00D4FF cyan border from the first poster row',
+        'Fixed Settings D-pad Up navigation from sub-tabs and inner panes back to the top navigation bar and pinned Back/Home against drift',
+        'Removed Hero Banner < / > arrows and enabled direct remote Left/Right slide switching, Down to rows, and OK to open',
+        'Made Search input full-width across the top and moved Clear and Go / Search buttons beneath the keyboard grid',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.100',
       title: 'Split View (Movie + Live Channel) & Phone/Tablet PiP Mode',
       changes: [

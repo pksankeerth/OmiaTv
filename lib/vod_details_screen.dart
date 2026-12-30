@@ -720,7 +720,20 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
                         child: _DetailsActionButton(
                           icon: Icons.arrow_back_rounded,
                           label: 'Back',
-                          onPressed: () => Navigator.of(context).maybePop(),
+                          onPressed: () {
+                            final nav = Navigator.of(context);
+                            if (nav.canPop()) {
+                              nav.pop();
+                              return;
+                            }
+                            final rootNav =
+                                Navigator.of(context, rootNavigator: true);
+                            if (rootNav.canPop()) {
+                              rootNav.pop();
+                              return;
+                            }
+                            nav.popUntil((route) => route.isFirst);
+                          },
                         ),
                       ),
                       const SizedBox(height: 14),

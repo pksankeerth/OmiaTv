@@ -527,14 +527,29 @@ class _FloxInnerBackHomeHeaderState extends State<FloxInnerBackHomeHeader> {
   void _triggerBack() {
     if (widget.onBack != null) {
       widget.onBack!();
-    } else {
-      Navigator.of(context).maybePop();
+      return;
     }
+    final nav = Navigator.of(context);
+    if (nav.canPop()) {
+      nav.pop();
+      return;
+    }
+    final rootNav = Navigator.of(context, rootNavigator: true);
+    if (rootNav.canPop()) {
+      rootNav.pop();
+      return;
+    }
+    rootNav.popUntil((route) => route.isFirst);
   }
 
   void _triggerHome() {
     if (widget.onHome != null) {
       widget.onHome!();
+      return;
+    }
+    final rootNav = Navigator.of(context, rootNavigator: true);
+    if (rootNav.canPop()) {
+      rootNav.popUntil((route) => route.isFirst);
     } else {
       Navigator.of(context).popUntil((route) => route.isFirst);
     }
@@ -559,6 +574,10 @@ class _FloxInnerBackHomeHeaderState extends State<FloxInnerBackHomeHeader> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           onTap: _triggerBack,
           onKeyEvent: (_, event) {
+            if (event is KeyDownEvent && isTvSelectKey(event.logicalKey)) {
+              _triggerBack();
+              return KeyEventResult.handled;
+            }
             if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
               return KeyEventResult.ignored;
             }
@@ -588,6 +607,10 @@ class _FloxInnerBackHomeHeaderState extends State<FloxInnerBackHomeHeader> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           onTap: _triggerHome,
           onKeyEvent: (_, event) {
+            if (event is KeyDownEvent && isTvSelectKey(event.logicalKey)) {
+              _triggerHome();
+              return KeyEventResult.handled;
+            }
             if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
               return KeyEventResult.ignored;
             }
