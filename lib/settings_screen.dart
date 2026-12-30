@@ -157,6 +157,15 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     return false;
   }
 
+  bool _isDescendantOfRightPane(FocusNode node) {
+    FocusNode? current = node;
+    while (current != null) {
+      if (identical(current, _rightPaneScopeNode)) return true;
+      current = current.parent;
+    }
+    return false;
+  }
+
   void _focusRightPane() {
     if (!mounted) return;
     for (final desc in _rightPaneScopeNode.traversalDescendants) {
@@ -2982,9 +2991,9 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                 ),
                 onTap: () => onSelect(i),
                 onKeyEvent: (_, event) {
-                  if (event is KeyDownEvent &&
+                  if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
                       event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                    _focusCategoryNode(selectedCategoryIndex);
+                    _focusCategoryNode(_safeSelectedIndex);
                     return KeyEventResult.handled;
                   }
                   return KeyEventResult.ignored;
@@ -3027,9 +3036,9 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                   ),
                   onTap: () => setState(() => _generalSubIndex = sub.idx),
                   onKeyEvent: (_, event) {
-                    if (event is KeyDownEvent &&
+                    if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
                         event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                      _focusCategoryNode(selectedCategoryIndex);
+                      _focusCategoryNode(_safeSelectedIndex);
                       return KeyEventResult.handled;
                     }
                     return KeyEventResult.ignored;
@@ -3235,10 +3244,28 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                       focusNode: _rightPaneScopeNode,
                       canRequestFocus: false,
                       onKeyEvent: (node, event) {
-                        if (event is! KeyDownEvent) {
+                        if (event is! KeyDownEvent &&
+                            event is! KeyRepeatEvent) {
                           return KeyEventResult.ignored;
                         }
-                        if (isTvBackKey(event.logicalKey) &&
+                        if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                          final prevFocus = FocusManager.instance.primaryFocus;
+                          final moved = FocusScope.of(context)
+                              .focusInDirection(TraversalDirection.up);
+                          final nextFocus = FocusManager.instance.primaryFocus;
+                          if (moved &&
+                              nextFocus != null &&
+                              nextFocus != prevFocus &&
+                              _isDescendantOfRightPane(nextFocus)) {
+                            return KeyEventResult.handled;
+                          }
+                          if (_focusCategoryNode(_safeSelectedIndex)) {
+                            return KeyEventResult.handled;
+                          }
+                          return KeyEventResult.ignored;
+                        }
+                        if (event is KeyDownEvent &&
+                            isTvBackKey(event.logicalKey) &&
                             _rightPaneScopeNode.hasFocus) {
                           if (FloxTvBackCoordinator.tryDismissActiveTextInput(
                             context,

@@ -316,6 +316,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
       DateTime.now().microsecondsSinceEpoch ^ Random().nextInt(1 << 20);
   bool _appInBackground = false;
   bool _lastMenuOpenState = false;
+  bool _lastSubScreenState = false;
   bool _heroZoneFocused = true;
   DateTime? _heroUserPausedUntil;
   DateTime? _heroTrailerStartedAt;
@@ -402,6 +403,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     });
     _startHeroAutoAdvanceTimer();
     _lastMenuOpenState = isMenuOpen;
+    _lastSubScreenState = FloxNavShell.instance.isSubScreen;
     FloxNavShell.instance.addListener(_onNavShellChanged);
     unawaited(FloxHomeLayoutStore.instance.load());
     unawaited(_loadHomeLiveChannels());
@@ -420,7 +422,29 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   }
 
   void _onNavShellChanged() {
-    final open = FloxNavShell.instance.isMenuOpen;
+    final shell = FloxNavShell.instance;
+    final open = shell.isMenuOpen;
+    final isSubScreen = shell.isSubScreen;
+    final returnedToHomeFromSubScreen =
+        _lastSubScreenState &&
+        !isSubScreen &&
+        !open &&
+        selectedMenuIndex == 1 &&
+        !shell.isModalPopupOpen &&
+        !shell.isFullScreenVideo;
+    _lastSubScreenState = isSubScreen;
+
+    if (returnedToHomeFromSubScreen && mounted) {
+      _scrollHomeToTop();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || isMenuOpen || selectedMenuIndex != 1) return;
+        if (_navHomePillNode.canRequestFocus &&
+            _navHomePillNode.context != null) {
+          _navHomePillNode.requestFocus();
+        }
+      });
+    }
+
     if (open == _lastMenuOpenState) return;
     _lastMenuOpenState = open;
     if (open) {
@@ -869,10 +893,9 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     final nearTop =
         !_homeScrollController.hasClients || _homeScrollController.offset < 120;
     if (!nearTop) return false;
-    if (heroItems.isNotEmpty) {
-      return _heroBannerNode.hasFocus || _heroPlayNode.hasFocus;
-    }
-    return _activeHomeRowIndex == 0 &&
+    if (_navHomePillNode.hasFocus) return true;
+    return heroItems.isEmpty &&
+        _activeHomeRowIndex == 0 &&
         _activeHomeItemIndex == 0 &&
         _firstCatalogCardNode.hasFocus;
   }
@@ -883,16 +906,16 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     _activeHomeItemIndex = 0;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || isMenuOpen || selectedMenuIndex != 1) return;
-      if (heroItems.isNotEmpty &&
+      if (_navHomePillNode.canRequestFocus &&
+          _navHomePillNode.context != null) {
+        _navHomePillNode.requestFocus();
+      } else if (heroItems.isNotEmpty &&
           _heroPlayNode.canRequestFocus &&
           _heroPlayNode.context != null) {
         _heroPlayNode.requestFocus();
       } else if (_firstCatalogCardNode.canRequestFocus &&
           _firstCatalogCardNode.context != null) {
         _firstCatalogCardNode.requestFocus();
-      } else if (_navHomePillNode.canRequestFocus &&
-          _navHomePillNode.context != null) {
-        _navHomePillNode.requestFocus();
       }
     });
   }
@@ -3371,24 +3394,6 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                                   ? FloxIptvScreen(
                                       onBackToChannels: () {
                                         _selectMenuIndex(1);
-                                        WidgetsBinding.instance
-                                            .addPostFrameCallback((_) {
-                                          if (!mounted ||
-                                              isMenuOpen ||
-                                              selectedMenuIndex != 1) {
-                                            return;
-                                          }
-                                          if (heroItems.isNotEmpty &&
-                                              _heroPlayNode.canRequestFocus &&
-                                              _heroPlayNode.context != null) {
-                                            _heroPlayNode.requestFocus();
-                                          } else if (_navHomePillNode
-                                                  .canRequestFocus &&
-                                              _navHomePillNode.context !=
-                                                  null) {
-                                            _navHomePillNode.requestFocus();
-                                          }
-                                        });
                                       },
                                     )
                                   : selectedMenuIndex == 4
@@ -4530,7 +4535,12 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                         return KeyEventResult.handled;
                       }
                       if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-                        _moveDownFromHeroActions();
+                        if (_heroPlayNode.context != null &&
+                            _heroPlayNode.canRequestFocus) {
+                          _heroPlayNode.requestFocus();
+                        } else {
+                          _moveDownFromHeroActions();
+                        }
                         return KeyEventResult.handled;
                       }
                       if (event is KeyDownEvent &&

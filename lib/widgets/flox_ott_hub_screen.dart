@@ -540,10 +540,11 @@ class _FloxOttHubScreenState extends State<FloxOttHubScreen> {
                         return KeyEventResult.ignored;
                       },
                       builder: (_, focused) => Container(
+                        height: 34,
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
-                          vertical: 8,
                         ),
+                        alignment: Alignment.center,
                         decoration: BoxDecoration(
                           color: focused
                               ? _accent.withValues(alpha: 0.22)
@@ -552,6 +553,7 @@ class _FloxOttHubScreenState extends State<FloxOttHubScreen> {
                           border: Border.all(
                             color: focused ? _accent : Colors.white24,
                             width: focused ? 2.0 : 1.0,
+                            strokeAlign: BorderSide.strokeAlignInside,
                           ),
                         ),
                         child: const Row(

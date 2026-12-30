@@ -1635,14 +1635,6 @@ class _WatchlistHeaderPillState extends State<_WatchlistHeaderPill> {
       onFocusChange: (hasFocus) {
         if (!mounted) return;
         setState(() => _focused = hasFocus);
-        if (hasFocus) {
-          Scrollable.ensureVisible(
-            context,
-            alignment: 0.35,
-            duration: const Duration(milliseconds: 120),
-            curve: Curves.easeOutCubic,
-          );
-        }
       },
       onKeyEvent: (_, event) {
         if (event is! KeyDownEvent && event is! KeyRepeatEvent) {

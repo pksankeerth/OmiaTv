@@ -13,6 +13,16 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.104',
+      title: 'Fire TV Core Navigation, HOME Focus & Settings Up Fix',
+      changes: [
+        'Standardized Home screen focus so initial load and returning from any route or inner screen always lands cleanly on the HOME pill',
+        'Connected Hero Banner Down navigation to Details & Play and Up navigation back to the HOME pill while keeping smooth Left/Right slide switching',
+        'Fixed Settings D-pad Up navigation from top-most sub-tabs and inner panes so focus reliably jumps back to the active top category tab',
+        'Stabilized inner screen top header bars and slanted pills to prevent horizontal or vertical focus drift',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.103',
       title: 'Detail Screen 6-Pill Action Bar & Episode Focus Preview',
       changes: [

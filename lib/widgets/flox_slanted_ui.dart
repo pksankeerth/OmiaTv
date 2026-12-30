@@ -253,7 +253,7 @@ class _FloxSlantedPillState extends State<FloxSlantedPill> {
                 style: TextStyle(
                   color: fgColor,
                   fontSize: widget.fontSize,
-                  fontWeight: highlighted ? FontWeight.w800 : FontWeight.w600,
+                  fontWeight: FontWeight.w700,
                   letterSpacing: 0.4,
                 ),
               ),
@@ -313,7 +313,7 @@ class _FloxSlantedPillState extends State<FloxSlantedPill> {
                 child: DefaultTextStyle.merge(
                   style: TextStyle(
                     color: fgColor,
-                    fontWeight: highlighted ? FontWeight.w700 : FontWeight.w600,
+                    fontWeight: FontWeight.w700,
                   ),
                   child: content,
                 ),
@@ -569,6 +569,7 @@ class _FloxInnerBackHomeHeaderState extends State<FloxInnerBackHomeHeader> {
         FloxSlantedPill(
           focusNode: _backNode,
           autofocus: widget.autofocusBack,
+          ensureVisible: false,
           icon: Icons.arrow_back_rounded,
           fontSize: 15,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -602,6 +603,7 @@ class _FloxInnerBackHomeHeaderState extends State<FloxInnerBackHomeHeader> {
         const SizedBox(width: 8),
         FloxSlantedPill(
           focusNode: _homeNode,
+          ensureVisible: false,
           icon: Icons.home_rounded,
           fontSize: 15,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
