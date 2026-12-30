@@ -13,6 +13,17 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.105',
+      title: 'IPTV VOD Header Bar, Language & Rating Filters, Search & Watchlist Polish',
+      changes: [
+        'Consolidated the IPTV VOD left icon rail into compact #00D4FF cyan pills in the top header bar and removed the redundant focused preview strip',
+        'Added Language and Rating dropdown pills to the IPTV VOD header bar for instant filtering without re-fetching the catalog',
+        'Made View All → cleanly D-pad focusable via Up from 16:9 VOD poster cards across all rows',
+        'Cleaned up the Search screen left panel with a full-width search bar and Clear / Go buttons directly beneath the 4 5 6 7 8 9 keypad row',
+        'Added a D-pad-focusable Delete/Remove trash pill on Watchlist and Continue Watching poster cards that preserves row focus after removal',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.104',
       title: 'Fire TV Core Navigation, HOME Focus & Settings Up Fix',
       changes: [

@@ -1766,12 +1766,15 @@ class _WatchlistPosterCardState extends State<_WatchlistPosterCard> {
 
   bool _focused = false;
   bool _hovered = false;
+  bool _deleteFocused = false;
   Timer? _longPressTimer;
   bool _longPressTriggered = false;
+  final FocusNode _deleteFocusNode = FocusNode(debugLabel: 'watchlist_card_delete');
 
   @override
   void dispose() {
     _longPressTimer?.cancel();
+    _deleteFocusNode.dispose();
     super.dispose();
   }
 
@@ -1806,7 +1809,6 @@ class _WatchlistPosterCardState extends State<_WatchlistPosterCard> {
     return Focus(
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
-      descendantsAreFocusable: false,
       onFocusChange: (hasFocus) {
         if (!mounted) return;
         setState(() => _focused = hasFocus);
@@ -1828,10 +1830,12 @@ class _WatchlistPosterCardState extends State<_WatchlistPosterCard> {
         }
       },
       onKeyEvent: (_, event) {
+        if (_deleteFocusNode.hasPrimaryFocus) {
+          return KeyEventResult.ignored;
+        }
         if (event is KeyDownEvent || event is KeyRepeatEvent) {
-          if (event.logicalKey == LogicalKeyboardKey.arrowUp &&
-              widget.onMoveUp != null) {
-            widget.onMoveUp!();
+          if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+            _deleteFocusNode.requestFocus();
             return KeyEventResult.handled;
           }
           if (event.logicalKey == LogicalKeyboardKey.arrowDown &&
@@ -1958,6 +1962,94 @@ class _WatchlistPosterCardState extends State<_WatchlistPosterCard> {
                                       alpha: active ? 0.90 : 0.70,
                                     ),
                                   ],
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              top: 7,
+                              left: 7,
+                              child: IgnorePointer(
+                                ignoring: !(active || _deleteFocused),
+                                child: AnimatedOpacity(
+                                  opacity: (active || _deleteFocused) ? 1.0 : 0.0,
+                                  duration: const Duration(milliseconds: 120),
+                                  child: Focus(
+                                    focusNode: _deleteFocusNode,
+                                    onFocusChange: (hasFocus) {
+                                      if (!mounted) return;
+                                      setState(() => _deleteFocused = hasFocus);
+                                    },
+                                    onKeyEvent: (_, event) {
+                                      if (event is KeyDownEvent ||
+                                          event is KeyRepeatEvent) {
+                                        if (event.logicalKey ==
+                                            LogicalKeyboardKey.arrowDown) {
+                                          widget.focusNode.requestFocus();
+                                          return KeyEventResult.handled;
+                                        }
+                                        if (event.logicalKey ==
+                                                LogicalKeyboardKey.arrowUp &&
+                                            widget.onMoveUp != null) {
+                                          widget.onMoveUp!();
+                                          return KeyEventResult.handled;
+                                        }
+                                        if (event.logicalKey ==
+                                                LogicalKeyboardKey.arrowLeft &&
+                                            widget.onMoveLeft != null) {
+                                          widget.onMoveLeft!();
+                                          return KeyEventResult.handled;
+                                        }
+                                        if (event.logicalKey ==
+                                                LogicalKeyboardKey.arrowRight &&
+                                            widget.onMoveRight != null) {
+                                          widget.onMoveRight!();
+                                          return KeyEventResult.handled;
+                                        }
+                                      }
+                                      if (event is KeyDownEvent &&
+                                          (isTvSelectKey(event.logicalKey) ||
+                                              event.logicalKey ==
+                                                  LogicalKeyboardKey.space)) {
+                                        widget.onRemove();
+                                        return KeyEventResult.handled;
+                                      }
+                                      return KeyEventResult.ignored;
+                                    },
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: widget.onRemove,
+                                      child: Tooltip(
+                                        message: 'Remove',
+                                        child: AnimatedContainer(
+                                          duration: const Duration(milliseconds: 110),
+                                          padding: const EdgeInsets.all(5.5),
+                                          decoration: BoxDecoration(
+                                            color: _deleteFocused
+                                                ? kFloxTvFocusFill
+                                                : Colors.black.withValues(alpha: 0.82),
+                                            borderRadius: BorderRadius.circular(8),
+                                            border: Border.all(
+                                              color: _deleteFocused
+                                                  ? kFloxTvAccent
+                                                  : const Color(0xFFEF4444)
+                                                      .withValues(alpha: 0.8),
+                                              width: _deleteFocused ? 2.0 : 1.2,
+                                            ),
+                                            boxShadow: _deleteFocused
+                                                ? kFloxTvDoubleRingShadows
+                                                : null,
+                                          ),
+                                          child: Icon(
+                                            Icons.delete_outline_rounded,
+                                            size: 15,
+                                            color: _deleteFocused
+                                                ? kFloxTvInvertedText
+                                                : const Color(0xFFFCA5A5),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),

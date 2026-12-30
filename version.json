@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.104",
-  "build_number": "237",
-  "buildNumber": 237,
+  "version": "1.7.105",
+  "build_number": "238",
+  "buildNumber": 238,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.104+237/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.105+238/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.104+237: Standardized HOME pill focus landing, wired Hero Banner Up/Down/Left/Right navigation, fixed Settings Up navigation to top bar, and eliminated inner screen top bar focus drift."
+  "notes": "v1.7.105+238: Consolidated IPTV VOD rail into top header bar with Language/Rating dropdowns, made View All D-pad focusable, cleaned up Search left panel, and added poster Delete buttons on Watchlist & Continue Watching."
 }

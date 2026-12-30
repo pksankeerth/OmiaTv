@@ -2343,6 +2343,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                           FloxSearchBar(
                             controller: _searchController,
                             focusNode: _searchBarFocus,
+                            width: double.infinity,
                             hintText: 'Search movies, series, IPTV...',
                             showLoading: _isSearchingNetwork,
                             accentColor: _accentCyan,
@@ -2440,68 +2441,67 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                           const SizedBox(height: 10),
 
                           // 6x6 Focusable TV Keyboard Grid
-                          Expanded(
-                            child: GridView.builder(
-                              physics: const NeverScrollableScrollPhysics(),
-                              gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 6,
-                                mainAxisSpacing: 6,
-                                crossAxisSpacing: 6,
-                                childAspectRatio: 1.15,
-                              ),
-                              itemCount: keys.length,
-                              itemBuilder: (context, idx) {
-                                final ch = keys[idx];
-                                final row = idx ~/ 6;
-                                final col = idx % 6;
-                                final isRightEdge = col == 5;
-                                final isLeftEdge = col == 0;
-                                return _SearchKeyTile(
-                                  focusNode: _keyboardNodes[idx],
-                                  label: ch,
-                                  onArrowUp: row == 0
-                                      ? () {
-                                          final upTarget = col <= 1
-                                              ? _actionSpaceFocus
-                                              : col == 2
-                                                  ? _actionBackspaceFocus
-                                                  : col <= 4
-                                                      ? _actionClearFocus
-                                                      : _actionModeFocus;
-                                          _safeFocus(upTarget);
-                                        }
-                                      : () =>
-                                          _safeFocus(_keyboardNodes[idx - 6]),
-                                  onArrowDown: row == 5
-                                      ? () => _safeFocus(
-                                            col <= 2
-                                                ? _clearBtnFocus
-                                                : _searchGoBtnFocus,
-                                          )
-                                      : () =>
-                                          _safeFocus(_keyboardNodes[idx + 6]),
-                                  onArrowLeft: isLeftEdge
-                                      ? () => _safeFocus(_keyboardNodes[idx])
-                                      : () =>
-                                          _safeFocus(_keyboardNodes[idx - 1]),
-                                  onArrowRight: isRightEdge
-                                      ? () => _safeFocusFirst(
-                                            [
-                                              _filterGenreFocus,
-                                              _sourceTabNodes.first,
-                                            ],
-                                            fallback: _keyboardNodes[idx],
-                                          )
-                                      : () =>
-                                          _safeFocus(_keyboardNodes[idx + 1]),
-                                  onTap: () => _appendChar(ch.toLowerCase()),
-                                );
-                              },
+                          GridView.builder(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            gridDelegate:
+                                const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 6,
+                              mainAxisSpacing: 6,
+                              crossAxisSpacing: 6,
+                              childAspectRatio: 1.15,
                             ),
+                            itemCount: keys.length,
+                            itemBuilder: (context, idx) {
+                              final ch = keys[idx];
+                              final row = idx ~/ 6;
+                              final col = idx % 6;
+                              final isRightEdge = col == 5;
+                              final isLeftEdge = col == 0;
+                              return _SearchKeyTile(
+                                focusNode: _keyboardNodes[idx],
+                                label: ch,
+                                onArrowUp: row == 0
+                                    ? () {
+                                        final upTarget = col <= 1
+                                            ? _actionSpaceFocus
+                                            : col == 2
+                                                ? _actionBackspaceFocus
+                                                : col <= 4
+                                                    ? _actionClearFocus
+                                                    : _actionModeFocus;
+                                        _safeFocus(upTarget);
+                                      }
+                                    : () =>
+                                        _safeFocus(_keyboardNodes[idx - 6]),
+                                onArrowDown: row == 5
+                                    ? () => _safeFocus(
+                                          col <= 2
+                                              ? _clearBtnFocus
+                                              : _searchGoBtnFocus,
+                                        )
+                                    : () =>
+                                        _safeFocus(_keyboardNodes[idx + 6]),
+                                onArrowLeft: isLeftEdge
+                                    ? () => _safeFocus(_keyboardNodes[idx])
+                                    : () =>
+                                        _safeFocus(_keyboardNodes[idx - 1]),
+                                onArrowRight: isRightEdge
+                                    ? () => _safeFocusFirst(
+                                          [
+                                            _filterGenreFocus,
+                                            _sourceTabNodes.first,
+                                          ],
+                                          fallback: _keyboardNodes[idx],
+                                        )
+                                    : () =>
+                                        _safeFocus(_keyboardNodes[idx + 1]),
+                                onTap: () => _appendChar(ch.toLowerCase()),
+                              );
+                            },
                           ),
                           const SizedBox(height: 10),
-                          // Bottom Action Bar: Clear | Go / Search
+                          // Action Bar directly beneath 4 5 6 7 8 9 row: Clear | Go / Search
                           Row(
                             children: [
                               Expanded(
@@ -2531,7 +2531,11 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                                   onArrowLeft: () =>
                                       _safeFocus(_clearBtnFocus),
                                   onArrowRight: () => _safeFocusFirst(
-                                    [_sourceTabNodes.first, _filterGenreFocus],
+                                    [
+                                      _firstResultPosterFocus,
+                                      _sourceTabNodes.first,
+                                      _filterGenreFocus,
+                                    ],
                                     fallback: _searchGoBtnFocus,
                                   ),
                                   onArrowUp: () =>
@@ -2549,6 +2553,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                               ),
                             ],
                           ),
+                          const Spacer(),
                         ],
                       ),
                     ),
