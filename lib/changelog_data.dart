@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.103',
+      title: 'Detail Screen 6-Pill Action Bar & Episode Focus Preview',
+      changes: [
+        'Replaced unlabeled circular detail buttons with a single horizontal row of 6 labeled dark-glass rounded pills: Play/Resume, Streams (Count), Watchlist, Favorite, Watched, and Info / Stats',
+        'Wired top-left Back arrow D-pad navigation with clean route popping and downward focus traversal to the action bar',
+        'Updated Series detail layout with cyan-highlighted Season tabs, 16:9 episode thumbnail cards with overlay titles and cyan progress bars, and a fixed-height focused episode preview strip',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.102',
       title: 'Debounced Seeking & Floating Seek Preview Pill',
       changes: [

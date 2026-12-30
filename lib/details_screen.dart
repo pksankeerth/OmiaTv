@@ -394,8 +394,11 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
 
   final ScrollController scrollController = ScrollController();
   final GlobalKey _exploreSectionKey = GlobalKey();
+  final FocusNode _backFocusNode = FocusNode(debugLabel: 'details_back_arrow');
   final FocusNode _primaryPlayFocusNode =
       FocusNode(debugLabel: 'details_primary_play');
+  final ValueNotifier<EpisodeEntry?> _focusedEpisodeNotifier =
+      ValueNotifier<EpisodeEntry?>(null);
   Timer? _bgTrailerDelayTimer;
   bool _isDisposed = false;
 
@@ -403,6 +406,8 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
   bool isLoadingStreams = false;
   bool isLoadingSimilar = false;
   bool isInWatchlist = false;
+  bool _isFavorite = false;
+  bool _isWatched = false;
 
   FloxProfile? _activeProfile;
   late String title;
@@ -423,12 +428,11 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
   List<String> genresList = [];
   List<String> castList = [];
   bool _isSynopsisExpanded = false;
-  bool _trailerPlaying = false;
   FloxPlaybackContextRecord? _resumeRecord;
   VideoPlayerController? _bgTrailerCtrl;
   bool _bgTrailerStarting = false;
   bool _bgTrailerReady = false;
-  bool _bgTrailerMuted = true;
+  final bool _bgTrailerMuted = true;
   bool _bgTrailerStopped = false;
   List<CastCreditEntry> castAndDirectorCards = [];
   List<StudioEntry> studioEntries = [];
@@ -547,7 +551,73 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
       setState(() => _activeProfile = profile);
     }
     unawaited(_loadEpisodeWatchHistory());
+    unawaited(_loadFavoriteAndWatchedState());
     await loadFullMetadataAndAddonStreams();
+  }
+
+  Future<void> _loadFavoriteAndWatchedState() async {
+    final id = _watchlistId.isNotEmpty ? _watchlistId : widget.mediaId.trim();
+    if (id.isEmpty) return;
+    try {
+      final favIds = await FloxIptvDatabase.instance
+          .getFavoriteIds(_watchlistMediaType);
+      final hist = await FloxIptvDatabase.instance.getWatchHistory(id);
+      if (!mounted) return;
+      setState(() {
+        _isFavorite = favIds.contains(id);
+        _isWatched = hist?.watched ?? false;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _toggleFavorite() async {
+    final id = _watchlistId.isNotEmpty ? _watchlistId : widget.mediaId.trim();
+    if (id.isEmpty) return;
+    final added = await FloxIptvDatabase.instance.toggleFavorite(
+      itemId: id,
+      kind: _watchlistMediaType,
+      name: title,
+      logo: backdropUrl,
+    );
+    if (!mounted) return;
+    setState(() => _isFavorite = added);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFF1E293B),
+        content: Text(
+          added
+              ? 'Added "$title" to Favorites'
+              : 'Removed "$title" from Favorites',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _toggleWatched() async {
+    final id = _watchlistId.isNotEmpty ? _watchlistId : widget.mediaId.trim();
+    if (id.isEmpty) return;
+    final nextWatched = !_isWatched;
+    await FloxIptvDatabase.instance.upsertWatchHistory(
+      itemId: id,
+      kind: _watchlistMediaType,
+      title: title,
+      poster: backdropUrl,
+      positionMs: nextWatched ? 1 : 0,
+      durationMs: 1,
+      watched: nextWatched,
+    );
+    if (!mounted) return;
+    setState(() => _isWatched = nextWatched);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFF1E293B),
+        content: Text(
+          nextWatched
+              ? 'Marked "$title" as watched'
+              : 'Marked "$title" as unwatched',
+        ),
+      ),
+    );
   }
 
   Future<void> _loadEpisodeWatchHistory() async {
@@ -901,7 +971,9 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
       unawaited(bgCtrl.dispose());
     }
     FloxWatchlistRepository.instance.removeListener(_syncWatchlistState);
+    _backFocusNode.dispose();
     _primaryPlayFocusNode.dispose();
+    _focusedEpisodeNotifier.dispose();
     _streamsNotifier.dispose();
     _streamsLoadingNotifier.dispose();
     _streamStatusNotifier.dispose();
@@ -2621,18 +2693,6 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
     }
   }
 
-  void _scrollToExploreSection() {
-    final targetContext = _exploreSectionKey.currentContext;
-    if (targetContext != null) {
-      Scrollable.ensureVisible(
-        targetContext,
-        duration: Duration.zero,
-      );
-      return;
-    }
-    scrollController.jumpTo(MediaQuery.of(context).size.height * 0.85);
-  }
-
   Future<void> playTrailer() async {
     if (!mounted) return;
     await _stopBackgroundTrailer();
@@ -2648,9 +2708,6 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
       knownYoutubeId: trailerYoutubeId,
       muted: false,
     );
-    if (mounted) {
-      setState(() => _trailerPlaying = false);
-    }
   }
 
   ResolvedStreamOption _mapUnifiedCandidate(FloxUnifiedStreamCandidate c) =>
@@ -5416,6 +5473,11 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                     ),
                   ),
                   child: FloxInnerBackHomeHeader(
+                    backFocusNode: _backFocusNode,
+                    onMoveDown: () => safeRequestFocus(
+                      _primaryPlayFocusNode,
+                      isMounted: () => !_isDisposed && mounted,
+                    ),
                     onBack: () {
                       if (FloxTvBackCoordinator.tryDismissActiveTextInput(
                         context,
@@ -5712,7 +5774,18 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                                             fontWeight: FontWeight.w600,
                                           ),
                                         ),
-                                      if (runtimeText.isNotEmpty)
+                                      if (isSeries && seasonNumbers.isNotEmpty)
+                                        Text(
+                                          '${seasonNumbers.length} ${seasonNumbers.length == 1 ? 'Season' : 'Seasons'}',
+                                          style: TextStyle(
+                                            color: Colors.white
+                                                .withValues(alpha: 0.68),
+                                            fontSize:
+                                                FloxTypography.subtitleSize,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        )
+                                      else if (runtimeText.isNotEmpty)
                                         Text(
                                           runtimeText,
                                           style: TextStyle(
@@ -5750,7 +5823,7 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                                   const SizedBox(height: 12),
                                   Text(
                                     synopsis,
-                                    maxLines: _isSynopsisExpanded ? null : 3,
+                                    maxLines: _isSynopsisExpanded ? null : 2,
                                     overflow: _isSynopsisExpanded
                                         ? TextOverflow.visible
                                         : TextOverflow.ellipsis,
@@ -5770,310 +5843,190 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                                           !_isSynopsisExpanded,
                                     ),
                                     builder: (context, focused) => Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 3,
-                                      ),
+                                      padding: const EdgeInsets.all(2.0),
                                       decoration: BoxDecoration(
-                                        color: focused
-                                            ? _tvFocusFill
-                                            : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(6),
-                                        border: Border.all(
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: focused
+                                            ? Border.all(
+                                                color: _tvAccent,
+                                                width: 1.8,
+                                              )
+                                            : null,
+                                      ),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
                                           color: focused
                                               ? _tvAccent
-                                              : Colors.white24,
+                                              : const Color(0xFF141824)
+                                                  .withValues(alpha: 0.85),
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                          border: Border.all(
+                                            color: focused
+                                                ? _tvAccent
+                                                : Colors.white24,
+                                          ),
                                         ),
-                                      ),
-                                      child: Text(
-                                        _isSynopsisExpanded ? 'LESS' : 'MORE',
-                                        style: TextStyle(
-                                          color:
-                                              focused ? _tvAccent : Colors.white,
-                                          fontSize: FloxTypography.badgeSize,
-                                          fontWeight: FontWeight.w900,
-                                          letterSpacing: 0.9,
+                                        child: Text(
+                                          _isSynopsisExpanded ? 'LESS' : 'MORE',
+                                          style: TextStyle(
+                                            color: focused
+                                                ? kFloxTvInvertedText
+                                                : Colors.white,
+                                            fontSize: FloxTypography.badgeSize,
+                                            fontWeight: FontWeight.w900,
+                                            letterSpacing: 0.9,
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(height: 14),
-                                  Wrap(
-                                    spacing: 10,
-                                    runSpacing: 10,
-                                    crossAxisAlignment:
-                                        WrapCrossAlignment.center,
-                                    children: [
-                                      ElevatedButton.icon(
-                                        focusNode: _primaryPlayFocusNode,
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: Colors.white,
-                                          foregroundColor: Colors.black,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 22,
-                                            vertical: 14,
-                                          ),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(28),
-                                          ),
-                                        ),
-                                        onPressed: () {
-                                          if (_resumeRecord != null &&
-                                              _resumeRecord!.isResumable) {
-                                            unawaited(
-                                              _launchContinueWatching(
-                                                record: _resumeRecord,
-                                              ),
-                                            );
-                                          } else {
-                                            _handleSmartPlayback(
-                                              preferred: pinnedStream,
-                                            );
-                                          }
-                                        },
-                                        icon: const Icon(
-                                          Icons.play_arrow_rounded,
-                                          size: 22,
-                                        ),
-                                        label: Text(
-                                          (_resumeRecord != null &&
-                                                  _resumeRecord!.isResumable)
-                                              ? 'Continue Watching${_resumeRecord!.remainingTimeLabel.isNotEmpty ? ' • ${_resumeRecord!.remainingTimeLabel}' : ''}'
-                                              : 'Start Watching',
-                                          style: const TextStyle(
-                                            fontSize:
-                                                FloxTypography.sectionHeaderSize,
-                                            fontWeight: FontWeight.w800,
-                                          ),
-                                        ),
-                                      ),
-                                      if (_bgTrailerReady &&
-                                          _bgTrailerCtrl != null)
-                                        _ExpandingActionPill(
-                                          icon: _bgTrailerMuted
-                                              ? Icons.volume_off_rounded
-                                              : Icons.volume_up_rounded,
-                                          label: _bgTrailerMuted
-                                              ? 'Unmute Preview'
-                                              : 'Mute Preview',
-                                          onTap: () {
-                                            setState(() {
-                                              _bgTrailerMuted =
-                                                  !_bgTrailerMuted;
-                                            });
-                                            final bgCtrl = _bgTrailerCtrl;
-                                            if (bgCtrl != null) {
-                                              unawaited(
-                                                bgCtrl.setVolume(
-                                                  _bgTrailerMuted ? 0.0 : 0.9,
-                                                ),
-                                              );
+                                  const SizedBox(height: 16),
+                                  SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    child: Row(
+                                      children: [
+                                        Builder(
+                                          builder: (_) {
+                                            final hasResume =
+                                                _resumeRecord != null &&
+                                                    _resumeRecord!.isResumable;
+                                            final String playLabel;
+                                            if (isSeries) {
+                                              final sNum = hasResume &&
+                                                      _resumeRecord!
+                                                              .seasonNum >
+                                                          0
+                                                  ? _resumeRecord!.seasonNum
+                                                  : (selectedEpisode?.season ??
+                                                      selectedSeason);
+                                              final eNum = hasResume &&
+                                                      _resumeRecord!
+                                                              .episodeNum >
+                                                          0
+                                                  ? _resumeRecord!.episodeNum
+                                                  : (selectedEpisode?.episode ??
+                                                      1);
+                                              playLabel = hasResume
+                                                  ? 'Resume S$sNum:E$eNum'
+                                                  : 'Play S$sNum:E$eNum';
+                                            } else {
+                                              playLabel = hasResume
+                                                  ? 'Resume'
+                                                  : 'Play';
                                             }
+                                            return _DetailActionPill(
+                                              focusNode: _primaryPlayFocusNode,
+                                              icon: Icons.play_arrow_rounded,
+                                              label: playLabel,
+                                              isPrimary: true,
+                                              onTap: () {
+                                                if (hasResume) {
+                                                  unawaited(
+                                                    _launchContinueWatching(
+                                                      record: _resumeRecord,
+                                                    ),
+                                                  );
+                                                } else {
+                                                  _handleSmartPlayback(
+                                                    preferred: pinnedStream,
+                                                  );
+                                                }
+                                              },
+                                            );
                                           },
                                         ),
-                                      _ExpandingActionPill(
-                                        icon: isInWatchlist
-                                            ? Icons.bookmark_added_rounded
-                                            : Icons.bookmark_add_outlined,
-                                        label: isInWatchlist
-                                            ? 'In Watchlist'
-                                            : 'Add to Watchlist',
-                                        onTap: () async {
-                                          final id = _watchlistId;
-                                          if (id.isEmpty) return;
-                                          final added =
-                                              await FloxWatchlistRepository
-                                                  .instance
-                                                  .toggleItem(
-                                            FloxWatchlistItem(
-                                              tmdbId: id,
-                                              mediaType: _watchlistMediaType,
-                                              title: title,
-                                              posterPath: backdropUrl,
-                                              releaseYear:
-                                                  _extractWatchlistYear(),
-                                              addedAt: DateTime.now().toUtc(),
-                                            ),
-                                          );
-                                          if (!context.mounted) return;
-                                          setState(() {
-                                            isInWatchlist = added;
-                                          });
-                                          ScaffoldMessenger.of(context)
-                                              .showSnackBar(
-                                            SnackBar(
-                                              backgroundColor:
-                                                  const Color(0xFF1E293B),
-                                              content: Text(
-                                                added
-                                                    ? 'Added "$title" to Watchlist'
-                                                    : 'Removed "$title" from Watchlist',
-                                              ),
-                                            ),
-                                          );
-                                        },
-                                      ),
-                                      _ExpandingActionPill(
-                                        icon: Icons.movie_creation_outlined,
-                                        label: 'Trailer',
-                                        onTap: () {
-                                          setState(() => _trailerPlaying = true);
-                                          playTrailer();
-                                        },
-                                      ),
-                                      ValueListenableBuilder<
-                                          List<ResolvedStreamOption>>(
-                                        valueListenable: _streamsNotifier,
-                                        builder: (context, streams, _) =>
-                                            _ExpandingActionPill(
-                                          icon: Icons.layers_outlined,
-                                          label: 'Streams (${streams.length})',
-                                          onTap: openChooseSourceScreen,
+                                        const SizedBox(width: 10),
+                                        ValueListenableBuilder<
+                                            List<ResolvedStreamOption>>(
+                                          valueListenable: _streamsNotifier,
+                                          builder: (context, streams, _) =>
+                                              _DetailActionPill(
+                                            icon: Icons.layers_outlined,
+                                            label:
+                                                'Streams (${streams.length})',
+                                            onTap: openChooseSourceScreen,
+                                          ),
                                         ),
-                                      ),
-                                      _ExpandingActionPill(
-                                        icon: Icons.explore_outlined,
-                                        label: 'Explore',
-                                        onTap: _scrollToExploreSection,
-                                      ),
-                                      _ExpandingActionPill(
-                                        icon: Icons.tune_rounded,
-                                        label: 'More',
-                                        onTap: showMoreOptionsSheet,
-                                      ),
-                                      if (isSeries && seasonNumbers.isNotEmpty)
-                                        _TvFocusableCard(
+                                        const SizedBox(width: 10),
+                                        _DetailActionPill(
+                                          icon: isInWatchlist
+                                              ? Icons.bookmark_added_rounded
+                                              : Icons.bookmark_outline_rounded,
+                                          label: isInWatchlist
+                                              ? 'In Watchlist'
+                                              : 'Watchlist',
+                                          isActive: isInWatchlist,
                                           onTap: () async {
-                                            final chosen =
-                                                await showFloxTvPickerModal<int>(
-                                              context: context,
-                                              title: 'Select Season',
-                                              currentValue: selectedSeason,
-                                              options: [
-                                                for (final s in seasonNumbers)
-                                                  FloxTvOption(
-                                                    value: s,
-                                                    label: 'Season $s',
-                                                  ),
-                                              ],
+                                            final id = _watchlistId;
+                                            if (id.isEmpty) return;
+                                            final added =
+                                                await FloxWatchlistRepository
+                                                    .instance
+                                                    .toggleItem(
+                                              FloxWatchlistItem(
+                                                tmdbId: id,
+                                                mediaType: _watchlistMediaType,
+                                                title: title,
+                                                posterPath: backdropUrl,
+                                                releaseYear:
+                                                    _extractWatchlistYear(),
+                                                addedAt:
+                                                    DateTime.now().toUtc(),
+                                              ),
                                             );
-                                            if (chosen != null && mounted) {
-                                              setState(() {
-                                                selectedSeason = chosen;
-                                                final list =
-                                                    episodesBySeason[chosen];
-                                                selectedEpisode =
-                                                    (list != null &&
-                                                            list.isNotEmpty)
-                                                        ? list.first
-                                                        : null;
-                                              });
-                                              unawaited(
-                                                _fetchTmdbSeasonEpisodes(
-                                                    chosen),
-                                              );
-                                              queryInstalledStreamAddons();
-                                            }
-                                          },
-                                          builder: (context, focused) =>
-                                              Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 14,
-                                              vertical: 11,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: focused
-                                                  ? _tvFocusFill
-                                                  : const Color(0xFF141824)
-                                                      .withValues(alpha: 0.85),
-                                              borderRadius:
-                                                  BorderRadius.circular(24),
-                                              border: Border.all(
-                                                color: focused
-                                                    ? _tvAccent
-                                                    : Colors.white24,
+                                            if (!context.mounted) return;
+                                            setState(() {
+                                              isInWatchlist = added;
+                                            });
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                              SnackBar(
+                                                backgroundColor:
+                                                    const Color(0xFF1E293B),
+                                                content: Text(
+                                                  added
+                                                      ? 'Added "$title" to Watchlist'
+                                                      : 'Removed "$title" from Watchlist',
+                                                ),
                                               ),
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Text(
-                                                  'Season $selectedSeason',
-                                                  style: const TextStyle(
-                                                    color: Colors.white,
-                                                    fontSize: FloxTypography
-                                                        .bodyTitleSize,
-                                                    fontWeight: FontWeight.w700,
-                                                  ),
-                                                ),
-                                                const SizedBox(width: 4),
-                                                const Icon(
-                                                  Icons
-                                                      .keyboard_arrow_down_rounded,
-                                                  size: 16,
-                                                  color: Colors.white70,
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      if (trailerYoutubeId != null &&
-                                          trailerYoutubeId!.isNotEmpty)
-                                        _TvFocusableCard(
-                                          onTap: () {
-                                            setState(() => _trailerPlaying =
-                                                !_trailerPlaying);
-                                            playTrailer();
+                                            );
                                           },
-                                          builder: (context, focused) =>
-                                              Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 12,
-                                              vertical: 9,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: focused
-                                                  ? _tvFocusFill
-                                                  : Colors.black54,
-                                              borderRadius:
-                                                  BorderRadius.circular(20),
-                                              border: Border.all(
-                                                color: focused
-                                                    ? _tvAccent
-                                                    : (_trailerPlaying
-                                                        ? const Color(0xFF34D399)
-                                                        : Colors.white24),
-                                              ),
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Icon(
-                                                  Icons.equalizer_rounded,
-                                                  size: 15,
-                                                  color: _trailerPlaying
-                                                      ? const Color(0xFF34D399)
-                                                      : _tvAccent,
-                                                ),
-                                                const SizedBox(width: 6),
-                                                Text(
-                                                  _trailerPlaying
-                                                      ? 'Trailer playing'
-                                                      : 'Trailer ready',
-                                                  style: const TextStyle(
-                                                    color: Colors.white,
-                                                    fontSize: FloxTypography
-                                                        .subtitleSize,
-                                                    fontWeight: FontWeight.w700,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
                                         ),
-                                        ],
-                                      ),
+                                        const SizedBox(width: 10),
+                                        _DetailActionPill(
+                                          icon: _isFavorite
+                                              ? Icons.star_rounded
+                                              : Icons.star_outline_rounded,
+                                          label: 'Favorite',
+                                          isActive: _isFavorite,
+                                          onTap: () =>
+                                              unawaited(_toggleFavorite()),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        _DetailActionPill(
+                                          icon: _isWatched
+                                              ? Icons.check_circle_rounded
+                                              : Icons
+                                                  .check_circle_outline_rounded,
+                                          label: 'Watched',
+                                          isActive: _isWatched,
+                                          onTap: () =>
+                                              unawaited(_toggleWatched()),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        _DetailActionPill(
+                                          icon: Icons.info_outline_rounded,
+                                          label: 'Info / Stats',
+                                          onTap: showMoreOptionsSheet,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                   ],
                                 ),
                               ),
@@ -6088,90 +6041,101 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                 if (isSeries && seasonNumbers.isNotEmpty) ...[
                   Padding(
                     padding: const EdgeInsets.fromLTRB(44, 12, 44, 12),
-                    child: Row(
-                      children: [
-                        const Text(
-                          'Seasons',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: FloxTypography.sectionHeaderSize,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: SizedBox(
-                            height: 38,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              itemCount: seasonNumbers.length,
-                              separatorBuilder: (ctx, idx) =>
-                                  const SizedBox(width: 8),
-                              itemBuilder: (context, idx) {
-                                final sNum = seasonNumbers[idx];
-                                final active = sNum == selectedSeason;
-                                return _TvFocusableCard(
-                                  onTap: () {
-                                    setState(() {
-                                      selectedSeason = sNum;
-                                      final list = episodesBySeason[sNum];
-                                      selectedEpisode =
-                                          (list != null && list.isNotEmpty)
-                                              ? list.first
-                                              : null;
-                                    });
-                                    unawaited(_fetchTmdbSeasonEpisodes(sNum));
-                                    queryInstalledStreamAddons();
-                                  },
-                                  builder: (context, focused) => Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                      vertical: 8,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: active
-                                          ? const Color(0xFFF43F5E)
-                                          : (focused
-                                              ? _tvFocusFill
-                                              : const Color(0xFF141824)),
-                                      borderRadius: BorderRadius.circular(20),
-                                      border: Border.all(
-                                        color: focused
+                    child: SizedBox(
+                      height: 44,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: seasonNumbers.length,
+                        separatorBuilder: (ctx, idx) =>
+                            const SizedBox(width: 10),
+                        itemBuilder: (context, idx) {
+                          final sNum = seasonNumbers[idx];
+                          final active = sNum == selectedSeason;
+                          return _TvFocusableCard(
+                            onTap: () {
+                              setState(() {
+                                selectedSeason = sNum;
+                                final list = episodesBySeason[sNum];
+                                selectedEpisode =
+                                    (list != null && list.isNotEmpty)
+                                        ? list.first
+                                        : null;
+                              });
+                              _focusedEpisodeNotifier.value = selectedEpisode;
+                              unawaited(_fetchTmdbSeasonEpisodes(sNum));
+                              queryInstalledStreamAddons();
+                            },
+                            builder: (context, focused) => Container(
+                              padding: const EdgeInsets.all(2.5),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(24),
+                                border: focused
+                                    ? Border.all(color: _tvAccent, width: 2.0)
+                                    : null,
+                                boxShadow: focused
+                                    ? [
+                                        BoxShadow(
+                                          color:
+                                              _tvAccent.withValues(alpha: 0.45),
+                                          blurRadius: 14,
+                                          spreadRadius: 1,
+                                        ),
+                                      ]
+                                    : null,
+                              ),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 7,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: focused
+                                      ? _tvAccent
+                                      : (active
+                                          ? _tvAccent.withValues(alpha: 0.18)
+                                          : const Color(0xFF141824)
+                                              .withValues(alpha: 0.85)),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: focused
+                                        ? _tvAccent
+                                        : (active
                                             ? _tvAccent
-                                            : (active
-                                                ? const Color(0xFFF43F5E)
-                                                : Colors.white24),
-                                        width: focused ? 2 : 1,
-                                      ),
-                                    ),
-                                    alignment: Alignment.center,
-                                    child: Text(
-                                      'Season $sNum',
-                                      style: TextStyle(
-                                        color: active || focused
-                                            ? Colors.white
-                                            : Colors.white70,
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: FloxTypography.bodyTitleSize,
-                                      ),
-                                    ),
+                                            : Colors.white24),
+                                    width: active ? 1.5 : 1.0,
                                   ),
-                                );
-                              },
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  'Season $sNum',
+                                  style: TextStyle(
+                                    color: focused
+                                        ? kFloxTvInvertedText
+                                        : (active
+                                            ? _tvAccent
+                                            : Colors.white70),
+                                    fontWeight: focused || active
+                                        ? FontWeight.w700
+                                        : FontWeight.w600,
+                                    fontSize: FloxTypography.bodyTitleSize,
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                      ],
+                          );
+                        },
+                      ),
                     ),
                   ),
                   _TvCarouselFirstItemGuard(
                     builder: (context, firstNode) => SizedBox(
-                      height: 204,
+                      height: 162,
                       child: ListView.separated(
                         padding: const EdgeInsets.symmetric(horizontal: 44),
                         scrollDirection: Axis.horizontal,
                         itemCount: currentEpisodes.length,
-                        separatorBuilder: (ctx, idx) => const SizedBox(width: 14),
+                        separatorBuilder: (ctx, idx) =>
+                            const SizedBox(width: 14),
                         itemBuilder: (context, index) {
                           final ep = currentEpisodes[index];
                           final isSelected = selectedEpisode?.id == ep.id;
@@ -6187,239 +6151,241 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
 
                           return _TvFocusableCard(
                             focusNode: index == 0 ? firstNode : null,
+                            onFocusChange: (hasFocus) {
+                              if (hasFocus) {
+                                _focusedEpisodeNotifier.value = ep;
+                              }
+                            },
                             onTap: () async {
-                            setState(() => selectedEpisode = ep);
-                            final epRec = await FloxPlaybackContextStore
-                                .instance
-                                .getRecord(ep.id);
-                            if (!mounted) return;
-                            if (epRec != null && epRec.isResumable) {
-                              await _launchContinueWatching(
-                                record: epRec,
-                                targetEpisode: ep,
-                              );
-                              return;
-                            }
-                            await queryInstalledStreamAddons();
-                            if (!mounted) return;
-                            await _handleSmartPlayback();
-                          },
-                          builder: (context, focused) => Container(
-                            width: 244,
-                            decoration: BoxDecoration(
-                              color: isSelected
-                                  ? const Color(0xFFF43F5E)
-                                      .withValues(alpha: 0.16)
-                                  : (focused
-                                      ? _tvFocusFill
-                                      : const Color(0xFF131824)),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: focused
-                                    ? _tvAccent
-                                    : (isSelected
-                                        ? const Color(0xFFF43F5E)
-                                        : Colors.white12),
-                                width: focused || isSelected ? 2.2 : 1,
+                              setState(() => selectedEpisode = ep);
+                              _focusedEpisodeNotifier.value = ep;
+                              final epRec = await FloxPlaybackContextStore
+                                  .instance
+                                  .getRecord(ep.id);
+                              if (!mounted) return;
+                              if (epRec != null && epRec.isResumable) {
+                                await _launchContinueWatching(
+                                  record: epRec,
+                                  targetEpisode: ep,
+                                );
+                                return;
+                              }
+                              await queryInstalledStreamAddons();
+                              if (!mounted) return;
+                              await _handleSmartPlayback();
+                            },
+                            builder: (context, focused) => Container(
+                              width: 272,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF131824),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: focused
+                                      ? _tvAccent
+                                      : (isSelected
+                                          ? _tvAccent.withValues(alpha: 0.65)
+                                          : Colors.white12),
+                                  width: focused ? 3.5 : (isSelected ? 1.8 : 1.0),
+                                ),
+                                boxShadow: focused
+                                    ? [
+                                        BoxShadow(
+                                          color:
+                                              _tvAccent.withValues(alpha: 0.45),
+                                          blurRadius: 16,
+                                          spreadRadius: 1,
+                                        ),
+                                      ]
+                                    : null,
                               ),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                ClipRRect(
-                                  borderRadius: const BorderRadius.vertical(
-                                    top: Radius.circular(10),
-                                  ),
-                                  child: AspectRatio(
-                                    aspectRatio: 16 / 9,
-                                    child: Stack(
-                                      fit: StackFit.expand,
-                                      children: [
-                                        if (hasStill)
-                                          Image.network(
-                                            ep.thumbnail,
-                                            fit: BoxFit.cover,
-                                            cacheWidth: 480,
-                                            filterQuality: FilterQuality.medium,
-                                            webHtmlElementStrategy:
-                                                WebHtmlElementStrategy.prefer,
-                                            errorBuilder: (_, _, _) {
-                                              final orig =
-                                                  ep.thumbnail.replaceFirst(
-                                                RegExp(r'/t/p/w\d+/'),
-                                                '/t/p/original/',
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: AspectRatio(
+                                  aspectRatio: 16 / 9,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      if (hasStill)
+                                        Image.network(
+                                          ep.thumbnail,
+                                          fit: BoxFit.cover,
+                                          cacheWidth: 480,
+                                          filterQuality: FilterQuality.medium,
+                                          webHtmlElementStrategy:
+                                              WebHtmlElementStrategy.prefer,
+                                          errorBuilder: (_, _, _) {
+                                            final orig =
+                                                ep.thumbnail.replaceFirst(
+                                              RegExp(r'/t/p/w\d+/'),
+                                              '/t/p/original/',
+                                            );
+                                            if (orig != ep.thumbnail) {
+                                              return Image.network(
+                                                orig,
+                                                fit: BoxFit.cover,
+                                                cacheWidth: 480,
+                                                filterQuality:
+                                                    FilterQuality.medium,
+                                                webHtmlElementStrategy:
+                                                    WebHtmlElementStrategy
+                                                        .prefer,
+                                                errorBuilder: (_, _, _) =>
+                                                    _buildEpisodeStillFallback(
+                                                  epLabel,
+                                                ),
                                               );
-                                              if (orig != ep.thumbnail) {
-                                                return Image.network(
-                                                  orig,
-                                                  fit: BoxFit.cover,
-                                                  cacheWidth: 480,
-                                                  filterQuality:
-                                                      FilterQuality.medium,
-                                                  webHtmlElementStrategy:
-                                                      WebHtmlElementStrategy
-                                                          .prefer,
-                                                  errorBuilder: (_, _, _) =>
-                                                      _buildEpisodeStillFallback(
-                                                    epLabel,
-                                                  ),
-                                                );
-                                              }
-                                              return _buildEpisodeStillFallback(
-                                                epLabel,
-                                              );
-                                            },
-                                          )
-                                        else
-                                          _buildEpisodeStillFallback(epLabel),
+                                            }
+                                            return _buildEpisodeStillFallback(
+                                              epLabel,
+                                            );
+                                          },
+                                        )
+                                      else
+                                        _buildEpisodeStillFallback(epLabel),
+                                      Positioned(
+                                        left: 0,
+                                        right: 0,
+                                        bottom: 0,
+                                        child: Container(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            10,
+                                            26,
+                                            10,
+                                            8,
+                                          ),
+                                          decoration: const BoxDecoration(
+                                            gradient: LinearGradient(
+                                              begin: Alignment.bottomCenter,
+                                              end: Alignment.topCenter,
+                                              colors: [
+                                                Color(0xE6090B10),
+                                                Color(0x88090B10),
+                                                Colors.transparent,
+                                              ],
+                                            ),
+                                          ),
+                                          child: Text(
+                                            'E${ep.episode} • ${ep.title}${runtimeText.isNotEmpty ? ' ($runtimeText)' : ''}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w700,
+                                              fontSize:
+                                                  FloxTypography.bodyTitleSize,
+                                              shadows: [
+                                                Shadow(
+                                                  color: Colors.black87,
+                                                  blurRadius: 4,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      if (epProgress > 0.01)
                                         Positioned(
                                           left: 0,
                                           right: 0,
                                           bottom: 0,
                                           child: Container(
-                                            height: 28,
-                                            decoration: const BoxDecoration(
-                                              gradient: LinearGradient(
-                                                begin: Alignment.bottomCenter,
-                                                end: Alignment.topCenter,
-                                                colors: [
-                                                  Color(0xCC090B10),
-                                                  Colors.transparent,
-                                                ],
+                                            height: 3.5,
+                                            color: Colors.white
+                                                .withValues(alpha: 0.2),
+                                            alignment: Alignment.centerLeft,
+                                            child: FractionallySizedBox(
+                                              widthFactor:
+                                                  epProgress.clamp(0.04, 1.0),
+                                              child: Container(
+                                                color: _tvAccent,
                                               ),
                                             ),
                                           ),
                                         ),
-                                        if (epProgress > 0.01)
-                                          Positioned(
-                                            left: 0,
-                                            right: 0,
-                                            bottom: 0,
-                                            child: Container(
-                                              height: 3.5,
-                                              color: Colors.white
-                                                  .withValues(alpha: 0.18),
-                                              alignment: Alignment.centerLeft,
-                                              child: FractionallySizedBox(
-                                                widthFactor: epProgress.clamp(
-                                                  0.04,
-                                                  1.0,
-                                                ),
-                                                child: Container(
-                                                  color: hist?.watched == true
-                                                      ? const Color(0xFF34D399)
-                                                      : _tvAccent,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
+                                    ],
                                   ),
                                 ),
-                                Expanded(
-                                  child: Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      10,
-                                      7,
-                                      10,
-                                      7,
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                horizontal: 6,
-                                                vertical: 2,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: (isSelected
-                                                        ? const Color(
-                                                            0xFFF43F5E)
-                                                        : _tvAccent)
-                                                    .withValues(alpha: 0.18),
-                                                borderRadius:
-                                                    BorderRadius.circular(4),
-                                              ),
-                                              child: Text(
-                                                epLabel,
-                                                style: TextStyle(
-                                                  color: isSelected
-                                                      ? const Color(0xFFFDA4AF)
-                                                      : _tvAccent,
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.w800,
-                                                  letterSpacing: 0.3,
-                                                ),
-                                              ),
-                                            ),
-                                            if (ep.released.isNotEmpty) ...[
-                                              const SizedBox(width: 6),
-                                              Expanded(
-                                                child: Builder(
-                                                  builder: (_) {
-                                                    final isUpcoming =
-                                                        _isFutureAirDate(
-                                                            ep.released);
-                                                    final relText = isUpcoming
-                                                        ? 'Releases ${_formatReleaseDate(ep.released, includeRelative: true)}'
-                                                        : ep.released;
-                                                    return Text(
-                                                      relText,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        color: isUpcoming
-                                                            ? const Color(
-                                                                0xFF38BDF8)
-                                                            : Colors.white
-                                                                .withValues(
-                                                                    alpha: 0.5),
-                                                        fontSize: 10,
-                                                        fontWeight: isUpcoming
-                                                            ? FontWeight.w800
-                                                            : FontWeight.w600,
-                                                      ),
-                                                    );
-                                                  },
-                                                ),
-                                              ),
-                                            ],
-                                          ],
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          ep.title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontWeight: FontWeight.w700,
-                                            fontSize:
-                                                FloxTypography.bodyTitleSize,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
-                        );
-                      },
+                          );
+                        },
+                      ),
                     ),
                   ),
+                  ValueListenableBuilder<EpisodeEntry?>(
+                    valueListenable: _focusedEpisodeNotifier,
+                    builder: (context, focusedEp, _) {
+                      final ep = focusedEp ??
+                          selectedEpisode ??
+                          (currentEpisodes.isNotEmpty
+                              ? currentEpisodes.first
+                              : null);
+                      if (ep == null) return const SizedBox(height: 16);
+                      final hist =
+                          _episodeWatchHistory['${ep.season}:${ep.episode}'] ??
+                              _episodeWatchHistory[ep.id];
+                      String statusText = '';
+                      if (hist?.watched == true) {
+                        statusText = 'Watched';
+                      } else if (hist != null && hist.progress > 0.01) {
+                        statusText = 'In Progress';
+                      } else if (ep.released.isNotEmpty) {
+                        statusText = _isFutureAirDate(ep.released)
+                            ? 'Releases ${_formatReleaseDate(ep.released, includeRelative: true)}'
+                            : 'Aired ${ep.released}';
+                      }
+                      final headerParts = <String>[
+                        'S${ep.season}:E${ep.episode} • ${ep.title}',
+                        if (runtimeText.isNotEmpty) runtimeText,
+                        if (statusText.isNotEmpty) statusText,
+                      ];
+                      return Container(
+                        height: 92,
+                        margin: const EdgeInsets.fromLTRB(44, 12, 44, 16),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0E1420)
+                              .withValues(alpha: 0.80),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.09),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              headerParts.join('  •  '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: _tvAccent,
+                                fontSize: FloxTypography.bodyTitleSize,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              ep.overview.trim().isNotEmpty
+                                  ? ep.overview.trim()
+                                  : 'No episode description available.',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.80),
+                                fontSize: FloxTypography.subtitleSize,
+                                height: 1.35,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
-                  const SizedBox(height: 20),
                 ],
                 _buildExploreSection(isSeries),
               ],
@@ -6483,12 +6449,14 @@ class _TvCarouselFirstItemGuardState extends State<_TvCarouselFirstItemGuard> {
 class _TvFocusableCard extends StatefulWidget {
   final VoidCallback onTap;
   final FocusNode? focusNode;
+  final ValueChanged<bool>? onFocusChange;
   final Widget? child;
   final Widget Function(BuildContext context, bool focused)? builder;
 
   const _TvFocusableCard({
     required this.onTap,
     this.focusNode,
+    this.onFocusChange,
     this.child,
     this.builder,
   });
@@ -6511,6 +6479,7 @@ class _TvFocusableCardState extends State<_TvFocusableCard> {
     if (_focusedNotifier.value != hasFocus) {
       _focusedNotifier.value = hasFocus;
     }
+    widget.onFocusChange?.call(hasFocus);
     if (hasFocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted &&
@@ -6692,42 +6661,51 @@ class _DetailMetaCell extends StatelessWidget {
   }
 }
 
-class _ExpandingActionPill extends StatefulWidget {
+class _DetailActionPill extends StatefulWidget {
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final FocusNode? focusNode;
+  final bool isPrimary;
+  final bool isActive;
 
-  const _ExpandingActionPill({
+  const _DetailActionPill({
     required this.icon,
     required this.label,
     required this.onTap,
+    this.focusNode,
+    this.isPrimary = false,
+    this.isActive = false,
   });
 
   @override
-  State<_ExpandingActionPill> createState() => _ExpandingActionPillState();
+  State<_DetailActionPill> createState() => _DetailActionPillState();
 }
 
-class _ExpandingActionPillState extends State<_ExpandingActionPill> {
-  final ValueNotifier<bool> _expandedNotifier = ValueNotifier<bool>(false);
+class _DetailActionPillState extends State<_DetailActionPill> {
+  final ValueNotifier<bool> _focusedNotifier = ValueNotifier<bool>(false);
 
   @override
   void dispose() {
-    _expandedNotifier.dispose();
+    _focusedNotifier.dispose();
     super.dispose();
   }
 
-  void _setExpanded(bool active) {
-    if (!mounted || _expandedNotifier.value == active) return;
-    _expandedNotifier.value = active;
+  void _setFocused(bool active) {
+    if (!mounted || _focusedNotifier.value == active) return;
+    _focusedNotifier.value = active;
   }
 
   @override
   Widget build(BuildContext context) {
+    const cyan = Color(0xFF00D4FF);
     return MouseRegion(
-      onEnter: (_) => _setExpanded(true),
-      onExit: (_) => _setExpanded(false),
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => _setFocused(true),
+      onExit: (_) => _setFocused(false),
       child: Focus(
-        onFocusChange: _setExpanded,
+        focusNode: widget.focusNode,
+        onFocusChange: _setFocused,
         onKeyEvent: (node, event) {
           if (event is KeyDownEvent && isTvSelectKey(event.logicalKey)) {
             widget.onTap();
@@ -6736,53 +6714,100 @@ class _ExpandingActionPillState extends State<_ExpandingActionPill> {
           return KeyEventResult.ignored;
         },
         child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
           child: RepaintBoundary(
             child: ValueListenableBuilder<bool>(
-              valueListenable: _expandedNotifier,
-              builder: (context, isExpanded, _) => AnimatedScale(
-                scale: isExpanded ? 1.07 : 1.0,
-                duration: const Duration(milliseconds: 115),
-                curve: Curves.easeOutCubic,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 100),
-                  curve: Curves.easeOut,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: isExpanded ? 18 : 13,
-                    vertical: 13,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isExpanded
-                        ? Colors.white
-                        : const Color(0xFF141824).withValues(alpha: 0.85),
-                    borderRadius: BorderRadius.circular(28),
-                    border: Border.all(
-                      color: isExpanded ? Colors.white : Colors.white24,
+              valueListenable: _focusedNotifier,
+              builder: (context, focused, _) {
+                final Color innerBg = focused
+                    ? cyan
+                    : widget.isPrimary
+                        ? const Color(0xFF092334)
+                        : widget.isActive
+                            ? const Color(0xFF0E2230)
+                            : const Color(0xFF141824).withValues(alpha: 0.85);
+                final Color borderColor = focused
+                    ? cyan
+                    : widget.isPrimary
+                        ? cyan
+                        : widget.isActive
+                            ? cyan.withValues(alpha: 0.65)
+                            : Colors.white24;
+                final Color fgColor = focused
+                    ? kFloxTvInvertedText
+                    : widget.isActive && !widget.isPrimary
+                        ? cyan
+                        : Colors.white;
+
+                return AnimatedScale(
+                  scale: focused ? 1.04 : 1.0,
+                  duration: const Duration(milliseconds: 115),
+                  curve: Curves.easeOutCubic,
+                  child: Container(
+                    padding: const EdgeInsets.all(2.5),
+                    decoration: BoxDecoration(
+                      color: focused ? const Color(0xFF050B14) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(30),
+                      border: focused
+                          ? Border.all(color: cyan, width: 2.0)
+                          : null,
+                      boxShadow: focused
+                          ? [
+                              BoxShadow(
+                                color: cyan.withValues(alpha: 0.50),
+                                blurRadius: 16,
+                                spreadRadius: 1,
+                              ),
+                            ]
+                          : widget.isPrimary
+                              ? [
+                                  BoxShadow(
+                                    color: cyan.withValues(alpha: 0.25),
+                                    blurRadius: 12,
+                                  ),
+                                ]
+                              : null,
                     ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        widget.icon,
-                        size: 19,
-                        color: isExpanded ? Colors.black : Colors.white,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 100),
+                      curve: Curves.easeOut,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 11,
                       ),
-                      if (isExpanded) ...[
-                        const SizedBox(width: 8),
-                        Text(
-                          widget.label,
-                          style: const TextStyle(
-                            color: Colors.black,
+                      decoration: BoxDecoration(
+                        color: innerBg,
+                        borderRadius: BorderRadius.circular(26),
+                        border: Border.all(
+                          color: borderColor,
+                          width: widget.isPrimary && !focused ? 1.8 : 1.0,
+                        ),
+                      ),
+                      child: IconTheme.merge(
+                        data: IconThemeData(color: fgColor, size: 18),
+                        child: DefaultTextStyle.merge(
+                          style: TextStyle(
+                            color: fgColor,
                             fontSize: FloxTypography.bodyTitleSize,
-                            fontWeight: FontWeight.w800,
+                            fontWeight: focused || widget.isPrimary
+                                ? FontWeight.w700
+                                : FontWeight.w600,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(widget.icon),
+                              const SizedBox(width: 8),
+                              Text(widget.label),
+                            ],
                           ),
                         ),
-                      ],
-                    ],
+                      ),
+                    ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
           ),
         ),
