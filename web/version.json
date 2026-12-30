@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.107",
-  "build_number": "240",
-  "buildNumber": 240,
+  "version": "1.7.108",
+  "build_number": "241",
+  "buildNumber": 241,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.107+240/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.108+241/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.107+240: Cache Hygiene — preserve persistent metadata/image/EPG caches on exit, enforce bounded LRU/TTL for API caches, and add manual Clear Cache in Settings."
+  "notes": "v1.7.108+241: Live TV hotfix — restore Sports/Country/Cricket filtering, dynamic Category dropdown, modal Left/Back focus restore, Ratings label, separated active/focus states, and Up/Back D-pad guards."
 }

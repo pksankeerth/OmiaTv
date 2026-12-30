@@ -4312,12 +4312,17 @@ class FloxIptvDatabase {
       'willow',
       'star sports',
       'sony ten',
+      'sony sports',
       'sky sports cricket',
+      'sky cricket',
       'fox cricket',
       'ten cricket',
+      'ten sports',
       'ptv sports',
       'astro cricket',
+      'fancode',
       'ipl',
+      'icc',
     ];
 
     if (db == null) {

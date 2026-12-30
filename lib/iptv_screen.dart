@@ -189,10 +189,14 @@ class FloxIptvSportsFilter {
     'willow',
     'fox cricket',
     'sky cricket',
+    'sky sports cricket',
     'star sports',
+    'sony ten',
     'sony sports',
-    'tnt',
-    'espn+',
+    'ten cricket',
+    'ten sports',
+    'ptv sports',
+    'astro cricket',
     'fancode',
     'ipl',
     'icc',
@@ -306,6 +310,9 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   bool _loadingLazyCategory = false;
   bool _refreshingLazyCategories = false;
   int _lazyLoadGen = 0;
+  final Set<String> _hydratedSportsCategoryIds = {};
+  bool _isModalOpen = false;
+  DateTime? _lastModalClosedAt;
   List<({String providerName, int count})> _providers = const [];
   List<FloxGroupCount> _groups = const [];
   List<IptvChannelEntry> _channels = const [];
@@ -893,8 +900,74 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     }
   }
 
+  Future<void> _hydrateSportsLazyCategoriesIfNeeded(
+    IptvPlaylistSource profile,
+  ) async {
+    if (_lazyCategories.isEmpty) return;
+    final loadedGroupCounts = <String, int>{
+      for (final g in _groups) g.name.trim().toLowerCase(): g.count,
+    };
+    const catHints = <String>[
+      'sport',
+      'cricket',
+      'willow',
+      'espn',
+      'fox',
+      'sky',
+      'star',
+      'sony',
+      'ten',
+      'ipl',
+      'dazn',
+      'bein',
+      'ppv',
+      'nfl',
+      'nba',
+    ];
+    final toFetch = <({String id, String name, int count})>[];
+    for (final cat in _lazyCategories) {
+      if (_hydratedSportsCategoryIds.contains(cat.id)) continue;
+      final lower = cat.name.trim().toLowerCase();
+      if (lower.isEmpty || lower == 'all' || lower == 'all channels') continue;
+      final isSportsCat =
+          computeSportsClassification('', cat.name).sportsTags.contains('SPORTS') ||
+              catHints.any(lower.contains);
+      if (!isSportsCat) continue;
+      if ((loadedGroupCounts[lower] ?? 0) > 0) {
+        _hydratedSportsCategoryIds.add(cat.id);
+        continue;
+      }
+      toFetch.add(cat);
+      if (toFetch.length >= 15) break;
+    }
+    if (toFetch.isEmpty) return;
+    for (var i = 0; i < toFetch.length; i += 4) {
+      if (!mounted || _isExiting) return;
+      final batch = toFetch.skip(i).take(4).toList();
+      await Future.wait([
+        for (final c in batch)
+          (() async {
+            _hydratedSportsCategoryIds.add(c.id);
+            await _db.fetchCategoryStreamsLazy(
+              profile,
+              categoryId: c.id,
+              categoryName: c.name,
+              force: false,
+            );
+          })(),
+      ]);
+    }
+  }
+
   Future<void> _reloadGroupsAndChannels({bool resetScroll = true}) async {
     if (!mounted || _isExiting) return;
+    if (_sportsOnly &&
+        _activeProfile != null &&
+        FloxIptvDatabase.isXtreamSource(_activeProfile!) &&
+        _lazyCategories.isNotEmpty) {
+      await _hydrateSportsLazyCategoriesIfNeeded(_activeProfile!);
+      if (!mounted || _isExiting) return;
+    }
     final isCricketQuery = _sportsOnly && _sportsLeague == 'Cricket';
     final effectiveRegion =
         _selectedCountry == 'All Countries' ? 'All Regions' : _selectedCountry;
@@ -921,54 +994,18 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     if (!mounted || _isExiting) return;
     final grp = results[0] as List<FloxGroupCount>;
     final favs = results[1] as Set<String>;
-    var page = results[2] as ({List<IptvChannelEntry> channels, int total});
+    final page = results[2] as ({List<IptvChannelEntry> channels, int total});
     final provs = results[3] as List<({String providerName, int count})>;
-
-    // When combined Sports + Country + League filters return 0 channels
-    // strictly, widen across ALL loaded IPTV channels/categories using
-    // case-insensitive substring/tag match instead of showing an empty prompt.
-    if (page.channels.isEmpty &&
-        _sportsOnly &&
-        (_selectedCountry != 'All Countries' || isCricketQuery)) {
-      final widened = await _db.queryLiveChannels(
-        group: 'All',
-        providerName: _selectedProvider,
-        country: 'All Countries',
-        favoritesOnly: _favoritesOnly,
-        sportsOnly: true,
-        sportsRegion: 'All Regions',
-        sportsLeague: _sportsLeague,
-        search: _searchQuery,
-        limit: 500,
-        offset: 0,
-      );
-      if (!mounted || _isExiting) return;
-      if (widened.channels.isNotEmpty) {
-        page = widened;
-      } else if (isCricketQuery) {
-        final broadCricket = await _db.queryLiveChannels(
-          group: 'All',
-          providerName: _selectedProvider,
-          country: 'All Countries',
-          favoritesOnly: false,
-          sportsOnly: false,
-          search: 'cricket',
-          limit: 500,
-          offset: 0,
-        );
-        if (!mounted || _isExiting) return;
-        page = broadCricket;
-      }
-    }
 
     var filteredChannels = isCricketQuery
         ? page.channels
-            .where((ch) => FloxIptvSportsFilter.matchesCricketChannel(ch))
+            .where((ch) =>
+                FloxIptvSportsFilter.matchesCricketChannel(ch) ||
+                computeSportsClassification(ch.name, ch.group)
+                    .sportsTags
+                    .contains('CRICKET'))
             .toList()
         : page.channels;
-    if (isCricketQuery && filteredChannels.isEmpty && page.channels.isNotEmpty) {
-      filteredChannels = page.channels;
-    }
     if (_verifiedOnly) {
       filteredChannels = filteredChannels.where(_isChannelVerifiedOrPinned).toList();
     }
@@ -1346,7 +1383,38 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     return false;
   }
 
+  void _focusTopBarFromChannelList() {
+    for (final node in [
+      _allChannelsChipFocus,
+      _providersChipFocus,
+      _sportsChipFocus,
+      _menuButtonFocus,
+    ]) {
+      if (_focusNodeSafe(node)) {
+        final ctx = node.context;
+        if (ctx != null) {
+          Scrollable.ensureVisible(
+            ctx,
+            alignment: 0.5,
+            duration: const Duration(milliseconds: 120),
+          );
+        }
+        return;
+      }
+    }
+  }
+
   void _handleBackKey() {
+    if (_isModalOpen) return;
+    if (_lastModalClosedAt != null &&
+        DateTime.now().difference(_lastModalClosedAt!) <
+            const Duration(milliseconds: 400)) {
+      return;
+    }
+    if (!_menuButtonFocus.hasFocus && !_homeMenuBackFocus.hasFocus) {
+      _focusNodeSafe(_menuButtonFocus);
+      return;
+    }
     unawaited(_handleBackExit());
   }
 
@@ -1401,14 +1469,17 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
           const SingleActivator(LogicalKeyboardKey.goBack): _handleBackKey,
         },
         child: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildTopBarAndSportsFilters(),
-              Expanded(
-                child: _buildTwoFrameLiveLayout(),
-              ),
-            ],
+          child: FocusTraversalGroup(
+            policy: OrderedTraversalPolicy(),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildTopBarAndSportsFilters(),
+                Expanded(
+                  child: _buildTwoFrameLiveLayout(),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1571,84 +1642,175 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     }
   }
 
+  static const List<String> _presetCategories = <String>[
+    'Sports',
+    'Entertainment',
+    'News',
+    'Movies',
+    'Kids',
+    'Music',
+  ];
+
+  bool _isIgnorableGroupName(String raw) {
+    final lower = raw.trim().toLowerCase();
+    return lower.isEmpty || lower == 'all' || lower == 'all channels';
+  }
+
+  List<({String name, int count, bool isPinned, bool isLazy})>
+      _buildAvailableCategoryItems(List<FloxGroupCount> groups) {
+    final items = <({String name, int count, bool isPinned, bool isLazy})>[];
+    final seenLower = <String>{};
+
+    for (final g in groups) {
+      final name = g.name.trim();
+      if (_isIgnorableGroupName(name) || g.count <= 0) continue;
+      final lower = name.toLowerCase();
+      if (seenLower.add(lower)) {
+        items.add((name: name, count: g.count, isPinned: g.isPinned, isLazy: false));
+      }
+    }
+
+    for (final lc in _lazyCategories) {
+      final name = lc.name.trim();
+      if (_isIgnorableGroupName(name)) continue;
+      final lower = name.toLowerCase();
+      if (seenLower.add(lower)) {
+        items.add((name: name, count: lc.count, isPinned: false, isLazy: true));
+      }
+    }
+
+    final channelGroupCounts = <String, int>{};
+    final channelGroupDisplay = <String, String>{};
+    for (final ch in _channels) {
+      final name = ch.group.trim();
+      if (_isIgnorableGroupName(name)) continue;
+      final lower = name.toLowerCase();
+      channelGroupDisplay.putIfAbsent(lower, () => name);
+      channelGroupCounts[lower] = (channelGroupCounts[lower] ?? 0) + 1;
+    }
+    for (final entry in channelGroupCounts.entries) {
+      if (seenLower.add(entry.key)) {
+        items.add((
+          name: channelGroupDisplay[entry.key]!,
+          count: entry.value,
+          isPinned: false,
+          isLazy: false,
+        ));
+      }
+    }
+
+    for (final preset in _presetCategories) {
+      final presetLower = preset.toLowerCase();
+      if (seenLower.contains(presetLower)) continue;
+      final matchingLoaded = _channels.where((ch) {
+        final combined = '${ch.group} ${ch.name}'.toLowerCase();
+        return combined.contains(presetLower);
+      }).length;
+      final matchingInCategories = items.any(
+        (it) => it.name.toLowerCase().contains(presetLower),
+      );
+      if (matchingLoaded > 0 || matchingInCategories) {
+        seenLower.add(presetLower);
+        items.add((
+          name: preset,
+          count: matchingLoaded,
+          isPinned: false,
+          isLazy: false,
+        ));
+      }
+    }
+
+    return items;
+  }
+
   Future<void> _openGroupPicker() async {
     var currentGroups = List<FloxGroupCount>.from(_groups);
-    final chosen = await showFloxDialogWithFocusRestore<String>(
-      context: context,
-      barrierDismissible: true,
-      returnFocusNode: _categoryChipFocus,
-      builder: (dialogCtx) => StatefulBuilder(
-        builder: (ctx, setModalState) {
-          final seenLower = <String>{};
-          final options = <FloxFilterBoxOption<String>>[
-            const FloxFilterBoxOption<String>(
-              value: 'All',
-              label: 'All Categories / Groups',
-              subtitle: 'Show all cached live channels in the active profile',
-            ),
-          ];
-          for (final g in currentGroups) {
-            seenLower.add(g.name.trim().toLowerCase());
-            options.add(
-              FloxFilterBoxOption<String>(
-                value: g.name,
-                label: '${g.name} (${g.count})',
-                subtitle: g.isPinned
-                    ? 'Pinned group • Hold OK to unpin'
-                    : 'Hold OK to pin to top',
-                trailingIcon: g.isPinned ? Icons.push_pin : null,
-                trailingColor: g.isPinned ? _accentPink : null,
-                onLongPress: () async {
-                  await _db.togglePinnedGroup(g.name, 'live');
-                  final refreshed = await _db.queryLiveGroups(
-                    providerName: _selectedProvider,
-                  );
-                  if (!ctx.mounted) return;
-                  setModalState(() => currentGroups = refreshed);
-                  if (mounted) {
-                    setState(() => _groups = refreshed);
-                  }
-                },
+    _isModalOpen = true;
+    String? chosen;
+    try {
+      chosen = await showFloxDialogWithFocusRestore<String>(
+        context: context,
+        barrierDismissible: true,
+        returnFocusNode: _categoryChipFocus,
+        builder: (dialogCtx) => StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final available = _buildAvailableCategoryItems(currentGroups);
+            final options = <FloxFilterBoxOption<String>>[
+              const FloxFilterBoxOption<String>(
+                value: 'All',
+                label: 'All Categories / Groups',
+                subtitle: 'Show all cached live channels in the active profile',
+              ),
+              for (final item in available)
+                FloxFilterBoxOption<String>(
+                  value: item.name,
+                  label: item.count > 0
+                      ? '${item.name} (${item.count})'
+                      : item.name,
+                  subtitle: item.isLazy
+                      ? 'Select to load channels on demand'
+                      : item.isPinned
+                          ? 'Pinned group • Hold OK to unpin'
+                          : 'Filter channels by ${item.name}',
+                  trailingIcon: item.isPinned ? Icons.push_pin : null,
+                  trailingColor: item.isPinned ? _accentPink : null,
+                  onLongPress: item.isLazy
+                      ? null
+                      : () async {
+                          await _db.togglePinnedGroup(item.name, 'live');
+                          final refreshed = await _db.queryLiveGroups(
+                            providerName: _selectedProvider,
+                          );
+                          if (!ctx.mounted) return;
+                          setModalState(() => currentGroups = refreshed);
+                          if (mounted) {
+                            setState(() => _groups = refreshed);
+                          }
+                        },
+                ),
+            ];
+            return Focus(
+              canRequestFocus: false,
+              onKeyEvent: (_, event) {
+                if (event is KeyDownEvent &&
+                    event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+                  Navigator.of(dialogCtx).pop();
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
+              child: FloxFilterBoxDialog<String>(
+                title: 'Select Category / Group',
+                headerHint: 'OK SELECT • LEFT/BACK CLOSE',
+                currentValue: _selectedGroup,
+                options: options,
+                onSelected: (value) => Navigator.of(dialogCtx).pop(value),
               ),
             );
-          }
-          // Append any lazy Xtream categories not yet downloaded into SQLite.
-          for (final lc in _lazyCategories) {
-            if (!seenLower.add(lc.name.trim().toLowerCase())) continue;
-            options.add(
-              FloxFilterBoxOption<String>(
-                value: lc.name,
-                label: lc.count > 0 ? '${lc.name} (${lc.count})' : lc.name,
-                subtitle: 'Select to load channels on demand',
-              ),
-            );
-          }
-          return FloxFilterBoxDialog<String>(
-            title: 'Select Category / Group',
-            headerHint: 'OK SELECT • HOLD OK PIN',
-            currentValue: _selectedGroup,
-            options: options,
-            onSelected: (value) => Navigator.of(dialogCtx).pop(value),
-          );
-        },
-      ),
-    );
+          },
+        ),
+      );
+    } finally {
+      _isModalOpen = false;
+      _lastModalClosedAt = DateTime.now();
+    }
     if (chosen != null && mounted) {
+      final selectedGroup = chosen;
       _lazyLoadGen++;
       setState(() {
         _favoritesOnly = false;
         _sportsOnly = false;
-        _selectedGroup = chosen;
+        _selectedGroup = selectedGroup;
       });
       final activeProf = _activeProfile;
-      final catId = chosen != 'All' ? _categoryIdForName(chosen) : null;
+      final catId = selectedGroup != 'All' ? _categoryIdForName(selectedGroup) : null;
       if (activeProf != null &&
           catId != null &&
           FloxIptvDatabase.isXtreamSource(activeProf)) {
         await _loadLazyCategoryStreams(
           activeProf,
           categoryId: catId,
-          categoryName: chosen,
+          categoryName: selectedGroup,
           force: false,
         );
       } else {
@@ -1846,16 +2008,19 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                   },
                 ),
                 const SizedBox(width: 8),
-                _LiveChipPill(
-                  focusNode: _categoryChipFocus,
-                  icon: Icons.category_outlined,
-                  label: groupPillLabel,
-                  selected: !_favoritesOnly &&
-                      !_sportsOnly &&
-                      _selectedGroup != 'All',
-                  onPressed: _openGroupPicker,
-                ),
-                const SizedBox(width: 8),
+                if (_buildAvailableCategoryItems(_groups).isNotEmpty ||
+                    _selectedGroup != 'All') ...[
+                  _LiveChipPill(
+                    focusNode: _categoryChipFocus,
+                    icon: Icons.category_outlined,
+                    label: groupPillLabel,
+                    selected: !_favoritesOnly &&
+                        !_sportsOnly &&
+                        _selectedGroup != 'All',
+                    onPressed: _openGroupPicker,
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 _LiveChipPill(
                   icon: Icons.public,
                   label: _selectedCountry == 'All Countries'
@@ -2242,6 +2407,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                           _previewChannel!.streamUrl == ch.streamUrl)),
               isFavorite: _favoriteIds.contains(ch.id),
               onLeftArrow: () => _focusNodeSafe(_categoryChipFocus),
+              onUpArrow: idx == 0 ? _focusTopBarFromChannelList : null,
               onFocusGained: () {
                 _lastFocusedChannelId = ch.id;
                 if (_focusedChannel?.id != ch.id) {
@@ -2823,6 +2989,7 @@ class _LiveChannelRow extends StatefulWidget {
   final bool isPreviewing;
   final bool isFavorite;
   final VoidCallback onLeftArrow;
+  final VoidCallback? onUpArrow;
   final VoidCallback onFocusGained;
   final VoidCallback onToggleFavorite;
   final VoidCallback onPlayArrowTap;
@@ -2841,6 +3008,7 @@ class _LiveChannelRow extends StatefulWidget {
     required this.isPreviewing,
     required this.isFavorite,
     required this.onLeftArrow,
+    this.onUpArrow,
     required this.onFocusGained,
     required this.onToggleFavorite,
     required this.onPlayArrowTap,
@@ -2874,9 +3042,9 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
     final ch = widget.channel;
     final logoUrl = widget.resolvedLogoUrl;
     final borderColor = _focused
-        ? const Color(0xFFFF4D8D)
+        ? kFloxTvFocusFill
         : widget.isPreviewing
-            ? const Color(0xFF00E5FF)
+            ? const Color(0xFF00E5FF).withValues(alpha: 0.65)
             : Colors.white.withValues(alpha: 0.08);
 
     return Row(
@@ -2886,10 +3054,23 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
             focusNode: _effectiveCardFocus,
             onFocusChange: (f) {
               setState(() => _focused = f);
-              if (f) widget.onFocusGained();
+              if (f) {
+                Scrollable.ensureVisible(
+                  context,
+                  alignment: 0.35,
+                  duration: const Duration(milliseconds: 120),
+                  curve: Curves.easeOutCubic,
+                );
+                widget.onFocusGained();
+              }
             },
             onKeyEvent: (_, event) {
               if (event is! KeyDownEvent) return KeyEventResult.ignored;
+              if (event.logicalKey == LogicalKeyboardKey.arrowUp &&
+                  widget.onUpArrow != null) {
+                widget.onUpArrow!();
+                return KeyEventResult.handled;
+              }
               if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
                 widget.onLeftArrow();
                 return KeyEventResult.handled;
@@ -2923,8 +3104,8 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
                 boxShadow: _focused
                     ? [
                         BoxShadow(
-                          color: const Color(0xFFFF4D8D).withValues(alpha: 0.35),
-                          blurRadius: 12,
+                          color: kFloxTvFocusFill.withValues(alpha: 0.42),
+                          blurRadius: 14,
                         ),
                       ]
                     : const [],
@@ -3320,8 +3501,11 @@ class _LiveChipPillState extends State<_LiveChipPill> {
 
   @override
   Widget build(BuildContext context) {
-    final highlighted = _focused || widget.selected;
-    final fgColor = highlighted ? kFloxTvInvertedText : Colors.white;
+    final fgColor = _focused
+        ? kFloxTvInvertedText
+        : widget.selected
+            ? const Color(0xFF8BE9FF)
+            : Colors.white.withValues(alpha: 0.9);
     return FloxTvFocusable(
       focusNode: widget.focusNode,
       onFocusChange: (f) => setState(() => _focused = f),
@@ -3340,7 +3524,7 @@ class _LiveChipPillState extends State<_LiveChipPill> {
             color: _focused
                 ? kFloxTvFocusFill
                 : widget.selected
-                    ? const Color(0xFF00B8E6)
+                    ? const Color(0xFF0C1D2E)
                     : kFloxGlassSurfaceSubtle,
             shape: FloxSlantedRoundedBorder(
               radius: 12,
@@ -3349,9 +3533,9 @@ class _LiveChipPillState extends State<_LiveChipPill> {
                 color: _focused
                     ? Colors.white
                     : widget.selected
-                        ? kFloxTvAccentLight
+                        ? kFloxTvFocusFill.withValues(alpha: 0.45)
                         : kFloxHairlineBorder,
-                width: _focused ? 1.8 : 1.0,
+                width: _focused ? 2.0 : 1.0,
               ),
             ),
             shadows: _focused ? const [kFloxTvFocusGlow] : null,
@@ -3360,6 +3544,17 @@ class _LiveChipPillState extends State<_LiveChipPill> {
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
+              if (!_focused && widget.selected) ...[
+                Container(
+                  width: 5,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: kFloxTvFocusFill.withValues(alpha: 0.85),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
               if (widget.icon != null) ...[
                 Icon(
                   widget.icon,
@@ -3375,7 +3570,7 @@ class _LiveChipPillState extends State<_LiveChipPill> {
                 style: TextStyle(
                   color: fgColor,
                   fontSize: 12.5,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: _focused ? FontWeight.w800 : FontWeight.w700,
                 ),
               ),
             ],

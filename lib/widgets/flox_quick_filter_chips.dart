@@ -178,23 +178,7 @@ class FloxRatingsFilterChip extends StatelessWidget {
     this.labelOverride,
   });
 
-  static String currentLabel() {
-    final profile = FloxProfileStorage.activeProfileNotifier.value;
-    final unlocked = ParentalControlService.instance.isAdultUnlocked;
-    final maxR = ParentalControlService.instance.effectiveMaxRating;
-
-    if (profile?.role == ProfileRole.kid) {
-      return 'Ratings: ${FloxMaturityRatings.displayLabelFor(maxR.isEmpty ? 'PG' : maxR)}';
-    }
-    if (maxR == 'NR') {
-      return 'Ratings: Unrated / NR';
-    }
-    if (unlocked && maxR.isEmpty) {
-      return 'Ratings: All / Unrestricted (18+)';
-    }
-    final fallback = maxR.isEmpty ? 'PG-13' : maxR;
-    return 'Ratings: <= ${FloxMaturityRatings.displayLabelFor(fallback)}';
-  }
+  static String currentLabel() => 'Ratings';
 
   /// Shared helper indicating whether mature tiers (`18+`, `R / TV-MA (17+)`)
   /// are currently locked behind a profile PIN or Kid restriction.

@@ -13,6 +13,17 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.108',
+      title: 'OmiaTV LIVE Filters, Category Modal & D-Pad Focus Fixes',
+      changes: [
+        'Restored strict Sports -> Country -> Sport/Cricket filtering (including lazy Xtream sports category hydration) with zero fallback widening',
+        'Populated Category: All dynamically from loaded channel groups and presets, hiding the pill when no categories exist',
+        'Fixed Category modal Left/Back dismissal to return focus to Category: All without popping Live TV to Home',
+        'Shortened the maturity filter pill label to Ratings across all screens while keeping dropdown and PIN logic intact',
+        'Separated active filter pill styling from the single #00D4FF D-pad focused pill and guarded Up/Back navigation inside Live TV',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.107',
       title: 'Cache Hygiene: Exit Temp-Only Purge, Bounded LRU/TTL & Manual Clear Cache',
       changes: [
