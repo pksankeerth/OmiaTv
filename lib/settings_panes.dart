@@ -14,10 +14,13 @@ import 'flox_typography.dart';
 import 'flox_version_service.dart';
 import 'omia_guide_screen.dart';
 import 'profile_storage.dart';
+import 'services/discover_stream_probe_service.dart';
+import 'services/ott_catalog_repository.dart';
 import 'services/update_service.dart';
 import 'settings_screen.dart';
 import 'settings_theme_store.dart';
 import 'tv_focus.dart';
+import 'widgets/flox_poster_artwork.dart';
 
 class _PaneSectionHeader extends StatelessWidget {
   final String eyebrow;
@@ -529,8 +532,38 @@ class _FloxMetadataPaneState extends State<FloxMetadataPane> {
   ];
 
   bool _inMetadataDetail = false;
+  bool _clearingCache = false;
   final FocusNode _entryMetaFocus = FocusNode(debugLabel: 'meta_entry_row');
   final FocusNode _detailBackFocus = FocusNode(debugLabel: 'meta_detail_back');
+
+  Future<void> _clearAllCaches() async {
+    if (_clearingCache) return;
+    setState(() => _clearingCache = true);
+    try {
+      FloxArtworkDiagnostics.clearImageCache();
+      FloxOttCatalogRepository.instance.clearCache();
+      DiscoverStreamProbeService.instance.clearSessionCache();
+      if (!kIsWeb) {
+        try {
+          const systemChannel = MethodChannel('com.flox.app.flox/system');
+          await systemChannel
+              .invokeMethod<bool>('clearAllCaches')
+              .timeout(const Duration(seconds: 3));
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Cache cleared (profiles, playlists, watchlists & EPG preserved)',
+          ),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _clearingCache = false);
+    }
+  }
 
   @override
   void initState() {
@@ -1009,6 +1042,22 @@ class _FloxMetadataPaneState extends State<FloxMetadataPane> {
                   : 'Tap to enter your TMDB v3 API key or sync via OmiaTV Companion',
               trailingValue: keyPreview,
               onTap: widget.onEditTmdbKey,
+            ),
+            const SizedBox(height: 22),
+            const _PaneSectionHeader(
+              eyebrow: 'CACHE & STORAGE',
+              title: 'Manage temporary & API caches.',
+              subtitle:
+                  'Persistent metadata, poster, EPG, and user-state caches are preserved on exit. Clear Cache manually purges artwork, API, and temp disk caches.',
+            ),
+            const SizedBox(height: 12),
+            _PaneActionRow(
+              icon: Icons.cleaning_services_outlined,
+              title: 'Clear Cache',
+              subtitle:
+                  'Clears decoded artwork, API catalog, stream probe & temp disk caches',
+              trailingValue: _clearingCache ? 'Clearing...' : 'Clear',
+              onTap: _clearAllCaches,
             ),
           ],
         ),

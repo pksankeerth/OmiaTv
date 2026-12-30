@@ -133,6 +133,12 @@ class MainActivity : FlutterActivity() {
                             runOnUiThread { result.success(true) }
                         }.start()
                     }
+                    "clearAllCaches" -> {
+                        Thread {
+                            clearAllCacheContents()
+                            runOnUiThread { result.success(true) }
+                        }.start()
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -214,6 +220,41 @@ class MainActivity : FlutterActivity() {
             add(externalCacheDir)
             externalCacheDirs?.forEach { add(it) }
         }
+        val tempDirKeywords = listOf(
+            "exo", "media3", "playback", "player", "buffer", "tmp", "temp", "download", "apk"
+        )
+        val tempFileExts = listOf(
+            ".tmp", ".part", ".exo", ".apk", ".download", ".crdownload"
+        )
+        for (dir in dirs) {
+            if (dir == null || !dir.exists() || !dir.isDirectory) continue
+            try {
+                dir.listFiles()?.forEach { child ->
+                    val nameLower = child.name.lowercase()
+                    val isTempDir = child.isDirectory &&
+                        tempDirKeywords.any { kw -> nameLower.contains(kw) }
+                    val isTempFile = child.isFile &&
+                        tempFileExts.any { ext -> nameLower.endsWith(ext) }
+                    if (isTempDir || isTempFile) {
+                        try {
+                            child.deleteRecursively()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        // Remove any stale downloaded APK files left in app-private downloads cache.
+        clearStaleDownloadedApks()
+    }
+
+    private fun clearAllCacheContents() {
+        val dirs = linkedSetOf<File?>().apply {
+            add(cacheDir)
+            add(externalCacheDir)
+            externalCacheDirs?.forEach { add(it) }
+        }
         for (dir in dirs) {
             if (dir == null || !dir.exists() || !dir.isDirectory) continue
             try {
@@ -226,7 +267,10 @@ class MainActivity : FlutterActivity() {
             } catch (_: Exception) {
             }
         }
-        // Remove any stale downloaded APK files left in app-private downloads cache.
+        clearStaleDownloadedApks()
+    }
+
+    private fun clearStaleDownloadedApks() {
         try {
             getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
                 ?.listFiles()

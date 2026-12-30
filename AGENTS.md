@@ -39,6 +39,9 @@ ENV: Windows. Always use cmd /c for shell commands so processes terminate cleanl
 6. **No Third-Party App Names Rule:**
    - Do NOT reference third-party app names anywhere in user-facing UI, copy, changelog entries, or documentation.
 
+7. **Cache Hygiene (Do NOT wipe all cache on exit):**
+   - Never clear persistent metadata, poster/image, EPG, or user-state caches when the app exits. Instead: (1) purge only temporary playback/buffer/download files on exit, (2) enforce bounded LRU size limits/TTL eviction for image and API caches, and (3) expose a manual "Clear Cache" action in Settings.
+
 ## Immutable UI Standard: Top-First D-Pad Focus & `#00D4FF` Cursor (Never Remove or Override)
 Whenever creating, editing, refactoring, or modifying ANY screen, tab, modal, dialog, dropdown, or form in OmiaTV:
 1. **Top-First Landing (Mandatory):** Initial D-pad focus must ALWAYS land on the **top-most, left-most primary interactive control** (requested via `WidgetsBinding.instance.addPostFrameCallback((_) => firstFocusNode.requestFocus())`). NEVER leave `autofocus: true` on bottom submit/action buttons (`Add Playlist`, `Sign In & Pull`, `Save`, `Close`, etc.).

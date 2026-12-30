@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.107',
+      title: 'Cache Hygiene: Exit Temp-Only Purge, Bounded LRU/TTL & Manual Clear Cache',
+      changes: [
+        'Preserved persistent metadata, poster/image, EPG, and user-state caches on app exit by restricting exit cleanup strictly to temporary playback, buffer, and APK download files',
+        'Enforced bounded LRU size limits and 30-minute TTL eviction for OTT catalog and stream probe API caches alongside the bounded Flutter image cache',
+        'Added a manual Clear Cache action in Settings -> Network -> Metadata & Cache to purge decoded artwork, API catalog, stream probe, and temp disk caches on demand',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.106',
       title: 'Mobile Top Bar Touch & Overlap Fix, Landscape Rotation Safety',
       changes: [

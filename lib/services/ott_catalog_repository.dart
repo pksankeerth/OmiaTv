@@ -19,16 +19,25 @@ class FloxOttCatalogPage {
   });
 }
 
+class _CachedCatalogEntry {
+  final FloxOttCatalogPage page;
+  final DateTime storedAt;
+
+  const _CachedCatalogEntry(this.page, this.storedAt);
+}
+
 /// Isolated per-(providerId, watchRegion, mediaType) TMDB catalog query builder
-/// and in-memory cache so distinct OTT tiles never share or overwrite each
-/// other's feed.
+/// and bounded LRU+TTL in-memory cache so distinct OTT tiles never share or
+/// overwrite each other's feed.
 class FloxOttCatalogRepository {
   FloxOttCatalogRepository._();
   static final FloxOttCatalogRepository instance = FloxOttCatalogRepository._();
 
-  final Map<String, FloxOttCatalogPage> _cache = {};
+  final Map<String, _CachedCatalogEntry> _cache = {};
   final Map<String, String> _posterFallbackCache = {};
   final Map<String, Future<String>> _posterInFlight = {};
+  static const int _maxCatalogCacheEntries = 120;
+  static const Duration _catalogCacheTtl = Duration(minutes: 30);
   static const int _maxPosterCacheEntries = 400;
 
   static String buildCacheKey({
@@ -58,17 +67,28 @@ class FloxOttCatalogRepository {
     String originCountry = '',
     String extraFilterKey = '',
     int page = 1,
-  }) =>
-      _cache[buildCacheKey(
-        providerId: providerId,
-        watchRegion: watchRegion,
-        mediaType: mediaType,
-        sortMode: sortMode,
-        genreId: genreId,
-        originCountry: originCountry,
-        extraFilterKey: extraFilterKey,
-        page: page,
-      )];
+  }) {
+    final key = buildCacheKey(
+      providerId: providerId,
+      watchRegion: watchRegion,
+      mediaType: mediaType,
+      sortMode: sortMode,
+      genreId: genreId,
+      originCountry: originCountry,
+      extraFilterKey: extraFilterKey,
+      page: page,
+    );
+    final entry = _cache[key];
+    if (entry == null) return null;
+    if (DateTime.now().difference(entry.storedAt) > _catalogCacheTtl) {
+      _cache.remove(key);
+      return null;
+    }
+    // Refresh LRU position.
+    _cache.remove(key);
+    _cache[key] = entry;
+    return entry.page;
+  }
 
   void putCached({
     required String providerId,
@@ -81,7 +101,7 @@ class FloxOttCatalogRepository {
     int page = 1,
     required FloxOttCatalogPage pageData,
   }) {
-    _cache[buildCacheKey(
+    final key = buildCacheKey(
       providerId: providerId,
       watchRegion: watchRegion,
       mediaType: mediaType,
@@ -90,10 +110,18 @@ class FloxOttCatalogRepository {
       originCountry: originCountry,
       extraFilterKey: extraFilterKey,
       page: page,
-    )] = pageData;
+    );
+    _cache.remove(key);
+    _cache[key] = _CachedCatalogEntry(pageData, DateTime.now());
+    while (_cache.length > _maxCatalogCacheEntries) {
+      _cache.remove(_cache.keys.first);
+    }
   }
 
-  void clearCache() => _cache.clear();
+  void clearCache() {
+    _cache.clear();
+    _posterFallbackCache.clear();
+  }
 
   static String todayIsoDate() {
     final now = DateTime.now();
@@ -379,7 +407,11 @@ class FloxOttCatalogRepository {
         mediaType.toLowerCase() == 'tv';
     final cacheKey = '$cleanId|${isTv ? 'tv' : 'movie'}|${title.trim().toLowerCase()}|$year';
     final cached = _posterFallbackCache[cacheKey];
-    if (cached != null) return Future<String>.value(cached);
+    if (cached != null) {
+      _posterFallbackCache.remove(cacheKey);
+      _posterFallbackCache[cacheKey] = cached;
+      return Future<String>.value(cached);
+    }
     final pending = _posterInFlight[cacheKey];
     if (pending != null) return pending;
 
@@ -398,7 +430,8 @@ class FloxOttCatalogRepository {
   }
 
   void _storePosterCache(String key, String value) {
-    if (_posterFallbackCache.length >= _maxPosterCacheEntries) {
+    _posterFallbackCache.remove(key);
+    while (_posterFallbackCache.length >= _maxPosterCacheEntries) {
       _posterFallbackCache.remove(_posterFallbackCache.keys.first);
     }
     _posterFallbackCache[key] = value;

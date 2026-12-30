@@ -81,6 +81,8 @@ class DiscoverStreamProbeService extends ChangeNotifier {
 
   static const int _maxConcurrentProbes = 6;
   static const int _maxQueueLength = 24;
+  static const int _maxProbeCacheEntries = 150;
+  static const Duration _probeCacheTtl = Duration(minutes: 30);
   static const Duration _maxProbeTimeout = Duration(seconds: 6);
   static const Duration maxPendingAge = Duration(seconds: 10);
 
@@ -99,7 +101,16 @@ class DiscoverStreamProbeService extends ChangeNotifier {
   }
 
   DiscoverStreamProbeResult? getCached(String mediaType, String tmdbId) {
-    return _cache[buildCacheKey(mediaType, tmdbId)];
+    final key = buildCacheKey(mediaType, tmdbId);
+    final entry = _cache[key];
+    if (entry == null) return null;
+    if (DateTime.now().difference(entry.updatedAt) > _probeCacheTtl) {
+      _cache.remove(key);
+      return null;
+    }
+    _cache.remove(key);
+    _cache[key] = entry;
+    return entry;
   }
 
   void cacheResolvedStreams({
@@ -117,18 +128,22 @@ class DiscoverStreamProbeService extends ChangeNotifier {
     final key = buildCacheKey(normType, tmdbId);
     final sorted = List<FloxUnifiedStreamCandidate>.from(streams);
     FloxPlaybackProviderService.sortUnifiedStreamCandidates(sorted);
+    final prev = _cache.remove(key);
     _cache[key] = DiscoverStreamProbeResult(
       cacheKey: key,
       tmdbId: tmdbId,
-      imdbId: imdbId ?? _cache[key]?.imdbId,
+      imdbId: imdbId ?? prev?.imdbId,
       mediaType: normType,
       canonicalTitle: canonicalTitle,
-      releaseYear: releaseYear ?? _cache[key]?.releaseYear,
+      releaseYear: releaseYear ?? prev?.releaseYear,
       status: DiscoverProbeStatus.ready,
       streams: sorted,
       sourceBadges: _extractSourceBadges(sorted),
       updatedAt: DateTime.now(),
     );
+    while (_cache.length > _maxProbeCacheEntries) {
+      _cache.remove(_cache.keys.first);
+    }
     notifyListeners();
   }
 
