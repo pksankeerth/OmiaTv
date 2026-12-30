@@ -42,6 +42,12 @@ ENV: Windows. Always use cmd /c for shell commands so processes terminate cleanl
 7. **Cache Hygiene (Do NOT wipe all cache on exit):**
    - Never clear persistent metadata, poster/image, EPG, or user-state caches when the app exits. Instead: (1) purge only temporary playback/buffer/download files on exit, (2) enforce bounded LRU size limits/TTL eviction for image and API caches, and (3) expose a manual "Clear Cache" action in Settings.
 
+8. **Universal Back/Left Contract:**
+   - D-pad `Left` only moves focus horizontally within the current screen/modal (or dismisses an open modal when on the left edge) and never pops the route.
+   - `Back` / `←` pops one level only: open overlay/modal -> top bar / `←` button -> previous screen via `Navigator.maybePop(context)`.
+   - Only the explicit `⌂` Home icon jumps straight to Home.
+   - Always use `Navigator.push` for screen-to-screen navigation so back stack history stays intact.
+
 ## Immutable UI Standard: Top-First D-Pad Focus & `#00D4FF` Cursor (Never Remove or Override)
 Whenever creating, editing, refactoring, or modifying ANY screen, tab, modal, dialog, dropdown, or form in OmiaTV:
 1. **Top-First Landing (Mandatory):** Initial D-pad focus must ALWAYS land on the **top-most, left-most primary interactive control** (requested via `WidgetsBinding.instance.addPostFrameCallback((_) => firstFocusNode.requestFocus())`). NEVER leave `autofocus: true` on bottom submit/action buttons (`Add Playlist`, `Sign In & Pull`, `Save`, `Close`, etc.).

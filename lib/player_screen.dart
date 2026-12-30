@@ -215,7 +215,6 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
 
   // Skip segments state (Recaps, Intros, Credits / Next Episode)
   String? _activeSkipSegment; // 'recap' | 'intro' | 'credits'
-  String? _lastFocusedSkipSegment;
   int _activeSkipTargetMs = 0;
   final Set<String> _dismissedSkipSegments = <String>{};
   final Set<String> _autoSkippedSegments = <String>{};
@@ -680,18 +679,22 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     }
 
     final isEp2Plus = _isSeriesContent && _activeEpisode >= 2;
-    const recapEndMs = 50000; // ~50s fallback recap window (Ep 2+ only)
+    const recapStartMs = 0;
+    const recapEndMs = 50000; // ~50s recap window (Ep 2+ only)
     final introStartMs = isEp2Plus ? recapEndMs : 0;
     final introEndMs = introStartMs + 85000; // ~85s intro window
+    final creditsStartMs = durMs >= 120000 ? durMs - 75000 : -1;
+    final creditsEndMs = durMs;
 
     String? nextSegment;
     int targetMs = 0;
 
     // 1. Recaps (Episode 2+ only — never on Episode 1 or Movies)
     if (isEp2Plus &&
-        posMs >= 0 &&
-        posMs < recapEndMs &&
-        (durMs <= 0 || durMs > recapEndMs + 30000)) {
+        recapEndMs > recapStartMs &&
+        durMs > recapEndMs + 30000 &&
+        posMs >= recapStartMs &&
+        posMs < recapEndMs) {
       final mode = FloxExtendedSettingsStore.skipRecapMode;
       if (mode == 'Skip by itself' &&
           !_autoSkippedSegments.contains('recap')) {
@@ -705,10 +708,12 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
         targetMs = recapEndMs;
       }
     }
-    // 2. Intros
-    else if (posMs >= introStartMs &&
-        posMs < introEndMs &&
-        (durMs <= 0 || durMs > introEndMs + 45000)) {
+    // 2. Intros (strictly after any active Recap window has ended)
+    else if (introEndMs > introStartMs &&
+        (!isEp2Plus || posMs >= recapEndMs) &&
+        durMs > introEndMs + 45000 &&
+        posMs >= introStartMs &&
+        posMs < introEndMs) {
       final mode = FloxExtendedSettingsStore.skipIntroMode;
       if (mode == 'Skip by itself' &&
           !_autoSkippedSegments.contains('intro')) {
@@ -725,7 +730,10 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     // 3. Credits / Next Episode (strictly hidden on final episode!)
     else if (_canNextEpisode &&
         durMs >= 120000 &&
-        (posMs >= durMs - 75000 || (posMs / durMs) >= 0.95)) {
+        creditsStartMs >= 0 &&
+        creditsEndMs > creditsStartMs &&
+        posMs >= creditsStartMs &&
+        posMs < creditsEndMs) {
       final mode = FloxExtendedSettingsStore.skipCreditsMode;
       if (mode == 'Skip by itself' &&
           !_autoSkippedSegments.contains('credits')) {
@@ -745,27 +753,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
         _activeSkipSegment = nextSegment;
         _activeSkipTargetMs = targetMs;
       });
-      if (nextSegment != null &&
-          nextSegment != _lastFocusedSkipSegment &&
-          !_showingModalSheet &&
-          _resumePromptMs == null &&
-          _upNextSecondsLeft <= 0 &&
-          _player.errorMessage.value == null &&
-          (nextSegment != 'credits' || _canNextEpisode)) {
-        _lastFocusedSkipSegment = nextSegment;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted ||
-              _activeSkipSegment != nextSegment ||
-              _showingModalSheet ||
-              _player.errorMessage.value != null) {
-            return;
-          }
-          if (_skipActionFocusNode.canRequestFocus && _skipActionFocusNode.context != null) {
-            _skipActionFocusNode.requestFocus();
-          }
-        });
-      } else if (nextSegment == null && prevSegment != null) {
-        _lastFocusedSkipSegment = null;
+      if (nextSegment == null && prevSegment != null) {
         if (_skipActionFocusNode.hasFocus || _skipDismissFocusNode.hasFocus) {
           _restoreFocusAfterSkipPrompt();
         }
@@ -780,7 +768,6 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     setState(() {
       _dismissedSkipSegments.add(seg);
       _activeSkipSegment = null;
-      _lastFocusedSkipSegment = null;
     });
     if (seg == 'credits') {
       unawaited(_playNextInQueue());
@@ -796,7 +783,6 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     setState(() {
       _dismissedSkipSegments.add(seg);
       _activeSkipSegment = null;
-      _lastFocusedSkipSegment = null;
     });
     _restoreFocusAfterSkipPrompt();
   }
@@ -2268,7 +2254,6 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
       _resumePromptMs = null;
       _resumePromptResolved = false;
       _activeSkipSegment = null;
-      _lastFocusedSkipSegment = null;
       _activeSkipTargetMs = 0;
       _dismissedSkipSegments.clear();
       _autoSkippedSegments.clear();
@@ -4408,11 +4393,12 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                       _upNextSecondsLeft <= 0 &&
                       (_activeSkipSegment != 'credits' || _canNextEpisode))
                     Positioned(
-                      right: 28,
-                      bottom: _showOsd ? 168 : 40,
+                      right: MediaQuery.sizeOf(context).width < 600 ? 16 : 28,
+                      bottom: _showOsd
+                          ? (MediaQuery.sizeOf(context).width < 600 ? 132 : 168)
+                          : (MediaQuery.sizeOf(context).width < 600 ? 28 : 40),
                       child: FocusScope(
                         node: _skipFocusScopeNode,
-                        autofocus: true,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 14,
@@ -4443,7 +4429,6 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                                         ? 'Skip Intro'
                                         : 'Next Episode'),
                                 highlight: true,
-                                autofocus: true,
                                 onKeyEvent: (_, event) {
                                   if (event is! KeyDownEvent &&
                                       event is! KeyRepeatEvent) {

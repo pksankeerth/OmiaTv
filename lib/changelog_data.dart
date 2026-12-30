@@ -13,6 +13,16 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.109',
+      title: 'IPTV VOD Filters, Mutually Exclusive Skip Buttons & Universal Back/Left Nav',
+      changes: [
+        'Fixed IPTV VOD virtual/parent group buckets (All Hindi, All English, etc.), Adult (18+) certification matching, and Language/Year/Rating filters, while separating active filter pill styling from the single #00D4FF D-pad focused pill',
+        'Enforced strictly mutually exclusive Skip Recap -> Skip Intro -> Next Episode player buttons gated on valid start/end timestamps and anchored bottom-right without stealing idle focus',
+        'Standardized universal Back/Left navigation across screens (modal dismissal -> top bar/Back button -> Navigator.maybePop) and preserved navigation stack history',
+        'Updated AGENTS.md with permanent Cache Hygiene and Universal Back/Left Contract rules',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.108',
       title: 'OmiaTV LIVE Filters, Category Modal & D-Pad Focus Fixes',
       changes: [

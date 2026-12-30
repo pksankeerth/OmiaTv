@@ -999,12 +999,6 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
           FloxSubmenuTarget.iptvCatchup => const FloxCatchUpScreen(),
           _ => const FloxMultiviewScreen(sourceLabel: 'OmiaTV LIVE'),
         };
-        if (selectedMenuIndex == 3) {
-          setState(() {
-            selectedMenuIndex = 1;
-            _focusedDrawerIndex = 1;
-          });
-        }
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           Navigator.of(context).push(
