@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.106',
+      title: 'Mobile Top Bar Touch & Overlap Fix, Landscape Rotation Safety',
+      changes: [
+        'Fixed Home top navigation bar touch hit-testing and prevented Welcome greeting overlap on narrow phone screens while keeping the Fire TV layout unchanged',
+        'Hardened responsive clamp and BoxConstraints bounds across Home, Details, Actor modal, Player dialogs, and slanted UI shapes so min <= max is always satisfied in portrait and landscape',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.105',
       title: 'IPTV VOD Header Bar, Language & Rating Filters, Search & Watchlist Polish',
       changes: [

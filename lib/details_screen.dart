@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math show max, min;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -5516,7 +5517,10 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                   width: double.infinity,
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
-                      minHeight: (screenHeight * 0.84).clamp(520.0, 740.0),
+                      minHeight: (screenHeight * 0.84).clamp(
+                        math.min(520.0, math.max(240.0, screenHeight * 0.84)),
+                        740.0,
+                      ),
                     ),
                     child: Stack(
                       children: [

@@ -1,5 +1,7 @@
 # FLOX Development & Multi-Platform Release Rules
 
+ENV: Windows. Always use cmd /c for shell commands so processes terminate cleanly and send EOF.
+
 1. **One-Task Isolation:**
    - Resolve bugs or implement enhancements strictly ONE AT A TIME.
    - Never modify unrelated modules or move to the next task until the current change is tested and confirmed.

@@ -1,3 +1,4 @@
+import 'dart:math' as math show max;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -38,16 +39,18 @@ class FloxSlantedRoundedBorder extends OutlinedBorder {
 
   Path _buildSlantedPath(Rect rect) {
     if (rect.isEmpty) return Path();
-    final dx = (rect.height * 0.5 * slant.abs()).clamp(0.0, rect.width * 0.18);
+    final maxDx = math.max(0.0, rect.width * 0.18);
+    final dx = (rect.height * 0.5 * slant.abs()).clamp(0.0, maxDx);
     final innerRect = Rect.fromLTRB(
       rect.left + dx,
       rect.top,
       rect.right - dx,
       rect.bottom,
     );
+    final maxRadius = math.max(0.0, innerRect.shortestSide * 0.5);
     final rrect = RRect.fromRectAndRadius(
       innerRect,
-      Radius.circular(radius.clamp(0.0, innerRect.shortestSide * 0.5)),
+      Radius.circular(radius.clamp(0.0, maxRadius)),
     );
     final path = Path()..addRRect(rrect);
     if (slant == 0) return path;

@@ -6622,7 +6622,7 @@ class _SubtitlesPickerDialogState extends State<_SubtitlesPickerDialog> {
                 ),
                 content: ConstrainedBox(
                   constraints: const BoxConstraints(
-                    minWidth: 380,
+                    minWidth: 280,
                     maxWidth: 440,
                     maxHeight: 380,
                   ),

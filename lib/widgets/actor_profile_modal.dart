@@ -1,3 +1,5 @@
+import 'dart:math' as math show max, min;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../details_screen.dart'
@@ -45,7 +47,10 @@ class _FloxActorProfileModalState extends State<FloxActorProfileModal> {
           child: Container(
             constraints: BoxConstraints(
               maxWidth: 920,
-              maxHeight: (screenSize.height * 0.86).clamp(420.0, 820.0),
+              maxHeight: (screenSize.height * 0.86).clamp(
+                math.min(420.0, math.max(220.0, screenSize.height * 0.86)),
+                820.0,
+              ),
             ),
             decoration: BoxDecoration(
               color: const Color(0xEB0D1322),

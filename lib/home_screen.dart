@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math show max, min;
 import 'dart:math' show Random;
 import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
 import 'package:flutter/material.dart';
@@ -3476,7 +3477,8 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                 selectedMenuIndex != 3 &&
                 selectedMenuIndex != 4 &&
                 selectedMenuIndex != 6 &&
-                selectedMenuIndex != 7)
+                selectedMenuIndex != 7 &&
+                MediaQuery.sizeOf(context).width >= 600)
               Positioned(
                 top: MediaQuery.viewPaddingOf(context).top + 12,
                 right: 32,
@@ -4001,21 +4003,23 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
 
   Widget _buildHomeTopNavBar(String profileDisplayName) {
     final topSafeInset = MediaQuery.viewPaddingOf(context).top;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(32, topSafeInset + 10, 32, 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: FocusTraversalOrder(
-              order: const NumericFocusOrder(0),
-              child: FocusTraversalGroup(
-                policy: OrderedTraversalPolicy(),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  clipBehavior: Clip.none,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isNarrowPhone = screenWidth < 600;
+
+    final navRow = FocusTraversalOrder(
+      order: const NumericFocusOrder(0),
+      child: FocusTraversalGroup(
+        policy: OrderedTraversalPolicy(),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          clipBehavior: Clip.hardEdge,
+          padding: EdgeInsets.symmetric(
+            horizontal: isNarrowPhone ? 16 : 0,
+            vertical: 4,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
                               FocusTraversalOrder(
                                 order: const NumericFocusOrder(0),
                                 child: FloxSlantedPill(
@@ -4458,8 +4462,33 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                   ),
                 ),
               ),
+            );
+
+    if (isNarrowPhone) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(16, topSafeInset + 8, 16, 2),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: _WelcomeGreeting(name: profileDisplayName),
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: navRow,
+          ),
+        ],
+      );
+    }
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(32, topSafeInset + 6, 32, 2),
+      child: Row(
+        children: [
+          Expanded(child: navRow),
           const SizedBox(width: 12),
           _WelcomeGreeting(name: profileDisplayName),
         ],
@@ -4475,6 +4504,11 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     final topSafeInset = MediaQuery.viewPaddingOf(context).top;
     final profileDisplayName =
         _activeProfile?.name ?? FloxProfileStorage.activeProfileId;
+    final double maxHeroHeight =
+        math.max(240.0, math.min(720.0, screenHeight * 0.85));
+    final double minHeroHeight = math.min(420.0, maxHeroHeight);
+    final double heroHeight =
+        (screenHeight * 0.78).clamp(minHeroHeight, maxHeroHeight);
 
     return CustomScrollView(
       controller: _homeScrollController,
@@ -4485,7 +4519,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
         ),
         SliverToBoxAdapter(
           child: SizedBox(
-            height: (screenHeight * 0.78).clamp(420.0, 720.0),
+            height: heroHeight,
             width: double.infinity,
             child: Stack(
               fit: StackFit.expand,
@@ -6573,6 +6607,7 @@ class _HeroMuteTogglePillState extends State<_HeroMuteTogglePill> {
             return KeyEventResult.ignored;
           },
           child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 110),
@@ -7199,6 +7234,7 @@ class _FloatingPillButtonState extends State<_FloatingPillButton> {
             return KeyEventResult.ignored;
           },
           child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
             child: AnimatedContainer(
               duration: kFloxFocusDuration,
