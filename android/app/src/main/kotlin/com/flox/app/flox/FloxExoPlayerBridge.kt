@@ -30,6 +30,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -415,6 +416,7 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
                     .setTrackSelector(selector)
                     .setLoadControl(loadControl)
                     .build()
+                player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
                 player.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 player.setAudioAttributes(
                     AudioAttributes.Builder()
@@ -483,6 +485,7 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
             .setLoadControl(loadControl)
             .build()
 
+        player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
         player.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
         player.setAudioAttributes(
             AudioAttributes.Builder()

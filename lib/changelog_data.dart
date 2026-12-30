@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.102',
+      title: 'Debounced Seeking & Floating Seek Preview Pill',
+      changes: [
+        'Added a 450 ms seek accumulator and debounce timer for +10s/-10s and D-pad Left/Right scrubbing so rapid taps fire a single seek request instead of stalling playback',
+        'Added a dark-glass floating seek preview pill with #00D4FF cyan border above the seekbar showing target timestamp, accumulated delta, and remaining time, with instant seekbar thumb updates',
+        'Added immediate seek commit on OK/Enter during scrubbing and nearest-keyframe SeekParameters.CLOSEST_SYNC on Media3 ExoPlayer for faster seek recovery',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.101',
       title: 'Fire TV UI & D-Pad Navigation Polish',
       changes: [

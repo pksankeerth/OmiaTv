@@ -238,7 +238,12 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   Timer? _liveRetryTimer;
   Completer<void>? _liveRetryCompleter;
   Timer? _actionBadgeTimer;
+  Timer? _seekDebounceTimer;
   Timer? _sportsVerifyTimer;
+  Duration? _pendingSeekTarget;
+  Duration _pendingSeekDelta = Duration.zero;
+  Duration _lastSeekPreviewTarget = Duration.zero;
+  Duration _lastSeekPreviewDelta = Duration.zero;
   bool _sportsAutoLearnedCurrent = false;
   Set<String> _favoriteLiveIds = <String>{};
   final Map<String, Duration> _subtitleOffsetByKey = <String, Duration>{};
@@ -587,6 +592,8 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     _sportsVerifyTimer = null;
     _actionBadgeTimer?.cancel();
     _actionBadgeTimer = null;
+    _seekDebounceTimer?.cancel();
+    _seekDebounceTimer = null;
     _hybridBannerTimer?.cancel();
     _hybridBannerTimer = null;
     _stopStallWatchdog();
@@ -1085,6 +1092,73 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
         _actionBadgeIcon = null;
       });
     });
+  }
+
+  void _accumulateSeek(Duration step) {
+    if (_isLiveWatchdogTarget) return;
+    final dur = _player.duration.value;
+    final base = _pendingSeekTarget ?? _player.position.value;
+    var nextTarget = base + step;
+    if (nextTarget < Duration.zero) nextTarget = Duration.zero;
+    if (dur > Duration.zero && nextTarget > dur) nextTarget = dur;
+
+    final actualStep = nextTarget - base;
+    final nextDelta = _pendingSeekDelta + actualStep;
+
+    if (!mounted) return;
+    setState(() {
+      _pendingSeekTarget = nextTarget;
+      _pendingSeekDelta = nextDelta;
+      _lastSeekPreviewTarget = nextTarget;
+      _lastSeekPreviewDelta = nextDelta;
+    });
+
+    if (_showOsd) {
+      _scheduleOsdHide();
+      FloxNavShell.instance.pulseBottomHint();
+    }
+
+    _seekDebounceTimer?.cancel();
+    _seekDebounceTimer = Timer(
+      const Duration(milliseconds: 450),
+      _commitPendingSeek,
+    );
+  }
+
+  void _commitPendingSeek() {
+    _seekDebounceTimer?.cancel();
+    _seekDebounceTimer = null;
+    final target = _pendingSeekTarget;
+    if (target == null) return;
+    _lastWatchdogPos = target;
+    _frozenWatchdogTicks = 0;
+    if (mounted) {
+      setState(() {
+        _pendingSeekTarget = null;
+        _pendingSeekDelta = Duration.zero;
+      });
+    } else {
+      _pendingSeekTarget = null;
+      _pendingSeekDelta = Duration.zero;
+    }
+    _player.seekTo(target);
+    if (!_userPaused && !_player.isPlaying.value) {
+      _player.play();
+    }
+  }
+
+  void _cancelPendingSeek() {
+    _seekDebounceTimer?.cancel();
+    _seekDebounceTimer = null;
+    if (_pendingSeekTarget != null && mounted) {
+      setState(() {
+        _pendingSeekTarget = null;
+        _pendingSeekDelta = Duration.zero;
+      });
+    } else {
+      _pendingSeekTarget = null;
+      _pendingSeekDelta = Duration.zero;
+    }
   }
 
   void _togglePlayPause() {
@@ -3871,6 +3945,10 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                   return KeyEventResult.handled;
                 }
                 if (isTvSelectKey(key)) {
+                  if (_pendingSeekTarget != null && !_showOsd) {
+                    _commitPendingSeek();
+                    return KeyEventResult.handled;
+                  }
                   if (!_showOsd) {
                     _togglePlayPause();
                     return KeyEventResult.handled;
@@ -3881,24 +3959,11 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                 }
                 if (!_isLiveMode && !_isLiveWatchdogTarget && !_showOsd) {
                   if (key == LogicalKeyboardKey.arrowRight) {
-                    final dur = _player.duration.value;
-                    var target =
-                        _player.position.value + const Duration(seconds: 10);
-                    if (dur > Duration.zero && target > dur) target = dur;
-                    _lastWatchdogPos = target;
-                    _frozenWatchdogTicks = 0;
-                    _player.seekTo(target);
-                    _showActionBadge('+10s', Icons.forward_10_rounded);
+                    _accumulateSeek(const Duration(seconds: 10));
                     return KeyEventResult.handled;
                   }
                   if (key == LogicalKeyboardKey.arrowLeft) {
-                    var target =
-                        _player.position.value - const Duration(seconds: 10);
-                    if (target < Duration.zero) target = Duration.zero;
-                    _lastWatchdogPos = target;
-                    _frozenWatchdogTicks = 0;
-                    _player.seekTo(target);
-                    _showActionBadge('-10s', Icons.replay_10_rounded);
+                    _accumulateSeek(const Duration(seconds: -10));
                     return KeyEventResult.handled;
                   }
                 }
@@ -4664,6 +4729,125 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                       ),
                     ),
 
+                  // Floating Seek Preview Pill (Netflix/YouTube-style scrubbing feedback)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: _showOsd ? (_showSeekBar ? 160 : 120) : 96,
+                    child: IgnorePointer(
+                      child: AnimatedOpacity(
+                        opacity: _pendingSeekTarget != null ? 1.0 : 0.0,
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOut,
+                        child: Center(
+                          child: ValueListenableBuilder<Duration>(
+                            valueListenable: _player.duration,
+                            builder: (context, dur, _) {
+                              final target = _pendingSeekTarget ??
+                                  _lastSeekPreviewTarget;
+                              final delta = _pendingSeekTarget != null
+                                  ? _pendingSeekDelta
+                                  : _lastSeekPreviewDelta;
+                              final deltaSecs = delta.inSeconds;
+                              final deltaLabel = deltaSecs >= 0
+                                  ? '+${deltaSecs}s'
+                                  : '${deltaSecs}s';
+                              final targetLabel =
+                                  FloxSeekBar.formatDuration(target);
+                              final hasDur = dur > Duration.zero;
+                              final remaining = hasDur && dur > target
+                                  ? dur - target
+                                  : Duration.zero;
+                              return Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xE60B1220),
+                                  borderRadius: BorderRadius.circular(24),
+                                  border: Border.all(
+                                    color: const Color(0xFF00D4FF),
+                                    width: 1.5,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: const Color(0xFF00D4FF)
+                                          .withValues(alpha: 0.28),
+                                      blurRadius: 16,
+                                      spreadRadius: 1,
+                                    ),
+                                  ],
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      deltaSecs >= 0
+                                          ? Icons.fast_forward_rounded
+                                          : Icons.fast_rewind_rounded,
+                                      color: const Color(0xFF00D4FF),
+                                      size: 20,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      targetLabel,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w800,
+                                        fontFeatures: [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF00D4FF)
+                                            .withValues(alpha: 0.18),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        deltaLabel,
+                                        style: const TextStyle(
+                                          color: Color(0xFF00D4FF),
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    if (hasDur) ...[
+                                      const SizedBox(width: 10),
+                                      Text(
+                                        '-${FloxSeekBar.formatDuration(remaining)} left',
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
                   // Centered Paused Pill Badge + Top-Left Back Button when Paused & OSD Hidden
                   if (!_showOsd)
                     ValueListenableBuilder<bool>(
@@ -4928,31 +5112,17 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                   final showVodSeek =
                       !_isLiveMode && !_isLiveWatchdogTarget;
                   void seekBackward() {
-                    if (_isLiveWatchdogTarget) return;
-                    var target = _player.position.value -
-                        const Duration(seconds: 10);
-                    if (target < Duration.zero) target = Duration.zero;
-                    _lastWatchdogPos = target;
-                    _frozenWatchdogTicks = 0;
-                    _player.seekTo(target);
-                    _scheduleOsdHide();
-                    FloxNavShell.instance.pulseBottomHint();
+                    _accumulateSeek(const Duration(seconds: -10));
                   }
 
                   void seekForward() {
-                    if (_isLiveWatchdogTarget) return;
-                    final dur = _player.duration.value;
-                    var target = _player.position.value +
-                        const Duration(seconds: 10);
-                    if (dur > Duration.zero && target > dur) target = dur;
-                    _lastWatchdogPos = target;
-                    _frozenWatchdogTicks = 0;
-                    _player.seekTo(target);
-                    _scheduleOsdHide();
-                    FloxNavShell.instance.pulseBottomHint();
+                    _accumulateSeek(const Duration(seconds: 10));
                   }
 
                   void togglePlay() {
+                    if (_pendingSeekTarget != null) {
+                      _commitPendingSeek();
+                    }
                     if (playing) {
                       _userPaused = true;
                       _stopStallWatchdog();
@@ -5127,7 +5297,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 8),
                             child: FloxSeekBar(
-                              position: pos,
+                              position: _pendingSeekTarget ?? pos,
                               duration: dur,
                               focusNode: _osdSeekBarFocusNode,
                               accentColor: _accentCyan,
@@ -5146,6 +5316,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                                 }
                               },
                               onSeekCommit: (target) {
+                                _cancelPendingSeek();
                                 _lastWatchdogPos = target;
                                 _frozenWatchdogTicks = 0;
                                 _player.seekTo(target);
@@ -5246,27 +5417,10 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                         },
                         onPrevChannel: () => _zapChannel(-1),
                         onNextChannel: () => _zapChannel(1),
-                        onSeekBackward: () {
-                          if (_isLiveWatchdogTarget) return;
-                          var target = _player.position.value -
-                              const Duration(seconds: 10);
-                          if (target < Duration.zero) target = Duration.zero;
-                          _lastWatchdogPos = target;
-                          _frozenWatchdogTicks = 0;
-                          _player.seekTo(target);
-                          _scheduleOsdHide();
-                        },
-                        onSeekForward: () {
-                          if (_isLiveWatchdogTarget) return;
-                          final dur = _player.duration.value;
-                          var target = _player.position.value +
-                              const Duration(seconds: 10);
-                          if (dur > Duration.zero && target > dur) target = dur;
-                          _lastWatchdogPos = target;
-                          _frozenWatchdogTicks = 0;
-                          _player.seekTo(target);
-                          _scheduleOsdHide();
-                        },
+                        onSeekBackward: () =>
+                            _accumulateSeek(const Duration(seconds: -10)),
+                        onSeekForward: () =>
+                            _accumulateSeek(const Duration(seconds: 10)),
                         onPrevEpisode: _playPrevInQueue,
                         onNextEpisode: _playNextInQueue,
                         onToggleMute: _toggleMute,
