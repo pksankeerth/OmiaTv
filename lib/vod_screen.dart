@@ -231,6 +231,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   int _focusedCarouselCol = 0;
   bool _focusedCarouselViewAll = false;
   bool _isEditingSearch = false;
+  bool _isPopping = false;
   double _gridViewportWidth = 0.0;
   int _loadSeq = 0;
 
@@ -948,11 +949,13 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
 
   @override
   void dispose() {
+    _isPopping = true;
     _stopInlineTrailer(notify: false);
     ParentalControlService.instance.isAdultUnlockedNotifier
         .removeListener(_onParentalChanged);
     _rootFocus.removeListener(_onRootFocusChanged);
     _searchFocusNode.removeListener(_onSearchFocusChanged);
+    _gridScroll.removeListener(_onGridScroll);
     _sidebarScroll.dispose();
     _gridScroll.dispose();
     _carouselVerticalScroll.dispose();
@@ -991,6 +994,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   }
 
   void _onGridScroll() {
+    if (!mounted || _isPopping || !_gridScroll.hasClients) return;
     if (_loadingMore || _items.length >= _totalCount) return;
     if (_gridScroll.position.pixels >=
         _gridScroll.position.maxScrollExtent - 320) {
@@ -2041,11 +2045,18 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   }
 
   void _returnToPreviousScreen([String? result]) {
+    if (!mounted || _isPopping) return;
     if (widget.onBack != null) {
+      _isPopping = true;
+      _stopInlineTrailer(notify: false);
       widget.onBack!();
-    } else {
-      Navigator.of(context).maybePop(result);
+      return;
     }
+    final nav = Navigator.of(context);
+    if (!nav.canPop()) return;
+    _isPopping = true;
+    _stopInlineTrailer(notify: false);
+    nav.pop(result);
   }
 
   void _resetAllFilters() {
@@ -2391,6 +2402,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   /// Strict `Back` behavior: always returns to the immediate previous row,
   /// panel, or screen with restored focus. Never exits the app.
   void _handleBackAction() {
+    if (!mounted || _isPopping) return;
     if (_isEditingSearch) {
       _exitSearchEditing();
       return;
@@ -2562,6 +2574,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (!mounted || _isPopping) return KeyEventResult.ignored;
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
@@ -2665,7 +2678,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           return KeyEventResult.handled;
         }
         if (isArrowLeft) {
-          if (event is KeyDownEvent) _returnToPreviousScreen();
+          // Universal Back/Left Contract: Left never pops the route.
           return KeyEventResult.handled;
         }
         if (isArrowRight) {
@@ -3034,7 +3047,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
+        if (didPop || _isPopping) return;
         _handleBackAction();
       },
       child: Focus(
@@ -3130,12 +3143,17 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                       _zone == _BrowserZone.header &&
                       _focusedHeaderIndex == i,
                   onTap: () {
+                    if (!mounted || _isPopping) return;
+                    if (i == 0) {
+                      _returnToPreviousScreen();
+                      return;
+                    }
                     setState(() {
                       _zone = _BrowserZone.header;
                       _focusedHeaderIndex = i;
                     });
                     unawaited(_activateHeaderIndex(i));
-                    if (i != 0 && i != 1) _requestRootFocus();
+                    if (i != 1) _requestRootFocus();
                   },
                 ),
                 if (i < headerItems.length - 1) const SizedBox(width: 8),

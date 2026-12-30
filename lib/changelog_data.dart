@@ -13,6 +13,16 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.7.110',
+      title: 'Global Back/Left Navigation & IPTV VOD Back Freeze/Crash Hotfix',
+      changes: [
+        'Fixed infinite recursion freeze/crash on the IPTV VOD Back button by replacing Navigator.maybePop() with guarded Navigator.pop() inside PopScope(canPop: false) and adding _isPopping/mounted/canPop guards',
+        'Removed Left-arrow route/modal dismissal from FloxFilterBoxDialog, IPTV Category modal, and the VOD sidebar so Left strictly moves D-pad focus horizontally',
+        'Restricted Back handling strictly to KeyDownEvent (ignoring KeyRepeatEvent) and added Back debounce/canPop guards in IPTV Live TV, Settings Cloud Sync modal, Services Rail, and parental-blocked Player exit',
+        'Removed the leaked _gridScroll listener in VOD dispose()',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.109',
       title: 'IPTV VOD Filters, Mutually Exclusive Skip Buttons & Universal Back/Left Nav',
       changes: [

@@ -7504,6 +7504,7 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
             return KeyEventResult.ignored;
           }
           if (isTvBackKey(event.logicalKey)) {
+            if (event is! KeyDownEvent) return KeyEventResult.handled;
             if (_hasActiveTextInput ||
                 MediaQuery.viewInsetsOf(context).bottom > 0) {
               _dismissTextInputAndMove(_navNodeForActiveInput());
@@ -7514,8 +7515,8 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
                     ? signInNode
                     : (_isSignUpMode ? createAccountNode : signInNode),
               );
-            } else {
-              Navigator.of(context).maybePop();
+            } else if (mounted && Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
             }
             return KeyEventResult.handled;
           }

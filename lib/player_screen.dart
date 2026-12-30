@@ -489,7 +489,9 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
             ),
           ),
         );
-        Navigator.of(context).maybePop();
+        if (Navigator.of(context).canPop()) {
+          Navigator.of(context).pop();
+        }
       });
       return;
     }

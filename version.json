@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.7.109",
-  "build_number": "242",
-  "buildNumber": 242,
+  "version": "1.7.110",
+  "build_number": "243",
+  "buildNumber": 243,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.109+242/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.7.110+243/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.7.109+242: IPTV VOD filters & Adult (18+) fix, mutually exclusive player skip buttons, universal Back/Left navigation, and AGENTS.md rules."
+  "notes": "v1.7.110+243: Hotfix for global Back/Left KeyDown guard and IPTV VOD Back button infinite recursion freeze/crash."
 }

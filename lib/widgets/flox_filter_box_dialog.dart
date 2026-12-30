@@ -77,10 +77,10 @@ class FloxFilterBoxDialog<T> extends StatelessWidget {
       child: Focus(
         canRequestFocus: false,
         onKeyEvent: (node, event) {
-          if (event is KeyDownEvent &&
-              (isTvBackKey(event.logicalKey) ||
-                  event.logicalKey == LogicalKeyboardKey.arrowLeft)) {
-            Navigator.of(context).pop();
+          if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            }
             return KeyEventResult.handled;
           }
           return KeyEventResult.ignored;

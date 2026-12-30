@@ -2098,7 +2098,7 @@ class _ServiceBrandCard extends StatelessWidget {
                 return KeyEventResult.ignored;
               }
               if (isTvBackKey(event.logicalKey) && onBack != null) {
-                onBack!();
+                if (event is KeyDownEvent) onBack!();
                 return KeyEventResult.handled;
               }
               if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&

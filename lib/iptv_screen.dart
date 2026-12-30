@@ -313,6 +313,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   final Set<String> _hydratedSportsCategoryIds = {};
   bool _isModalOpen = false;
   DateTime? _lastModalClosedAt;
+  DateTime? _lastBackHandledAt;
   List<({String providerName, int count})> _providers = const [];
   List<FloxGroupCount> _groups = const [];
   List<IptvChannelEntry> _channels = const [];
@@ -1405,12 +1406,19 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   }
 
   void _handleBackKey() {
-    if (_isModalOpen) return;
+    if (_isExiting || _isModalOpen) return;
+    final now = DateTime.now();
+    if (_lastBackHandledAt != null &&
+        now.difference(_lastBackHandledAt!) <
+            const Duration(milliseconds: 220)) {
+      return;
+    }
     if (_lastModalClosedAt != null &&
-        DateTime.now().difference(_lastModalClosedAt!) <
+        now.difference(_lastModalClosedAt!) <
             const Duration(milliseconds: 400)) {
       return;
     }
+    _lastBackHandledAt = now;
     if (!_menuButtonFocus.hasFocus && !_homeMenuBackFocus.hasFocus) {
       _focusNodeSafe(_menuButtonFocus);
       return;
@@ -1769,23 +1777,12 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                         },
                 ),
             ];
-            return Focus(
-              canRequestFocus: false,
-              onKeyEvent: (_, event) {
-                if (event is KeyDownEvent &&
-                    event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-                  Navigator.of(dialogCtx).pop();
-                  return KeyEventResult.handled;
-                }
-                return KeyEventResult.ignored;
-              },
-              child: FloxFilterBoxDialog<String>(
-                title: 'Select Category / Group',
-                headerHint: 'OK SELECT • LEFT/BACK CLOSE',
-                currentValue: _selectedGroup,
-                options: options,
-                onSelected: (value) => Navigator.of(dialogCtx).pop(value),
-              ),
+            return FloxFilterBoxDialog<String>(
+              title: 'Select Category / Group',
+              headerHint: 'OK SELECT • BACK CLOSE',
+              currentValue: _selectedGroup,
+              options: options,
+              onSelected: (value) => Navigator.of(dialogCtx).pop(value),
             );
           },
         ),
