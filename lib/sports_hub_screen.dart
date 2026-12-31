@@ -70,12 +70,6 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
     _timeWindows.length,
     (i) => FocusNode(debugLabel: 'sports_time_tab_$i'),
   );
-  final FocusNode _regionPickerFocus =
-      FocusNode(debugLabel: 'sports_region_picker');
-  final FocusNode _verifiedOnlyFocus =
-      FocusNode(debugLabel: 'sports_verified_only');
-  final FocusNode _leaguePickerFocus =
-      FocusNode(debugLabel: 'sports_league_picker');
   final FocusNode _multiviewFocus =
       FocusNode(debugLabel: 'sports_multiview');
   final FocusNode _refreshFocus =
@@ -142,9 +136,6 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
     for (final n in _timeTabFocusNodes) {
       n.dispose();
     }
-    _regionPickerFocus.dispose();
-    _verifiedOnlyFocus.dispose();
-    _leaguePickerFocus.dispose();
     _multiviewFocus.dispose();
     _refreshFocus.dispose();
     _omAiFocus.dispose();
@@ -398,40 +389,6 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
       });
       _safeJumpToTop(_gridScrollController);
       _safeJumpToTop(_railScrollController);
-    }
-  }
-
-  Future<void> _openLeagueModalPicker() async {
-    if (!mounted) return;
-    final chosen = await showFloxFilterBoxDialog<String>(
-      context: context,
-      title: 'Select Sport / League',
-      currentValue: _selectedLeagueKey,
-      options: [
-        FloxFilterBoxOption<String>(
-          value: 'all',
-          label: 'All Sports & Leagues (${_countForLeague('all')})',
-        ),
-        for (final lg in SportsCatalog.leagues)
-          FloxFilterBoxOption<String>(
-            value: lg.key,
-            label: '${lg.label} • ${lg.sport} (${_countForLeague(lg.key)})',
-            subtitle: lg.countries.join(', '),
-          ),
-      ],
-    );
-    if (chosen != null && chosen != _selectedLeagueKey && mounted) {
-      final match = SportsCatalog.byKey(chosen);
-      setState(() {
-        _selectedLeagueKey = chosen;
-        if (match != null &&
-            _selectedCountry != 'ALL' &&
-            !match.countries.contains(_selectedCountry)) {
-          _selectedCountry = 'ALL';
-        }
-        _recomputeFilterCache();
-      });
-      _safeJumpToTop(_gridScrollController);
     }
   }
 

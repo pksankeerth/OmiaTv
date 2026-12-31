@@ -33,7 +33,6 @@ class _FloxCatchUpScreenState extends State<FloxCatchUpScreen> {
   static const Color _accentCyan = Color(0xFF00E5FF);
 
   final FocusNode _backFocus = FocusNode(debugLabel: 'catchup_back_btn');
-  final FocusNode _searchFocus = FocusNode(debugLabel: 'catchup_search');
   final FocusNode _reloadFocus = FocusNode(debugLabel: 'catchup_reload');
   final FocusNode _omAiFocus = FocusNode(debugLabel: 'catchup_om_ai');
   final FocusNode _avatarFocus = FocusNode(debugLabel: 'catchup_avatar');
@@ -72,7 +71,6 @@ class _FloxCatchUpScreenState extends State<FloxCatchUpScreen> {
     FloxIptvDatabase.instance.revision.removeListener(_onDbRevision);
     FloxExtendedSettingsStore.revision.removeListener(_onSportsPrefsChanged);
     _backFocus.dispose();
-    _searchFocus.dispose();
     _reloadFocus.dispose();
     _omAiFocus.dispose();
     _avatarFocus.dispose();

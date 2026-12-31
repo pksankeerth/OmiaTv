@@ -351,10 +351,6 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       FocusNode(debugLabel: 'flox_live_providers_chip');
   final FocusNode _allChannelsChipFocus =
       FocusNode(debugLabel: 'flox_live_all_channels_chip');
-  final FocusNode _favoritesChipFocus =
-      FocusNode(debugLabel: 'flox_live_favorites_chip');
-  final FocusNode _verifiedChipFocus =
-      FocusNode(debugLabel: 'flox_live_verified_chip');
   final FocusNode _categoryChipFocus =
       FocusNode(debugLabel: 'flox_live_category_chip');
   final FocusNode _syncFocusNode = FocusNode(debugLabel: 'flox_live_sync');
@@ -511,8 +507,6 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     _channelRowFocusNodes.clear();
     _providersChipFocus.dispose();
     _allChannelsChipFocus.dispose();
-    _favoritesChipFocus.dispose();
-    _verifiedChipFocus.dispose();
     _categoryChipFocus.dispose();
     _syncFocusNode.dispose();
     _multiviewFocusNode.dispose();

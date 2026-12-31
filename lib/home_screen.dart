@@ -41,7 +41,6 @@ import 'tv_focus.dart';
 import 'vod_screen.dart';
 import 'watchlist_screen.dart';
 import 'widgets/flox_catchup_screen.dart';
-import 'widgets/flox_filter_box_dialog.dart';
 import 'widgets/flox_ott_hub_screen.dart';
 import 'widgets/flox_quick_filter_chips.dart';
 import 'widgets/flox_poster_action_menu.dart';
@@ -272,7 +271,6 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
 
   late final List<FocusNode> _drawerItemNodes;
   final FocusNode _drawerProfileNode = FocusNode(debugLabel: 'drawer_profile');
-  final FocusNode _navSearchPillNode = FocusNode(debugLabel: 'nav_search_pill');
   final FocusNode _navHomePillNode = FocusNode(debugLabel: 'nav_home_pill');
   final FocusNode _navLiveTvPillNode = FocusNode(debugLabel: 'nav_livetv_pill');
   final FocusNode _navVodPillNode = FocusNode(debugLabel: 'nav_vod_pill');
@@ -287,12 +285,6 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   bool _showExitToast = false;
   final FocusNode _homeReorderPillNode =
       FocusNode(debugLabel: 'home_reorder_pill');
-  final FocusNode _homeCategoryPillNode =
-      FocusNode(debugLabel: 'home_category_pill');
-  final FocusNode _homeRatingsPillNode =
-      FocusNode(debugLabel: 'home_ratings_pill');
-  final FocusNode _homeFontSizePillNode =
-      FocusNode(debugLabel: 'home_font_size_pill');
   final FocusNode _homeChangelogPillNode =
       FocusNode(debugLabel: 'home_changelog_pill');
   final FocusNode _homeOmAiPillNode =
@@ -756,7 +748,6 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     _inlineTrailerNotifier.dispose();
     _homeScrollController.dispose();
     _drawerProfileNode.dispose();
-    _navSearchPillNode.dispose();
     _navHomePillNode.dispose();
     _navLiveTvPillNode.dispose();
     _navVodPillNode.dispose();
@@ -765,9 +756,6 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     _navWatchlistPillNode.dispose();
     _homeSettingsPillNode.dispose();
     _homeReorderPillNode.dispose();
-    _homeCategoryPillNode.dispose();
-    _homeRatingsPillNode.dispose();
-    _homeFontSizePillNode.dispose();
     _homeChangelogPillNode.dispose();
     _homeOmAiPillNode.dispose();
     _homeProfileAvatarNode.dispose();
@@ -2896,30 +2884,6 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
       _rawPopularSoap = results[0];
       _rawPopularShows = results[1];
       _applyFilteredCatalogsToState();
-    });
-  }
-
-  Future<void> _openHomeCategoryDialog() async {
-    final chosen = await showFloxFilterBoxDialog<FloxMediaCategory>(
-      context: context,
-      title: 'Category',
-      currentValue: _homeCategory,
-      returnFocusNode: _homeCategoryPillNode,
-      options: [
-        for (final cat in FloxMediaCategory.values)
-          FloxFilterBoxOption<FloxMediaCategory>(
-            value: cat,
-            label: cat.label,
-          ),
-      ],
-    );
-    if (!mounted) return;
-    if (chosen != null && chosen != _homeCategory) {
-      setState(() => _homeCategory = chosen);
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || isMenuOpen || selectedMenuIndex != 1) return;
-      _focusTopBarNode(_homeCategoryPillNode);
     });
   }
 
