@@ -250,32 +250,30 @@ class BackupPortalService extends ChangeNotifier {
     final json = await buildBackupJson(activePreset);
     final bytes = Uint8List.fromList(utf8.encode(json));
     final ts = DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first;
-    final outPath = await FilePicker.platform.saveFile(
+    final outUri = await FilePicker.saveFile(
       dialogTitle: 'Save OmiaTV Backup',
       fileName: 'omiatv-backup-$ts.json',
       bytes: bytes,
-      type: FileType.custom,
-      allowedExtensions: const ['json'],
+      mimeType: 'application/json',
     );
-    if (outPath == null) {
+    if (outUri == null) {
       return 'Save cancelled.';
     }
-    lastSavedInfo = 'Saved backup: $outPath';
+    lastSavedInfo = 'Saved backup: $outUri';
     notifyListeners();
     return lastSavedInfo;
   }
 
   Future<String?> pickAndReadBackupFile() async {
-    final picked = await FilePicker.platform.pickFiles(
+    final file = await FilePicker.pickFile(
       dialogTitle: 'Choose OmiaTV Backup JSON',
       type: FileType.custom,
       allowedExtensions: const ['json'],
-      withData: true,
     );
-    if (picked == null || picked.files.isEmpty) return null;
-    final file = picked.files.first;
-    if (file.bytes != null) {
-      return utf8.decode(file.bytes!, allowMalformed: true);
+    if (file == null) return null;
+    final bytes = await file.readAsBytes();
+    if (bytes.isNotEmpty) {
+      return utf8.decode(bytes, allowMalformed: true);
     }
     return null;
   }
