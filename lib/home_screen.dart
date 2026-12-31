@@ -31,6 +31,7 @@ import 'services/flox_nav_shell.dart';
 import 'services/home_layout_store.dart';
 import 'services/media_taxonomy.dart';
 import 'services/om_ai_profile_memory.dart';
+import 'services/om_ai_voice_service.dart';
 import 'services/parental_control_service.dart';
 import 'services/trailer_service.dart';
 import 'services/update_service.dart';
@@ -41,6 +42,7 @@ import 'tv_focus.dart';
 import 'vod_screen.dart';
 import 'watchlist_screen.dart';
 import 'widgets/flox_catchup_screen.dart';
+import 'widgets/flox_filter_box_dialog.dart';
 import 'widgets/flox_ott_hub_screen.dart';
 import 'widgets/flox_quick_filter_chips.dart';
 import 'widgets/flox_poster_action_menu.dart';
@@ -271,6 +273,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
 
   late final List<FocusNode> _drawerItemNodes;
   final FocusNode _drawerProfileNode = FocusNode(debugLabel: 'drawer_profile');
+  final FocusNode _navSearchPillNode = FocusNode(debugLabel: 'nav_search_pill');
   final FocusNode _navHomePillNode = FocusNode(debugLabel: 'nav_home_pill');
   final FocusNode _navLiveTvPillNode = FocusNode(debugLabel: 'nav_livetv_pill');
   final FocusNode _navVodPillNode = FocusNode(debugLabel: 'nav_vod_pill');
@@ -285,6 +288,12 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   bool _showExitToast = false;
   final FocusNode _homeReorderPillNode =
       FocusNode(debugLabel: 'home_reorder_pill');
+  final FocusNode _homeCategoryPillNode =
+      FocusNode(debugLabel: 'home_category_pill');
+  final FocusNode _homeRatingsPillNode =
+      FocusNode(debugLabel: 'home_ratings_pill');
+  final FocusNode _homeFontSizePillNode =
+      FocusNode(debugLabel: 'home_font_size_pill');
   final FocusNode _homeChangelogPillNode =
       FocusNode(debugLabel: 'home_changelog_pill');
   final FocusNode _homeOmAiPillNode =
@@ -422,6 +431,10 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
       if (pendingWelcome != null) {
         setState(() => _welcomeBubbleName = pendingWelcome);
       }
+      final greetName = pendingWelcome ??
+          FloxProfileStorage.activeProfileNotifier.value?.name ??
+          '';
+      unawaited(OmAiVoiceService.instance.speakHomeWelcomeIfNeeded(greetName));
       unawaited(UpdateService.instance.checkForUpdate());
     });
     _initProfileAndCatalogs();
@@ -748,6 +761,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     _inlineTrailerNotifier.dispose();
     _homeScrollController.dispose();
     _drawerProfileNode.dispose();
+    _navSearchPillNode.dispose();
     _navHomePillNode.dispose();
     _navLiveTvPillNode.dispose();
     _navVodPillNode.dispose();
@@ -756,6 +770,9 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     _navWatchlistPillNode.dispose();
     _homeSettingsPillNode.dispose();
     _homeReorderPillNode.dispose();
+    _homeCategoryPillNode.dispose();
+    _homeRatingsPillNode.dispose();
+    _homeFontSizePillNode.dispose();
     _homeChangelogPillNode.dispose();
     _homeOmAiPillNode.dispose();
     _homeProfileAvatarNode.dispose();
@@ -2887,6 +2904,30 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     });
   }
 
+  Future<void> _openHomeCategoryDialog() async {
+    final chosen = await showFloxFilterBoxDialog<FloxMediaCategory>(
+      context: context,
+      title: 'Category',
+      currentValue: _homeCategory,
+      returnFocusNode: _homeCategoryPillNode,
+      options: [
+        for (final cat in FloxMediaCategory.values)
+          FloxFilterBoxOption<FloxMediaCategory>(
+            value: cat,
+            label: cat.label,
+          ),
+      ],
+    );
+    if (!mounted) return;
+    if (chosen != null && chosen != _homeCategory) {
+      setState(() => _homeCategory = chosen);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || isMenuOpen || selectedMenuIndex != 1) return;
+      _focusTopBarNode(_homeCategoryPillNode);
+    });
+  }
+
   Future<List<_CinemetaItem>> fetchCinemetaList(
     Uri uri, {
     required String mediaType,
@@ -4037,7 +4078,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
             height: 36,
             onTap: _openHomeOmAiOverlay,
             onMoveLeft: () => _focusTopBarNode(
-              kIsWeb ? _homeChangelogPillNode : _homeReorderPillNode,
+              kIsWeb ? _homeChangelogPillNode : _homeFontSizePillNode,
             ),
             onMoveRight: () => _focusTopBarNode(_homeProfileAvatarNode),
             onMoveDown: _moveDownFromTopNav,
@@ -4074,6 +4115,36 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                               FocusTraversalOrder(
                                 order: const NumericFocusOrder(0),
                                 child: FloxSlantedPill(
+                                  focusNode: _navSearchPillNode,
+                                  icon: Icons.search_rounded,
+                                  isSelected: false,
+                                  fontSize: 13.5,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 8),
+                                  onTap: _openSearchScreen,
+                                  onKeyEvent: (_, event) {
+                                    if (event is! KeyDownEvent &&
+                                        event is! KeyRepeatEvent) {
+                                      return KeyEventResult.ignored;
+                                    }
+                                    if (event.logicalKey ==
+                                        LogicalKeyboardKey.arrowRight) {
+                                      _focusTopBarNode(_navHomePillNode);
+                                      return KeyEventResult.handled;
+                                    }
+                                    if (event.logicalKey ==
+                                        LogicalKeyboardKey.arrowDown) {
+                                      _moveDownFromTopNav();
+                                      return KeyEventResult.handled;
+                                    }
+                                    return KeyEventResult.ignored;
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              FocusTraversalOrder(
+                                order: const NumericFocusOrder(1),
+                                child: FloxSlantedPill(
                                   focusNode: _navHomePillNode,
                                   autofocus: true,
                                   label: 'HOME',
@@ -4087,6 +4158,11 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                                     if (event is! KeyDownEvent &&
                                         event is! KeyRepeatEvent) {
                                       return KeyEventResult.ignored;
+                                    }
+                                    if (event.logicalKey ==
+                                        LogicalKeyboardKey.arrowLeft) {
+                                      _focusTopBarNode(_navSearchPillNode);
+                                      return KeyEventResult.handled;
                                     }
                                     if (event.logicalKey ==
                                         LogicalKeyboardKey.arrowRight) {
@@ -4335,6 +4411,58 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                                   onTap: _openReorderHomeRowsDialog,
                                   onMoveLeft: () =>
                                       _focusTopBarNode(_homeSettingsPillNode),
+                                  onMoveRight: () =>
+                                      _focusTopBarNode(_homeCategoryPillNode),
+                                  onMoveDown: _moveDownFromTopNav,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              FocusTraversalOrder(
+                                order: const NumericFocusOrder(9),
+                                child: _FloatingPillButton(
+                                  focusNode: _homeCategoryPillNode,
+                                  icon: Icons.filter_list_rounded,
+                                  tooltip: _homeCategory.label,
+                                  trailingIcon:
+                                      Icons.keyboard_arrow_down_rounded,
+                                  alwaysShowLabel: true,
+                                  isHighlighted:
+                                      _homeCategory != FloxMediaCategory.all,
+                                  onTap: _openHomeCategoryDialog,
+                                  onMoveLeft: () =>
+                                      _focusTopBarNode(_homeReorderPillNode),
+                                  onMoveRight: () =>
+                                      _focusTopBarNode(_homeRatingsPillNode),
+                                  onMoveDown: _moveDownFromTopNav,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              FocusTraversalOrder(
+                                order: const NumericFocusOrder(10),
+                                child: FloxRatingsFilterChip(
+                                  focusNode: _homeRatingsPillNode,
+                                  height: 36,
+                                  labelOverride: 'Ratings',
+                                  onMoveLeft: () =>
+                                      _focusTopBarNode(_homeCategoryPillNode),
+                                  onMoveRight: () =>
+                                      _focusTopBarNode(_homeFontSizePillNode),
+                                  onMoveDown: _moveDownFromTopNav,
+                                  onChanged: () {
+                                    if (mounted) {
+                                      setState(_applyFilteredCatalogsToState);
+                                    }
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              FocusTraversalOrder(
+                                order: const NumericFocusOrder(11),
+                                child: FloxFontSizeFilterChip(
+                                  focusNode: _homeFontSizePillNode,
+                                  height: 36,
+                                  onMoveLeft: () =>
+                                      _focusTopBarNode(_homeRatingsPillNode),
                                   onMoveRight: () => _focusTopBarNode(
                                     kIsWeb
                                         ? _homeChangelogPillNode
@@ -4346,7 +4474,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                               if (kIsWeb) ...[
                                 const SizedBox(width: 12),
                                 FocusTraversalOrder(
-                                  order: const NumericFocusOrder(9),
+                                  order: const NumericFocusOrder(12),
                                   child: ValueListenableBuilder<
                                       FloxAppVersionInfo>(
                                     valueListenable: FloxVersionService
@@ -4363,7 +4491,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                                             event.logicalKey ==
                                                 LogicalKeyboardKey.arrowLeft) {
                                           _focusTopBarNode(
-                                              _homeReorderPillNode);
+                                              _homeFontSizePillNode);
                                           return KeyEventResult.handled;
                                         }
                                         if (event is KeyDownEvent &&

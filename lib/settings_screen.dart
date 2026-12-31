@@ -22,6 +22,7 @@ import 'profile_storage.dart';
 import 'services/firebase_vault_service.dart';
 import 'services/flox_nav_shell.dart';
 import 'services/om_ai_profile_memory.dart';
+import 'services/om_ai_voice_service.dart';
 import 'services/parental_control_service.dart';
 import 'services/settings_store.dart';
 import 'services/stalker_portal_client.dart';
@@ -4335,6 +4336,40 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                       ),
                     );
                   },
+                ),
+                const SizedBox(height: 10),
+                ValueListenableBuilder<bool>(
+                  valueListenable:
+                      OmAiVoiceService.instance.spokenGreetingEnabled,
+                  builder: (_, enabled, _) => SwitchListTile(
+                    tileColor: const Color(0xFF111520),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: const BorderSide(color: Colors.white12),
+                    ),
+                    title: const Text(
+                      'OM AI Spoken Welcome Greeting',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: FloxTypography.bodyTitleSize,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    subtitle: const Text(
+                      'Speak a brief welcome & voice prompt on Home startup',
+                      style: TextStyle(
+                        color: Colors.white54,
+                        fontSize: FloxTypography.subtitleSize,
+                      ),
+                    ),
+                    value: enabled,
+                    activeThumbColor: _tvAccent,
+                    onChanged: (v) {
+                      unawaited(
+                        OmAiVoiceService.instance.setSpokenGreetingEnabled(v),
+                      );
+                    },
+                  ),
                 ),
                 const SizedBox(height: 16),
                 const Text(

@@ -1,25 +1,132 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'settings_store.dart';
 
-/// Cross-platform voice recognition controller for OM AI powered by
-/// `speech_to_text`. Handles devices without microphones or speech services
-/// gracefully without throwing.
+/// Cross-platform voice recognition (STT) + spoken voice output (TTS)
+/// controller for OM AI powered by `speech_to_text` and `flutter_tts`.
+/// Supports the full Listen -> Think -> Speak -> Act loop and handles devices
+/// without microphones or TTS engines gracefully without throwing.
 class OmAiVoiceService {
   OmAiVoiceService._();
   static final OmAiVoiceService instance = OmAiVoiceService._();
 
+  static const String _greetingPrefKey = 'om_ai_spoken_greeting_v1';
+
   final stt.SpeechToText _speech = stt.SpeechToText();
+  final FlutterTts _tts = FlutterTts();
 
   final ValueNotifier<bool> isListening = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> isSpeaking = ValueNotifier<bool>(false);
   final ValueNotifier<double> soundLevel = ValueNotifier<double>(0.0);
   final ValueNotifier<String> liveTranscript = ValueNotifier<String>('');
   final ValueNotifier<String> statusMessage = ValueNotifier<String>('');
+  final ValueNotifier<bool> spokenGreetingEnabled = ValueNotifier<bool>(true);
 
   bool _initialized = false;
   bool _available = false;
+  bool _ttsInitialized = false;
+  bool _greetingLoaded = false;
+  bool _homeGreetingSpokenThisSession = false;
 
   bool get isAvailable => _available;
+
+  Future<void> loadPreferences() async {
+    if (_greetingLoaded) return;
+    _greetingLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final enabled = prefs.getBool(_greetingPrefKey) ?? true;
+      spokenGreetingEnabled.value = enabled;
+      FloxSettingsStore.omAiSpokenGreeting = enabled;
+    } catch (_) {}
+  }
+
+  Future<void> setSpokenGreetingEnabled(bool enabled) async {
+    spokenGreetingEnabled.value = enabled;
+    FloxSettingsStore.omAiSpokenGreeting = enabled;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_greetingPrefKey, enabled);
+    } catch (_) {}
+    if (!enabled) {
+      await stopSpeaking();
+    }
+  }
+
+  Future<void> ensureTtsInitialized() async {
+    if (_ttsInitialized) return;
+    _ttsInitialized = true;
+    await loadPreferences();
+    try {
+      _tts.setStartHandler(() {
+        isSpeaking.value = true;
+      });
+      _tts.setCompletionHandler(() {
+        isSpeaking.value = false;
+      });
+      _tts.setCancelHandler(() {
+        isSpeaking.value = false;
+      });
+      _tts.setErrorHandler((dynamic msg) {
+        isSpeaking.value = false;
+        debugPrint('OmAiVoiceService TTS warning: $msg');
+      });
+      await _tts.setLanguage('en-US');
+      await _tts.setSpeechRate(0.52);
+      await _tts.setVolume(1.0);
+      await _tts.setPitch(1.0);
+      await _tts.awaitSpeakCompletion(true);
+    } catch (e) {
+      debugPrint('OmAiVoiceService TTS init warning: $e');
+    }
+  }
+
+  Future<void> speak(String text, {bool interrupt = true}) async {
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+    await ensureTtsInitialized();
+    if (isListening.value) {
+      await stopListening();
+    }
+    if (interrupt) {
+      try {
+        await _tts.stop();
+      } catch (_) {}
+    }
+    try {
+      isSpeaking.value = true;
+      await _tts.speak(clean);
+    } catch (e) {
+      isSpeaking.value = false;
+      debugPrint('OmAiVoiceService speak warning: $e');
+    } finally {
+      isSpeaking.value = false;
+    }
+  }
+
+  Future<void> stopSpeaking() async {
+    isSpeaking.value = false;
+    try {
+      await _tts.stop();
+    } catch (_) {}
+  }
+
+  /// Plays a brief, interactive spoken welcome greeting on the Home Screen
+  /// once per session when the Settings toggle is enabled.
+  Future<void> speakHomeWelcomeIfNeeded(String profileName) async {
+    await loadPreferences();
+    if (!spokenGreetingEnabled.value || _homeGreetingSpokenThisSession) {
+      return;
+    }
+    _homeGreetingSpokenThisSession = true;
+    final cleanName = profileName.trim().isEmpty ? 'there' : profileName.trim();
+    await speak(
+      'Welcome back, $cleanName. Ask Om AI anytime to search, switch channels, or manage sources.',
+    );
+  }
 
   Future<bool> ensureInitialized() async {
     if (_initialized) return _available;
@@ -62,6 +169,9 @@ class OmAiVoiceService {
   Future<void> startListening({
     required ValueChanged<String> onFinalTranscript,
   }) async {
+    if (isSpeaking.value) {
+      await stopSpeaking();
+    }
     final ok = await ensureInitialized();
     if (!ok) return;
 

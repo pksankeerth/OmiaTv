@@ -120,6 +120,8 @@ class FloxSearchScreen extends StatefulWidget {
   final List<int>? initialProviderIds;
   final String? initialProviderRegion;
   final String? initialGenreId;
+  final String? initialQuery;
+  final FloxSearchBucket? initialBucket;
   final bool embeddedInExplore;
   final FocusNode? externalEntryFocusNode;
   final VoidCallback? onMoveUpToExploreTab;
@@ -130,6 +132,8 @@ class FloxSearchScreen extends StatefulWidget {
     this.initialProviderIds,
     this.initialProviderRegion,
     this.initialGenreId,
+    this.initialQuery,
+    this.initialBucket,
     this.embeddedInExplore = false,
     this.externalEntryFocusNode,
     this.onMoveUpToExploreTab,
@@ -343,6 +347,14 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
       _selectedGenre = FloxGenres.byId(initGenre);
       _hasActiveBrowseMode = !_selectedGenre.isAll;
     }
+    final initQuery = (widget.initialQuery ?? '').trim();
+    if (widget.initialBucket != null) {
+      _activeBucket = widget.initialBucket!;
+    }
+    if (initQuery.isNotEmpty) {
+      _query = initQuery;
+      _searchController.text = initQuery;
+    }
     FloxTvBackCoordinator.register(_handleSearchBack);
     FloxNavShell.instance.registerTopLevelFocusAnchor(
       isAtFirstItem: () =>
@@ -363,7 +375,9 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
       // Defer all network catalog discovery and optional initial filter fetch
       // until after the first frame so D-pad input stays immediately responsive.
       unawaited(_discoverSearchableStremioCatalogs());
-      if (_hasActiveBrowseMode) {
+      if (_query.trim().isNotEmpty) {
+        _triggerFederatedSearch(_query.trim());
+      } else if (_hasActiveBrowseMode) {
         _triggerDiscoverBrowse();
       }
     });

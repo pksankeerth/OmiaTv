@@ -324,6 +324,7 @@ class FloxSettingsStore {
   // Metadata & Rich Details state
   static String tmdbApiKey = '';
   static String geminiApiKey = '';
+  static bool omAiSpokenGreeting = true;
   static String metadataProvider = 'Cinemeta + TMDB Enriched';
   static String watchRegion = 'IN';
   static bool fetchClearLogos = true;

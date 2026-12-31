@@ -9,6 +9,7 @@ import '../services/flox_nav_shell.dart';
 import '../services/om_ai_profile_memory.dart';
 import '../settings_theme_store.dart';
 import '../tv_focus.dart';
+import 'flox_search_bar.dart';
 import 'om_ai_orb_button.dart';
 import 'om_ai_overlay.dart';
 
@@ -31,8 +32,20 @@ class _FloxCatchUpScreenState extends State<FloxCatchUpScreen> {
   static const Color _bgDark = Color(0xFF090D16);
   static const Color _panelDark = Color(0xFF101622);
   static const Color _accentCyan = Color(0xFF00E5FF);
+  static const Color _accentPink = Color(0xFFFF4D8D);
+
+  static const List<String> _countries = [
+    'All',
+    'US',
+    'UK',
+    'IN',
+    'CA',
+    'AU',
+    'Global',
+  ];
 
   final FocusNode _backFocus = FocusNode(debugLabel: 'catchup_back_btn');
+  final FocusNode _searchFocus = FocusNode(debugLabel: 'catchup_search');
   final FocusNode _reloadFocus = FocusNode(debugLabel: 'catchup_reload');
   final FocusNode _omAiFocus = FocusNode(debugLabel: 'catchup_om_ai');
   final FocusNode _avatarFocus = FocusNode(debugLabel: 'catchup_avatar');
@@ -71,6 +84,7 @@ class _FloxCatchUpScreenState extends State<FloxCatchUpScreen> {
     FloxIptvDatabase.instance.revision.removeListener(_onDbRevision);
     FloxExtendedSettingsStore.revision.removeListener(_onSportsPrefsChanged);
     _backFocus.dispose();
+    _searchFocus.dispose();
     _reloadFocus.dispose();
     _omAiFocus.dispose();
     _avatarFocus.dispose();
@@ -138,6 +152,7 @@ class _FloxCatchUpScreenState extends State<FloxCatchUpScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final sportOptions = _enabledSports;
     final hasFilters = _query.isNotEmpty ||
         _selectedCountry != 'All' ||
         _selectedSport != 'All';
@@ -209,6 +224,27 @@ class _FloxCatchUpScreenState extends State<FloxCatchUpScreen> {
                               ),
                             ),
                           ),
+                          FloxSearchBar(
+                            width: 220,
+                            height: 36,
+                            controller: _searchCtrl,
+                            focusNode: _searchFocus,
+                            hintText: 'Filter catch-up channels…',
+                            accentColor: _accentCyan,
+                            onChanged: (v) {
+                              _query = v.trim();
+                              unawaited(_loadCatchup());
+                            },
+                            onSubmitted: (v) {
+                              _query = v.trim();
+                              unawaited(_loadCatchup());
+                            },
+                            onClear: () {
+                              _query = '';
+                              unawaited(_loadCatchup());
+                            },
+                          ),
+                          const SizedBox(width: 8),
                           FloxTvFocusable(
                             focusNode: _reloadFocus,
                             borderRadius: BorderRadius.circular(10),
@@ -280,6 +316,48 @@ class _FloxCatchUpScreenState extends State<FloxCatchUpScreen> {
                             size: 36,
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 10),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final country in _countries) ...[
+                              _CatchupFilterChip(
+                                label: country,
+                                selected: _selectedCountry == country,
+                                accent: _accentCyan,
+                                onTap: () {
+                                  if (_selectedCountry == country) return;
+                                  setState(() => _selectedCountry = country);
+                                  unawaited(_loadCatchup());
+                                },
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final sport in sportOptions) ...[
+                              _CatchupFilterChip(
+                                label: sport,
+                                selected: _selectedSport == sport,
+                                accent: _accentPink,
+                                onTap: () {
+                                  if (_selectedSport == sport) return;
+                                  setState(() => _selectedSport = sport);
+                                  unawaited(_loadCatchup());
+                                },
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -478,6 +556,44 @@ class _FloxCatchUpScreenState extends State<FloxCatchUpScreen> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CatchupFilterChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final Color accent;
+  final VoidCallback onTap;
+
+  const _CatchupFilterChip({
+    required this.label,
+    required this.selected,
+    required this.accent,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return FloxTvFocusable(
+      borderRadius: BorderRadius.circular(18),
+      idleFillColor: selected
+          ? accent.withValues(alpha: 0.2)
+          : const Color(0xFF141B29),
+      focusFillColor: accent.withValues(alpha: 0.3),
+      idleBorderColor:
+          selected ? accent : Colors.white.withValues(alpha: 0.14),
+      focusBorderColor: Colors.white,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      onTap: onTap,
+      child: Text(
+        label,
+        style: TextStyle(
+          color: selected ? Colors.white : Colors.white70,
+          fontSize: 12,
+          fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
         ),
       ),
     );

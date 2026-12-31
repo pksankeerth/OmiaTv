@@ -15,6 +15,7 @@ import 'services/om_ai_profile_memory.dart';
 import 'services/parental_control_service.dart';
 import 'services/trailer_service.dart';
 import 'settings_screen.dart';
+import 'settings_theme_store.dart';
 import 'tv_focus.dart';
 import 'vod_details_screen.dart';
 import 'widgets/flox_poster_artwork.dart';
@@ -3316,39 +3317,196 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     );
   }
 
-  Widget _buildMainContent() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-          decoration: BoxDecoration(
-            color: const Color(0xFF0A1120),
-            border: Border(
-              bottom: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+  /// Top VOD header bar consolidating Back, Search, All, Recent, Favorites,
+  /// Refresh, Language dropdown, and Rating dropdown as compact #00D4FF pills.
+  Widget _buildVodHeaderBar() {
+    final headerItems = <({IconData icon, String label, bool active, bool isDropdown})>[
+      (icon: Icons.arrow_back_rounded, label: 'Back', active: false, isDropdown: false),
+      (
+        icon: Icons.search_rounded,
+        label: 'Search',
+        active: _showSearchBar || _searchQuery.isNotEmpty,
+        isDropdown: false,
+      ),
+      (
+        icon: Icons.apps_rounded,
+        label: 'All',
+        active: _filterMode == 'all' && _selectedGroup == 'All',
+        isDropdown: false,
+      ),
+      (
+        icon: Icons.schedule_rounded,
+        label: 'Recent',
+        active: _filterMode == 'recent',
+        isDropdown: false,
+      ),
+      (
+        icon: Icons.star_rounded,
+        label: 'Favorites',
+        active: _filterMode == 'favorites',
+        isDropdown: false,
+      ),
+      (
+        icon: _isRefreshingCategories ? Icons.sync_rounded : Icons.refresh_rounded,
+        label: _isRefreshingCategories ? 'Syncing' : 'Refresh',
+        active: _isRefreshingCategories,
+        isDropdown: false,
+      ),
+      (
+        icon: Icons.translate_rounded,
+        label: 'Language: $_selectedLanguage',
+        active: _selectedLanguage != 'All',
+        isDropdown: true,
+      ),
+      (
+        icon: Icons.star_half_rounded,
+        label: 'Rating: $_selectedRatingFilter',
+        active: _selectedRatingFilter != 'All',
+        isDropdown: true,
+      ),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0A1120),
+        border: Border(
+          bottom: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: ExcludeFocus(
+              excluding: true,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (int i = 0; i < headerItems.length; i++) ...[
+                      _VodFilterChip(
+                        icon: headerItems[i].icon,
+                        label: headerItems[i].isDropdown
+                            ? '${headerItems[i].label} ▾'
+                            : (i == 0 || i == 1 || i == 5
+                                ? ''
+                                : headerItems[i].label),
+                        active: headerItems[i].active,
+                        focused: !_isEditingSearch &&
+                            _zone == _BrowserZone.header &&
+                            _focusedHeaderIndex == i,
+                        onTap: () {
+                          if (!mounted || _isPopping) return;
+                          if (i == 0) {
+                            _returnToPreviousScreen();
+                            return;
+                          }
+                          setState(() {
+                            _zone = _BrowserZone.header;
+                            _focusedHeaderIndex = i;
+                          });
+                          unawaited(_activateHeaderIndex(i));
+                          if (i != 1) _requestRootFocus();
+                        },
+                      ),
+                      if (i < headerItems.length - 1) const SizedBox(width: 8),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ),
+          const SizedBox(width: 10),
+          OmAiOrbPillButton(
+            focusNode: _omAiFocusNode,
+            height: 36,
+            onTap: _openVodOmAiOverlay,
+            onMoveRight: () => _avatarFocusNode.requestFocus(),
+          ),
+          const SizedBox(width: 8),
+          OmAiProfileAvatarButton(
+            focusNode: _avatarFocusNode,
+            size: 36,
+            onMoveLeft: () => _omAiFocusNode.requestFocus(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTopBar() {
+    final sortLabel = _sortOptions
+        .firstWhere((s) => s.id == _sortBy, orElse: () => _sortOptions.first)
+        .label;
+    final hasNonDefaultFilter = _sortBy != 'recent' ||
+        _selectedGenre != 'All' ||
+        _selectedYear != 'All' ||
+        _minRating != 0 ||
+        _selectedRatingFilter != 'All' ||
+        _selectedLanguage != 'All' ||
+        _adultOnly ||
+        _selectedGroup != 'All' ||
+        _filterMode != 'all' ||
+        _searchQuery.isNotEmpty;
+
+    final chips = <({String label, bool active, IconData? icon})>[
+      (label: 'Sort: $sortLabel', active: _sortBy != 'recent', icon: Icons.sort),
+      (
+        label: _selectedGenre == 'All' ? 'Genre' : _selectedGenre,
+        active: _selectedGenre != 'All',
+        icon: Icons.category_outlined,
+      ),
+      (
+        label: _selectedYear == 'All' ? 'Year' : _selectedYear,
+        active: _selectedYear != 'All',
+        icon: Icons.calendar_today_outlined,
+      ),
+      (label: 'Reset', active: hasNonDefaultFilter, icon: Icons.restart_alt),
+      (
+        label: FloxRatingsFilterChip.currentLabel(),
+        active: ParentalControlService.instance.effectiveMaxRating.isNotEmpty,
+        icon: FloxRatingsFilterChip.isMatureTierLocked()
+            ? Icons.lock_outline_rounded
+            : Icons.shield_outlined,
+      ),
+      (
+        label: 'Adult (18+)',
+        active: _adultOnly,
+        icon: Icons.explicit_rounded,
+      ),
+      (
+        label: 'Text: ${FloxExtendedSettingsStore.appFontSize}',
+        active: FloxExtendedSettingsStore.appFontSize != 10,
+        icon: Icons.format_size_rounded,
+      ),
+      (
+        label: 'Hidden',
+        active: _filterMode == 'hidden',
+        icon: Icons.visibility_off_outlined,
+      ),
+      if (_hasBackToRowsChip)
+        (label: 'Back to Rows', active: true, icon: Icons.view_carousel_outlined),
+    ];
+
+    return ExcludeFocus(
+      excluding: true,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+        decoration: BoxDecoration(
+          color: const Color(0xFF0A1120),
+          border: Border(
+            bottom: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+          ),
+        ),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              _VodFilterChip(
-                icon: Icons.arrow_back_rounded,
-                label: '',
-                active: false,
-                focused: !_isEditingSearch &&
-                    _zone == _BrowserZone.header &&
-                    _focusedHeaderIndex == 0,
-                onTap: () {
-                  if (!mounted || _isPopping) return;
-                  _returnToPreviousScreen();
-                },
-              ),
-              const SizedBox(width: 12),
               _VodModeTogglePill(
                 kind: _kind,
                 moviesCount: _cachedMovieCount,
                 seriesCount: _cachedSeriesCount,
-                zoneFocused:
-                    !_isEditingSearch && _zone == _BrowserZone.modeToggle,
+                zoneFocused: !_isEditingSearch && _zone == _BrowserZone.modeToggle,
                 focusedIndex: _focusedModeIndex,
                 onSelectAll: () {
                   setState(() {
@@ -3375,22 +3533,38 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                   _requestRootFocus();
                 },
               ),
-              const Spacer(),
-              OmAiOrbPillButton(
-                focusNode: _omAiFocusNode,
-                height: 36,
-                onTap: _openVodOmAiOverlay,
-                onMoveRight: () => _avatarFocusNode.requestFocus(),
-              ),
-              const SizedBox(width: 8),
-              OmAiProfileAvatarButton(
-                focusNode: _avatarFocusNode,
-                size: 36,
-                onMoveLeft: () => _omAiFocusNode.requestFocus(),
-              ),
+              const SizedBox(width: 12),
+              for (int i = 0; i < chips.length; i++) ...[
+                _VodFilterChip(
+                  icon: chips[i].icon,
+                  label: chips[i].label,
+                  active: chips[i].active,
+                  focused: !_isEditingSearch &&
+                      _zone == _BrowserZone.filters &&
+                      _focusedFilterIndex == i,
+                  onTap: () {
+                    setState(() {
+                      _zone = _BrowserZone.filters;
+                      _focusedFilterIndex = i;
+                    });
+                    unawaited(_activateFilterChip(i));
+                  },
+                ),
+                if (i < chips.length - 1) const SizedBox(width: 7),
+              ],
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildMainContent() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildVodHeaderBar(),
+        _buildTopBar(),
         _buildStatusBar(),
         if (_showSearchBar)
           ExcludeFocus(

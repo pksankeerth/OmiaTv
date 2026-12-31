@@ -13,6 +13,16 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.0',
+      title: 'Manual Filters Restored & OM AI Voice Agent (TTS + Gemini)',
+      changes: [
+        'Restored all manual filter buttons, top-bar pills, search bars, and quick actions across Home, Live TV, VOD, SportsHub, and Catch-up',
+        'Added real TTS voice output (flutter_tts) to OM AI with configurable Home startup greeting and spoken confirmations before actions',
+        'Mounted OM AI globally across every screen, sub-screen, and modal with live route context tracking',
+        'Wired OM AI to Gemini Function Calling (navigate_to, search_and_open, manage_provider, help_with_setting) using your configured Gemini API key',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.8.3',
       title: 'Stalker Portal VOD Movies & Series Sync',
       changes: [

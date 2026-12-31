@@ -3,8 +3,11 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../navigation/tv_back_handler.dart';
 import '../profile_storage.dart';
+import '../services/om_ai_agent_service.dart';
+import '../services/om_ai_global_controller.dart';
 import '../services/om_ai_profile_memory.dart';
 import '../services/om_ai_voice_service.dart';
+import '../settings_screen.dart';
 import '../tv_focus.dart';
 import 'om_ai_orb_button.dart';
 
@@ -15,46 +18,54 @@ import 'om_ai_orb_button.dart';
 Future<void> showOmAiOverlay({
   required BuildContext context,
   required OmAiScreenContext currentScreenContext,
+  String? routeLabel,
   String? activeProfileId,
   FocusNode? returnFocusNode,
   ValueChanged<OmAiDestination>? onNavigate,
   ValueChanged<OmAiAction>? onAction,
   bool startAtStep2 = false,
 }) async {
+  if (OmAiGlobalController.instance.isOverlayOpen.value) return;
+  OmAiGlobalController.instance.isOverlayOpen.value = true;
   final previousFocus = returnFocusNode ?? FocusManager.instance.primaryFocus;
   final resolvedProfileId =
       (activeProfileId != null && activeProfileId.trim().isNotEmpty)
           ? activeProfileId.trim()
           : FloxProfileStorage.activeProfileId;
 
-  await showGeneralDialog<void>(
-    context: context,
-    barrierDismissible: true,
-    barrierLabel: 'Close OM AI',
-    barrierColor: Colors.black.withValues(alpha: 0.62),
-    transitionDuration: const Duration(milliseconds: 190),
-    pageBuilder: (dialogCtx, _, _) => _OmAiOverlayPanel(
-      screenContext: currentScreenContext,
-      profileId: resolvedProfileId,
-      startAtStep2: startAtStep2 ||
-          currentScreenContext != OmAiScreenContext.home,
-      onNavigate: onNavigate,
-      onAction: onAction,
-    ),
-    transitionBuilder: (_, animation, _, child) {
-      final curved = CurvedAnimation(
-        parent: animation,
-        curve: Curves.easeOutCubic,
-      );
-      return FadeTransition(
-        opacity: curved,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
-          child: child,
-        ),
-      );
-    },
-  );
+  try {
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Close OM AI',
+      barrierColor: Colors.black.withValues(alpha: 0.62),
+      transitionDuration: const Duration(milliseconds: 190),
+      pageBuilder: (dialogCtx, _, _) => _OmAiOverlayPanel(
+        screenContext: currentScreenContext,
+        routeLabel: routeLabel,
+        profileId: resolvedProfileId,
+        startAtStep2: startAtStep2 ||
+            currentScreenContext != OmAiScreenContext.home,
+        onNavigate: onNavigate,
+        onAction: onAction,
+      ),
+      transitionBuilder: (_, animation, _, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    );
+  } finally {
+    OmAiGlobalController.instance.isOverlayOpen.value = false;
+  }
 
   await OmAiVoiceService.instance.stopListening();
   restoreFloxFocusNode(previousFocus);
@@ -62,6 +73,7 @@ Future<void> showOmAiOverlay({
 
 class _OmAiOverlayPanel extends StatefulWidget {
   final OmAiScreenContext screenContext;
+  final String? routeLabel;
   final String profileId;
   final bool startAtStep2;
   final ValueChanged<OmAiDestination>? onNavigate;
@@ -69,6 +81,7 @@ class _OmAiOverlayPanel extends StatefulWidget {
 
   const _OmAiOverlayPanel({
     required this.screenContext,
+    this.routeLabel,
     required this.profileId,
     required this.startAtStep2,
     this.onNavigate,
@@ -89,6 +102,8 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
   late bool _showingStep2;
   bool _showSearchInput = false;
   bool _isClosing = false;
+  bool _isThinking = false;
+  OmAiAgentResponse? _agentResponse;
 
   OmAiVibeSuggestion? _vibe;
   OmAiVibeSuggestion? _pivot;
@@ -183,28 +198,43 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
   void _routeVoiceOrSearch(String raw) {
     final query = raw.trim();
     if (query.isEmpty) return;
-    final lower = query.toLowerCase();
+    unawaited(_runGeminiAgent(query));
+  }
 
-    if (widget.screenContext == OmAiScreenContext.home) {
-      if (lower.contains('live') || lower.contains('channel')) {
-        _navigateFromStep1(OmAiDestination.liveTv);
-        return;
-      }
-      if (lower.contains('sport') ||
-          lower.contains('cricket') ||
-          lower.contains('football') ||
-          lower.contains('nba') ||
-          lower.contains('nfl')) {
-        _navigateFromStep1(OmAiDestination.sportsHub);
-        return;
-      }
-      if (lower.contains('continue') || lower.contains('favorite')) {
-        _navigateFromStep1(OmAiDestination.continueWatching);
-        return;
-      }
+  Future<void> _runGeminiAgent(String query) async {
+    if (!mounted) return;
+    setState(() {
+      _isThinking = true;
+      _agentResponse = null;
+    });
+
+    final response = await OmAiAgentService.instance.processQuery(
+      prompt: query,
+      screenContext: _activeStepContext,
+      routeLabel: widget.routeLabel,
+    );
+    if (!mounted) return;
+
+    setState(() {
+      _isThinking = false;
+      _agentResponse = response;
+    });
+
+    if (response.spokenText.isNotEmpty) {
+      unawaited(OmAiVoiceService.instance.speak(response.spokenText));
     }
 
-    _emitAction(OmAiAction(kind: OmAiAction.kindSearch, value: query));
+    final tool = response.toolCall;
+    if (tool != null && !response.missingApiKey && !response.isError) {
+      if (tool.name == 'help_with_setting' ||
+          (tool.name == 'manage_provider' &&
+              (tool.args['action'] ?? '').toString() == 'list')) {
+        // Keep overlay open so the user can read the answer & tap Jump to Settings if desired.
+        return;
+      }
+      _close();
+      await OmAiGlobalController.instance.executeToolCall(tool);
+    }
   }
 
   void _navigateFromStep1(OmAiDestination dest) {
@@ -296,6 +326,10 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
                           );
                         },
                       ),
+                      if (_isThinking || _agentResponse != null) ...[
+                        const SizedBox(height: 10),
+                        _buildAgentStatusBanner(),
+                      ],
                       const SizedBox(height: 14),
                       _buildVibeRow(),
                       const SizedBox(height: 16),
@@ -331,7 +365,7 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '✦ OM AI  •  ${_activeStepContext.wireName}',
+                '✦ OM AI  •  ${widget.routeLabel ?? _activeStepContext.wireName}',
                 style: const TextStyle(
                   color: kFloxTvAccent,
                   fontSize: 12,
@@ -433,6 +467,107 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
             label: 'Go',
             onTap: () => _routeVoiceOrSearch(_searchCtrl.text),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAgentStatusBanner() {
+    if (_isThinking) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: kFloxTvAccent.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: kFloxTvAccent.withValues(alpha: 0.4)),
+        ),
+        child: const Row(
+          children: [
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: kFloxTvAccent,
+              ),
+            ),
+            SizedBox(width: 10),
+            Text(
+              'Om AI is thinking…',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final res = _agentResponse;
+    if (res == null) return const SizedBox.shrink();
+
+    final accent = res.missingApiKey
+        ? const Color(0xFFFFD166)
+        : (res.isError ? const Color(0xFFFF5C8A) : kFloxTvAccent);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: accent.withValues(alpha: 0.45)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            res.missingApiKey
+                ? Icons.key_rounded
+                : (res.isError
+                    ? Icons.error_outline_rounded
+                    : Icons.auto_awesome_rounded),
+            color: accent,
+            size: 18,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              res.replyText,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          if (res.missingApiKey) ...[
+            const SizedBox(width: 8),
+            _OmAiActionPill(
+              icon: Icons.settings_rounded,
+              label: 'Add Key',
+              accent: accent,
+              onTap: () async {
+                final navCtx = context;
+                _close();
+                if (navCtx.mounted) {
+                  await showFloxGeminiKeyDialog(navCtx);
+                }
+              },
+            ),
+          ] else if (res.toolCall?.name == 'help_with_setting') ...[
+            const SizedBox(width: 8),
+            _OmAiActionPill(
+              icon: Icons.settings_rounded,
+              label: 'Open Settings',
+              accent: accent,
+              onTap: () {
+                final tool = res.toolCall!;
+                _close();
+                unawaited(OmAiGlobalController.instance.executeToolCall(tool));
+              },
+            ),
+          ],
         ],
       ),
     );

@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.8.3",
-  "build_number": "248",
-  "buildNumber": 248,
+  "version": "1.9.0",
+  "build_number": "249",
+  "buildNumber": 249,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.8.3+248/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.0+249/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.8.3+248: Added Stalker Portal VOD Movies & Series paginated syncing and SQLite replacement when pinned as Primary."
+  "notes": "v1.9.0+249: Restored all manual filter pills & search bars, added OM AI TTS voice loop, global overlay, and Gemini Function Calling."
 }
