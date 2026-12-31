@@ -17,6 +17,9 @@ class FloxIptvSettingsPanel extends StatefulWidget {
   final VoidCallback onOpenSportsHub;
   final VoidCallback onDisconnectPlaylist;
   final Future<void> Function()? onQuickAddPlaylist;
+  final FocusNode? firstFocusNode;
+  final ScrollController? scrollController;
+  final VoidCallback? onMoveUpToSubTabs;
 
   const FloxIptvSettingsPanel({
     super.key,
@@ -24,6 +27,9 @@ class FloxIptvSettingsPanel extends StatefulWidget {
     required this.onOpenSportsHub,
     required this.onDisconnectPlaylist,
     this.onQuickAddPlaylist,
+    this.firstFocusNode,
+    this.scrollController,
+    this.onMoveUpToSubTabs,
   });
 
   @override
@@ -1433,6 +1439,7 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
     String? trailing,
     Color? accentOverride,
     FocusNode? focusNode,
+    KeyEventResult Function(FocusNode node, KeyEvent event)? onKeyEvent,
     required VoidCallback onTap,
   }) {
     final c = accentOverride ?? _accent;
@@ -1440,6 +1447,7 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
       padding: const EdgeInsets.only(bottom: 6),
       child: FloxTvFocusable(
         focusNode: focusNode,
+        onKeyEvent: onKeyEvent,
         borderRadius: BorderRadius.circular(11),
         onTap: onTap,
         builder: (_, focused) => Container(
@@ -1634,9 +1642,12 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
                     .firstOrNull ??
                 'All Playlists');
 
-    return ListView(
-      padding: const EdgeInsets.only(right: 6, bottom: 32),
-      children: [
+    return FocusTraversalGroup(
+      policy: OrderedTraversalPolicy(),
+      child: ListView(
+        controller: widget.scrollController,
+        padding: const EdgeInsets.only(right: 6, bottom: 32),
+        children: [
         const Text(
           'OMIA TV IPTV & SPORTS HUB',
           style: TextStyle(
@@ -1850,6 +1861,16 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
         // SPORTS HUB SUB-MENU UNDER IPTV
         _sectionLabel('Sports Hub'),
         _actionRow(
+          focusNode: widget.firstFocusNode,
+          onKeyEvent: (_, event) {
+            if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
+                event.logicalKey == LogicalKeyboardKey.arrowUp &&
+                widget.onMoveUpToSubTabs != null) {
+              widget.onMoveUpToSubTabs!();
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
           icon: Icons.sports_soccer_rounded,
           title: 'Open Sports Hub',
           subtitle:
@@ -2989,7 +3010,8 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
             accentOverride: _crimson,
             onTap: widget.onDisconnectPlaylist,
           ),
-      ],
+        ],
+      ),
     );
   }
 

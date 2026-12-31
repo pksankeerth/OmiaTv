@@ -52,12 +52,16 @@ class FloxAddonsManagerPane extends StatefulWidget {
   final VoidCallback? onBack;
   final VoidCallback? onHome;
   final bool showHeaderNav;
+  final bool autofocusInitialControl;
+  final VoidCallback? onMoveUpToTopTabs;
 
   const FloxAddonsManagerPane({
     super.key,
     this.onBack,
     this.onHome,
     this.showHeaderNav = true,
+    this.autofocusInitialControl = true,
+    this.onMoveUpToTopTabs,
   });
 
   @override
@@ -124,14 +128,16 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
         .addListener(_onParentalChanged);
     unawaited(_loadApiCategories());
     unawaited(_ensureCommunityCatalogLoaded());
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final initialNode =
-          widget.showHeaderNav && (widget.onBack != null || widget.onHome != null)
-              ? (widget.onBack != null ? _backFocusNode : _homeFocusNode)
-              : _manageFocusNode;
-      safeRequestFocus(initialNode, isMounted: () => mounted);
-    });
+    if (widget.autofocusInitialControl) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final initialNode = widget.showHeaderNav &&
+                (widget.onBack != null || widget.onHome != null)
+            ? (widget.onBack != null ? _backFocusNode : _homeFocusNode)
+            : _manageFocusNode;
+        safeRequestFocus(initialNode, isMounted: () => mounted);
+      });
+    }
   }
 
   @override
@@ -310,6 +316,9 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
         if (_moveFocusTo(_homeFocusNode, alignment: 0.0)) {
           return KeyEventResult.handled;
         }
+      } else if (widget.onMoveUpToTopTabs != null) {
+        widget.onMoveUpToTopTabs!();
+        return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
     }

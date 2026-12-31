@@ -79,6 +79,7 @@ class _PaneActionRow extends StatefulWidget {
   final String? trailingValue;
   final Color? accentOverride;
   final FocusNode? focusNode;
+  final KeyEventResult Function(FocusNode node, KeyEvent event)? onKeyEvent;
   final VoidCallback onTap;
 
   const _PaneActionRow({
@@ -88,6 +89,7 @@ class _PaneActionRow extends StatefulWidget {
     this.trailingValue,
     this.accentOverride,
     this.focusNode,
+    this.onKeyEvent,
     required this.onTap,
   });
 
@@ -112,6 +114,7 @@ class _PaneActionRowState extends State<_PaneActionRow> {
         widget.accentOverride ?? FloxExtendedSettingsStore.effectiveAccent;
     return FloxTvFocusable(
       focusNode: _effectiveFocusNode,
+      onKeyEvent: widget.onKeyEvent,
       onTap: widget.onTap,
       builder: (context, focused) => AnimatedScale(
         duration: const Duration(milliseconds: 120),
@@ -2484,7 +2487,14 @@ class _FloxAppearancePaneState extends State<FloxAppearancePane> {
 // SEC 10: PLAYBACK PANE (4-ITEM HUB: PLAYER, VIDEO, AUDIO, SUBTITLES PRIORITY)
 // =========================================================================
 class FloxPlaybackPane extends StatefulWidget {
-  const FloxPlaybackPane({super.key});
+  final FocusNode? firstFocusNode;
+  final VoidCallback? onMoveUpToTopTabs;
+
+  const FloxPlaybackPane({
+    super.key,
+    this.firstFocusNode,
+    this.onMoveUpToTopTabs,
+  });
 
   @override
   State<FloxPlaybackPane> createState() => _FloxPlaybackPaneState();
@@ -2499,6 +2509,27 @@ class _FloxPlaybackPaneState extends State<FloxPlaybackPane> {
   final FocusNode _hubVideoFocus = FocusNode(debugLabel: 'pb_hub_video');
   final FocusNode _hubAudioFocus = FocusNode(debugLabel: 'pb_hub_audio');
   final FocusNode _hubSubtitlesFocus = FocusNode(debugLabel: 'pb_hub_subtitles');
+
+  FocusNode get _effectivePlayerFocus =>
+      widget.firstFocusNode ?? _hubPlayerFocus;
+
+  void _focusPlaybackNode(FocusNode target) {
+    if (!mounted || target.context == null || !target.canRequestFocus) return;
+    target.requestFocus();
+    final ctx = target.context;
+    if (ctx != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (ctx.mounted) {
+          Scrollable.ensureVisible(
+            ctx,
+            alignment: 0.25,
+            duration: const Duration(milliseconds: 120),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    }
+  }
 
   @override
   void initState() {
@@ -2536,7 +2567,7 @@ class _FloxPlaybackPaneState extends State<FloxPlaybackPane> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final target = switch (from) {
-          'player' => _hubPlayerFocus,
+          'player' => _effectivePlayerFocus,
           'tv' => _hubTvFocus,
           'video' => _hubVideoFocus,
           'audio' => _hubAudioFocus,
@@ -2573,6 +2604,15 @@ class _FloxPlaybackPaneState extends State<FloxPlaybackPane> {
         FloxTvFocusable(
           autofocus: autofocus,
           borderRadius: BorderRadius.circular(10),
+          onKeyEvent: (_, event) {
+            if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
+                event.logicalKey == LogicalKeyboardKey.arrowUp &&
+                widget.onMoveUpToTopTabs != null) {
+              widget.onMoveUpToTopTabs!();
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
           onTap: () => _handleBack(),
           builder: (_, focused) => AnimatedScale(
             duration: const Duration(milliseconds: 110),
@@ -3991,62 +4031,137 @@ class _FloxPlaybackPaneState extends State<FloxPlaybackPane> {
       );
     }
 
-    return ListView(
-      padding: const EdgeInsets.only(right: 6, bottom: 28),
-      children: [
-        const _PaneSectionHeader(
-          eyebrow: 'PLAYBACK',
-          title: 'Playback without surprises.',
-          subtitle: 'Configure OmiaTV Player, Live TV layout, Video, Audio, and Subtitles.',
-        ),
-        const SizedBox(height: 16),
-        _PaneActionRow(
-          focusNode: _hubPlayerFocus,
-          icon: Icons.smart_display_rounded,
-          title: 'Player',
-          subtitle: 'OmiaTV Media3 ExoPlayer, watch history, skip segments & buffering',
-          trailingValue: 'OmiaTV Player',
-          onTap: () => setState(() => _subView = 'player'),
-        ),
-        const SizedBox(height: 8),
-        _PaneActionRow(
-          focusNode: _hubTvFocus,
-          icon: Icons.live_tv_rounded,
-          title: 'Live TV & Guide (OmiaTV)',
-          subtitle:
-              'Channel screen layout, Startup options, EPG time offset & Remote control shortcuts',
-          trailingValue: FloxExtendedSettingsStore.iptvScreenLayout,
-          onTap: () => setState(() => _subView = 'tv'),
-        ),
-        const SizedBox(height: 8),
-        _PaneActionRow(
-          focusNode: _hubVideoFocus,
-          icon: Icons.movie_filter_rounded,
-          title: 'Video',
-          subtitle:
-              'Default aspect, video decoder, Dolby Vision & playback learning',
-          trailingValue: FloxExtendedSettingsStore.defaultAspectRatio,
-          onTap: () => setState(() => _subView = 'video'),
-        ),
-        const SizedBox(height: 8),
-        _PaneActionRow(
-          focusNode: _hubAudioFocus,
-          icon: Icons.volume_up_rounded,
-          title: 'Audio',
-          subtitle: 'Audio defaults, system effects, passthrough & Night Mode',
-          trailingValue: FloxExtendedSettingsStore.playbackNightModeLabel,
-          onTap: () => setState(() => _subView = 'audio'),
-        ),
-        const SizedBox(height: 8),
-        _PaneActionRow(
-          focusNode: _hubSubtitlesFocus,
-          icon: Icons.subtitles_rounded,
-          title: 'Subtitles',
-          subtitle: 'Reorderable subtitle priority & caption defaults',
-          trailingValue: FloxExtendedSettingsStore.preferredSubLang,
-          onTap: () => setState(() => _subView = 'subtitles'),
-        ),
-      ],
+    return FocusTraversalGroup(
+      policy: OrderedTraversalPolicy(),
+      child: ListView(
+        padding: const EdgeInsets.only(right: 6, bottom: 28),
+        children: [
+          const _PaneSectionHeader(
+            eyebrow: 'PLAYBACK',
+            title: 'Playback without surprises.',
+            subtitle:
+                'Configure OmiaTV Player, Live TV layout, Video, Audio, and Subtitles.',
+          ),
+          const SizedBox(height: 16),
+          _PaneActionRow(
+            focusNode: _effectivePlayerFocus,
+            onKeyEvent: (_, event) {
+              if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+                return KeyEventResult.ignored;
+              }
+              if (event.logicalKey == LogicalKeyboardKey.arrowUp &&
+                  widget.onMoveUpToTopTabs != null) {
+                widget.onMoveUpToTopTabs!();
+                return KeyEventResult.handled;
+              }
+              if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                _focusPlaybackNode(_hubTvFocus);
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            icon: Icons.smart_display_rounded,
+            title: 'Player',
+            subtitle:
+                'OmiaTV Media3 ExoPlayer, watch history, skip segments & buffering',
+            trailingValue: 'OmiaTV Player',
+            onTap: () => setState(() => _subView = 'player'),
+          ),
+          const SizedBox(height: 8),
+          _PaneActionRow(
+            focusNode: _hubTvFocus,
+            onKeyEvent: (_, event) {
+              if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+                return KeyEventResult.ignored;
+              }
+              if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                _focusPlaybackNode(_effectivePlayerFocus);
+                return KeyEventResult.handled;
+              }
+              if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                _focusPlaybackNode(_hubVideoFocus);
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            icon: Icons.live_tv_rounded,
+            title: 'Live TV & Guide (OmiaTV)',
+            subtitle:
+                'Channel screen layout, Startup options, EPG time offset & Remote control shortcuts',
+            trailingValue: FloxExtendedSettingsStore.iptvScreenLayout,
+            onTap: () => setState(() => _subView = 'tv'),
+          ),
+          const SizedBox(height: 8),
+          _PaneActionRow(
+            focusNode: _hubVideoFocus,
+            onKeyEvent: (_, event) {
+              if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+                return KeyEventResult.ignored;
+              }
+              if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                _focusPlaybackNode(_hubTvFocus);
+                return KeyEventResult.handled;
+              }
+              if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                _focusPlaybackNode(_hubAudioFocus);
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            icon: Icons.movie_filter_rounded,
+            title: 'Video',
+            subtitle:
+                'Default aspect, video decoder, Dolby Vision & playback learning',
+            trailingValue: FloxExtendedSettingsStore.defaultAspectRatio,
+            onTap: () => setState(() => _subView = 'video'),
+          ),
+          const SizedBox(height: 8),
+          _PaneActionRow(
+            focusNode: _hubAudioFocus,
+            onKeyEvent: (_, event) {
+              if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+                return KeyEventResult.ignored;
+              }
+              if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                _focusPlaybackNode(_hubVideoFocus);
+                return KeyEventResult.handled;
+              }
+              if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                _focusPlaybackNode(_hubSubtitlesFocus);
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            icon: Icons.volume_up_rounded,
+            title: 'Audio',
+            subtitle: 'Audio defaults, system effects, passthrough & Night Mode',
+            trailingValue: FloxExtendedSettingsStore.playbackNightModeLabel,
+            onTap: () => setState(() => _subView = 'audio'),
+          ),
+          const SizedBox(height: 8),
+          _PaneActionRow(
+            focusNode: _hubSubtitlesFocus,
+            onKeyEvent: (_, event) {
+              if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+                return KeyEventResult.ignored;
+              }
+              if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                _focusPlaybackNode(_hubAudioFocus);
+                return KeyEventResult.handled;
+              }
+              if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            icon: Icons.subtitles_rounded,
+            title: 'Subtitles',
+            subtitle: 'Reorderable subtitle priority & caption defaults',
+            trailingValue: FloxExtendedSettingsStore.preferredSubLang,
+            onTap: () => setState(() => _subView = 'subtitles'),
+          ),
+        ],
+      ),
     );
   }
 }

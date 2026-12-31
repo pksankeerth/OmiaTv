@@ -76,16 +76,43 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
   final FocusNode _headerHomeNode = FocusNode(debugLabel: 'settings_home_pill');
   final FocusNode _rightPaneScopeNode =
       FocusNode(debugLabel: 'settings_right_pane', skipTraversal: true);
+  final FocusScopeNode _paneBodyScopeNode =
+      FocusScopeNode(debugLabel: 'settings_pane_body_scope');
+  final FocusNode _firstIptvControlNode =
+      FocusNode(debugLabel: 'settings_first_iptv_control');
+  final FocusNode _playbackFirstFocusNode =
+      FocusNode(debugLabel: 'settings_playback_first');
+  final List<FocusNode> _generalSubNodes = List<FocusNode>.generate(
+    4,
+    (i) => FocusNode(debugLabel: 'settings_general_sub_$i'),
+  );
+  final List<FocusNode> _sourcesSubNodes = List<FocusNode>.generate(
+    2,
+    (i) => FocusNode(debugLabel: 'settings_sources_sub_$i'),
+  );
+  final List<FocusNode> _networkSubNodes = List<FocusNode>.generate(
+    2,
+    (i) => FocusNode(debugLabel: 'settings_network_sub_$i'),
+  );
+  final Map<int, FocusNode> _connectionCardNodes = <int, FocusNode>{};
   final ScrollController _configScrollController = ScrollController();
+  final ScrollController _iptvScrollController = ScrollController();
+  final ScrollController _connectionsScrollController = ScrollController();
   final ScrollController _trackersScrollController = ScrollController();
   final ScrollController _metadataScrollController = ScrollController();
   final ScrollController _profilesScrollController = ScrollController();
   final ScrollController _playbackScrollController = ScrollController();
-  final ScrollController _sourcesScrollController = ScrollController();
   late final List<FocusNode> _categoryFocusNodes;
   String _installedVersionLabel =
       FloxVersionService.instance.current.displayVersion;
   String _lastExitDiagnostic = '';
+
+  FocusNode _connectionCardNodeAt(int index) {
+    return _connectionCardNodes.putIfAbsent(
+      index,
+      () => FocusNode(debugLabel: 'settings_conn_card_$index'),
+    );
+  }
 
   List<_SettingsNavEntry> get navEntries => [
         _SettingsNavEntry(
@@ -96,7 +123,12 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
         _SettingsNavEntry(
           icon: Icons.live_tv_outlined,
           title: 'SOURCES',
-          subtitle: 'IPTV playlists, addons, debrid & EPG',
+          subtitle: 'IPTV playlists, EPG & trackers',
+        ),
+        _SettingsNavEntry(
+          icon: Icons.extension_rounded,
+          title: 'ADD-ONS',
+          subtitle: 'Stremio addons, catalogs & custom extensions',
         ),
         _SettingsNavEntry(
           icon: Icons.play_circle_outline_rounded,
@@ -106,7 +138,7 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
         _SettingsNavEntry(
           icon: Icons.hub_outlined,
           title: 'NETWORK',
-          subtitle: 'Cache, timeouts, cloud & device sync',
+          subtitle: 'Debrid, cloud sync, metadata & cache',
         ),
         _SettingsNavEntry(
           icon: Icons.devices_other_rounded,
@@ -128,27 +160,85 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
   int _mapLegacyCategoryIndex(int raw) {
     return switch (raw) {
       0 || 4 || 6 || 7 => 0,
-      1 || 9 || 10 => 1,
-      5 => 2,
-      2 || 3 => 3,
-      8 => 5,
-      11 => 6,
-      _ => raw.clamp(0, 6),
+      1 || 9 => 1,
+      10 => 2,
+      5 => 3,
+      2 || 3 => 4,
+      8 => 6,
+      11 => 7,
+      _ => raw.clamp(0, 7),
     };
   }
 
   int get _safeSelectedIndex =>
       navEntries.isEmpty ? 0 : selectedCategoryIndex.clamp(0, navEntries.length - 1);
 
+  void _ensureVisibleForNode(FocusNode node, {double alignment = 0.15}) {
+    final ctx = node.context;
+    if (ctx == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (ctx.mounted) {
+        Scrollable.ensureVisible(
+          ctx,
+          alignment: alignment,
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  bool _focusNodeWithScroll(FocusNode node, {double alignment = 0.15}) {
+    if (!mounted || node.context == null || !node.canRequestFocus) {
+      return false;
+    }
+    node.requestFocus();
+    _ensureVisibleForNode(node, alignment: alignment);
+    return true;
+  }
+
   bool _focusCategoryNode(int index) {
     if (!mounted || _categoryFocusNodes.isEmpty) return false;
     final safeIdx = index.clamp(0, _categoryFocusNodes.length - 1);
-    final target = _categoryFocusNodes[safeIdx];
-    if (target.context != null && target.canRequestFocus) {
-      target.requestFocus();
-      return true;
+    return _focusNodeWithScroll(_categoryFocusNodes[safeIdx], alignment: 0.5);
+  }
+
+  bool _focusSubTabPill(int categoryIndex, int subIndex) {
+    final nodes = switch (categoryIndex) {
+      0 => _generalSubNodes,
+      1 => _sourcesSubNodes,
+      4 => _networkSubNodes,
+      _ => const <FocusNode>[],
+    };
+    if (nodes.isEmpty) return _focusCategoryNode(categoryIndex);
+    final safeSub = subIndex.clamp(0, nodes.length - 1);
+    return _focusNodeWithScroll(nodes[safeSub], alignment: 0.5);
+  }
+
+  bool _focusTopOrSubTabForCurrentPane() {
+    final safeIdx = _safeSelectedIndex;
+    final hasSubTabs = safeIdx == 0 || safeIdx == 1 || safeIdx == 4;
+    if (hasSubTabs) {
+      final subIdx = switch (safeIdx) {
+        0 => _generalSubIndex,
+        1 => _sourcesSubIndex,
+        _ => _networkSubIndex,
+      };
+      if (_focusSubTabPill(safeIdx, subIdx)) return true;
     }
-    return false;
+    return _focusCategoryNode(safeIdx);
+  }
+
+  bool _focusFirstDescendantInBody() {
+    if (!mounted) return false;
+    final candidates = _paneBodyScopeNode.traversalDescendants
+        .where((node) =>
+            node.context != null &&
+            node.canRequestFocus &&
+            node is! FocusScopeNode)
+        .toList();
+    if (candidates.isEmpty) return false;
+    return _focusNodeWithScroll(candidates.first, alignment: 0.1);
   }
 
   bool _handleSettingsInnerBack() {
@@ -159,7 +249,7 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
       });
       return true;
     }
-    if (_rightPaneScopeNode.hasFocus) {
+    if (_rightPaneScopeNode.hasFocus || _paneBodyScopeNode.hasFocus) {
       if (_focusCategoryNode(_safeSelectedIndex)) {
         return true;
       }
@@ -167,10 +257,10 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     return false;
   }
 
-  bool _isDescendantOfRightPane(FocusNode node) {
+  bool _isDescendantOfPaneBody(FocusNode node) {
     FocusNode? current = node;
     while (current != null) {
-      if (identical(current, _rightPaneScopeNode)) return true;
+      if (identical(current, _paneBodyScopeNode)) return true;
       current = current.parent;
     }
     return false;
@@ -178,18 +268,19 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
 
   void _focusRightPane() {
     if (!mounted) return;
-    for (final desc in _rightPaneScopeNode.traversalDescendants) {
-      if (desc.context != null &&
-          desc.canRequestFocus &&
-          desc is! FocusScopeNode) {
-        desc.requestFocus();
+    final safeIdx = _safeSelectedIndex;
+    if (safeIdx == 0) {
+      if (_focusSubTabPill(0, _generalSubIndex)) return;
+    } else if (safeIdx == 1) {
+      if (_focusSubTabPill(1, _sourcesSubIndex)) return;
+    } else if (safeIdx == 4) {
+      if (_focusSubTabPill(4, _networkSubIndex)) return;
+    } else if (safeIdx == 3) {
+      if (_focusNodeWithScroll(_playbackFirstFocusNode, alignment: 0.1)) {
         return;
       }
     }
-    if (_rightPaneScopeNode.context != null &&
-        _rightPaneScopeNode.canRequestFocus) {
-      _rightPaneScopeNode.requestFocus();
-    }
+    _focusFirstDescendantInBody();
   }
 
   @override
@@ -256,12 +347,29 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     _headerBackNode.dispose();
     _headerHomeNode.dispose();
     _rightPaneScopeNode.dispose();
+    _paneBodyScopeNode.dispose();
+    _firstIptvControlNode.dispose();
+    _playbackFirstFocusNode.dispose();
+    for (final node in _generalSubNodes) {
+      node.dispose();
+    }
+    for (final node in _sourcesSubNodes) {
+      node.dispose();
+    }
+    for (final node in _networkSubNodes) {
+      node.dispose();
+    }
+    for (final node in _connectionCardNodes.values) {
+      node.dispose();
+    }
+    _connectionCardNodes.clear();
     _configScrollController.dispose();
+    _iptvScrollController.dispose();
+    _connectionsScrollController.dispose();
     _trackersScrollController.dispose();
     _metadataScrollController.dispose();
     _profilesScrollController.dispose();
     _playbackScrollController.dispose();
-    _sourcesScrollController.dispose();
     for (final node in _categoryFocusNodes) {
       node.dispose();
     }
@@ -2065,9 +2173,31 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     }
   }
 
+  Future<void> _openWebDavLoginScreen() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        settings: const RouteSettings(name: 'Settings:WebDavLogin'),
+        builder: (_) => FloxWebDavLoginScreen(
+          initialConfig: _webDavSyncConfig,
+          onConfigChanged: () {
+            unawaited(_loadWebDavSyncConfig());
+            if (mounted) setState(() {});
+          },
+        ),
+      ),
+    );
+    if (mounted) {
+      await _loadWebDavSyncConfig();
+    }
+  }
+
   Future<void> openConnectionDialog(ServiceConnectionItem item) async {
     if (item.id == 'iptv') {
       await _openIptvPlaylistsScreen();
+      return;
+    }
+    if (item.id == 'webdav') {
+      await _openWebDavLoginScreen();
       return;
     }
 
@@ -2970,153 +3100,75 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
   Widget _buildUnifiedSubPillBar(
     List<({String label, IconData icon})> items,
     int activeIndex,
-    ValueChanged<int> onSelect,
-  ) {
+    List<FocusNode> focusNodes,
+    ValueChanged<int> onSelect, {
+    required VoidCallback onMoveDown,
+  }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        clipBehavior: Clip.none,
-        child: Row(
-          children: [
-            for (var i = 0; i < items.length; i++) ...[
-              if (i > 0) const SizedBox(width: 8),
-              FloxSlantedPill(
-                label: items[i].label,
-                icon: items[i].icon,
-                isSelected: activeIndex == i,
-                fontSize: 11.5,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 7,
-                ),
-                onTap: () => onSelect(i),
-                onKeyEvent: (_, event) {
-                  if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
-                      event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                    _focusCategoryNode(_safeSelectedIndex);
-                    return KeyEventResult.handled;
-                  }
-                  return KeyEventResult.ignored;
-                },
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildUnifiedGeneralPane() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SingleChildScrollView(
+      child: FocusTraversalGroup(
+        policy: OrderedTraversalPolicy(),
+        child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           clipBehavior: Clip.none,
           child: Row(
             children: [
-              for (final sub in const [
-                (label: 'General', icon: Icons.tune_rounded, idx: 0),
-                (label: 'Appearance', icon: Icons.palette_outlined, idx: 1),
-                (label: 'Home & Display', icon: Icons.home_outlined, idx: 2),
-                (
-                  label: 'Collections',
-                  icon: Icons.collections_bookmark_outlined,
-                  idx: 3
-                ),
-              ]) ...[
-                FloxSlantedPill(
-                  label: sub.label,
-                  icon: sub.icon,
-                  isSelected: _generalSubIndex == sub.idx,
-                  fontSize: 11.5,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 7,
+              for (var i = 0; i < items.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                FocusTraversalOrder(
+                  order: NumericFocusOrder(i.toDouble() + 1),
+                  child: FloxSlantedPill(
+                    focusNode: i < focusNodes.length ? focusNodes[i] : null,
+                    label: items[i].label,
+                    icon: items[i].icon,
+                    isSelected: activeIndex == i,
+                    fontSize: 11.5,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
+                    onTap: () => onSelect(i),
+                    onKeyEvent: (_, event) {
+                      if (event is! KeyDownEvent &&
+                          event is! KeyRepeatEvent) {
+                        return KeyEventResult.ignored;
+                      }
+                      if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                        _focusCategoryNode(_safeSelectedIndex);
+                        return KeyEventResult.handled;
+                      }
+                      if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+                        if (i > 0 && i - 1 < focusNodes.length) {
+                          _focusNodeWithScroll(
+                            focusNodes[i - 1],
+                            alignment: 0.5,
+                          );
+                        }
+                        return KeyEventResult.handled;
+                      }
+                      if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+                        if (i + 1 < items.length &&
+                            i + 1 < focusNodes.length) {
+                          _focusNodeWithScroll(
+                            focusNodes[i + 1],
+                            alignment: 0.5,
+                          );
+                        }
+                        return KeyEventResult.handled;
+                      }
+                      if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                        onMoveDown();
+                        return KeyEventResult.handled;
+                      }
+                      return KeyEventResult.ignored;
+                    },
                   ),
-                  onTap: () => setState(() => _generalSubIndex = sub.idx),
-                  onKeyEvent: (_, event) {
-                    if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
-                        event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                      _focusCategoryNode(_safeSelectedIndex);
-                      return KeyEventResult.handled;
-                    }
-                    return KeyEventResult.ignored;
-                  },
                 ),
-                const SizedBox(width: 8),
               ],
             ],
           ),
         ),
-        const SizedBox(height: 12),
-        Expanded(
-          child: switch (_generalSubIndex) {
-            1 => const FloxAppearancePane(),
-            2 => const FloxHomeAndDisplayPane(),
-            3 => const FloxCollectionsPane(),
-            _ => buildConfigurationPane(),
-          },
-        ),
-      ],
-    );
-  }
-
-  Widget _buildUnifiedSourcesPane() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _buildUnifiedSubPillBar(
-          const [
-            (label: 'IPTV & EPG', icon: Icons.live_tv_outlined),
-            (label: 'Addons & Filters', icon: Icons.extension_rounded),
-            (label: 'Debrid & Cloud', icon: Icons.cloud_outlined),
-            (label: 'Trackers', icon: Icons.sync_alt_rounded),
-          ],
-          _sourcesSubIndex,
-          (i) {
-            setState(() => _sourcesSubIndex = i);
-            if (i == 2 || i == 3) {
-              Future.microtask(
-                () => _fetchAndApplyVercelSync(
-                  onlyIfNewer: true,
-                  showErrors: false,
-                ),
-              );
-            }
-          },
-        ),
-        Expanded(
-          child: switch (_sourcesSubIndex) {
-            1 => buildSourcesAndAddonsPane(),
-            2 => buildConnectionsPane(),
-            3 => buildTrackersPane(),
-            _ => buildLiveTvPane(),
-          },
-        ),
-      ],
-    );
-  }
-
-  Widget _buildUnifiedNetworkPane() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _buildUnifiedSubPillBar(
-          const [
-            (label: 'Cloud & Sync', icon: Icons.cloud_sync_outlined),
-            (label: 'Metadata & Cache', icon: Icons.data_object_rounded),
-          ],
-          _networkSubIndex,
-          (i) => setState(() => _networkSubIndex = i),
-        ),
-        Expanded(
-          child: _networkSubIndex == 1
-              ? FloxMetadataPane(onEditTmdbKey: _openTmdbKeyDialog)
-              : buildConnectionsPane(),
-        ),
-      ],
+      ),
     );
   }
 
@@ -3136,104 +3188,107 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Single top row: Pinned Back + Home + 6 slanted #00D4FF cyan tabs
+                // Single top row: Pinned Back + Home + slanted #00D4FF cyan tabs
                 SizedBox(
                   height: 44,
-                  child: Row(
-                    children: [
-                      FloxInnerBackHomeHeader(
-                        backFocusNode: _headerBackNode,
-                        homeFocusNode: _headerHomeNode,
-                        onBack: isStandaloneRoute
-                            ? () => Navigator.of(context).maybePop()
-                            : widget.onBackToHome,
-                        onHome: isStandaloneRoute
-                            ? () => Navigator.of(context)
-                                .popUntil((route) => route.isFirst)
-                            : widget.onBackToHome,
-                        onMoveRight: () => _focusCategoryNode(0),
-                        onMoveDown: _focusRightPane,
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          clipBehavior: Clip.none,
-                          child: Row(
-                            children: [
-                              for (var i = 0; i < navEntries.length; i++) ...[
-                                if (i > 0) const SizedBox(width: 10),
-                                FocusTraversalOrder(
-                                  order: NumericFocusOrder(i.toDouble() + 1),
-                                  child: FloxSlantedPill(
-                                    focusNode: _categoryFocusNodes[i],
-                                    autofocus: i == safeIdx,
-                                    label: navEntries[i].title,
-                                    icon: navEntries[i].icon,
-                                    isSelected: safeIdx == i,
-                                    fontSize: 12.0,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 16,
-                                      vertical: 9,
-                                    ),
-                                    onTap: () {
-                                      _focusCategoryNode(i);
-                                      if (selectedCategoryIndex != i) {
-                                        setState(
-                                            () => selectedCategoryIndex = i);
-                                      }
-                                      if (i == 1 || i == 3) {
-                                        Future.microtask(
-                                          () => _fetchAndApplyVercelSync(
-                                            onlyIfNewer: true,
-                                            showErrors: false,
-                                          ),
-                                        );
-                                      }
-                                    },
-                                    onKeyEvent: (_, event) {
-                                      if (event is! KeyDownEvent &&
-                                          event is! KeyRepeatEvent) {
-                                        return KeyEventResult.ignored;
-                                      }
-                                      if (event.logicalKey ==
-                                          LogicalKeyboardKey.arrowLeft) {
-                                        if (i > 0) {
-                                          final prev = i - 1;
-                                          setState(() =>
-                                              selectedCategoryIndex = prev);
-                                          _focusCategoryNode(prev);
-                                        } else if (_headerHomeNode
-                                                .canRequestFocus &&
-                                            _headerHomeNode.context != null) {
-                                          _headerHomeNode.requestFocus();
+                  child: FocusTraversalGroup(
+                    policy: OrderedTraversalPolicy(),
+                    child: Row(
+                      children: [
+                        FloxInnerBackHomeHeader(
+                          backFocusNode: _headerBackNode,
+                          homeFocusNode: _headerHomeNode,
+                          onBack: isStandaloneRoute
+                              ? () => Navigator.of(context).maybePop()
+                              : widget.onBackToHome,
+                          onHome: isStandaloneRoute
+                              ? () => Navigator.of(context)
+                                  .popUntil((route) => route.isFirst)
+                              : widget.onBackToHome,
+                          onMoveRight: () => _focusCategoryNode(0),
+                          onMoveDown: _focusRightPane,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            clipBehavior: Clip.none,
+                            child: Row(
+                              children: [
+                                for (var i = 0; i < navEntries.length; i++) ...[
+                                  if (i > 0) const SizedBox(width: 10),
+                                  FocusTraversalOrder(
+                                    order: NumericFocusOrder(i.toDouble() + 1),
+                                    child: FloxSlantedPill(
+                                      focusNode: _categoryFocusNodes[i],
+                                      autofocus: i == safeIdx,
+                                      label: navEntries[i].title,
+                                      icon: navEntries[i].icon,
+                                      isSelected: safeIdx == i,
+                                      fontSize: 12.0,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                        vertical: 9,
+                                      ),
+                                      onTap: () {
+                                        _focusCategoryNode(i);
+                                        if (selectedCategoryIndex != i) {
+                                          setState(
+                                              () => selectedCategoryIndex = i);
                                         }
-                                        return KeyEventResult.handled;
-                                      }
-                                      if (event.logicalKey ==
-                                              LogicalKeyboardKey.arrowRight &&
-                                          i < navEntries.length - 1) {
-                                        final next = i + 1;
-                                        setState(
-                                            () => selectedCategoryIndex = next);
-                                        _focusCategoryNode(next);
-                                        return KeyEventResult.handled;
-                                      }
-                                      if (event.logicalKey ==
-                                          LogicalKeyboardKey.arrowDown) {
-                                        _focusRightPane();
-                                        return KeyEventResult.handled;
-                                      }
-                                      return KeyEventResult.ignored;
-                                    },
+                                        if (i == 1 || i == 4) {
+                                          Future.microtask(
+                                            () => _fetchAndApplyVercelSync(
+                                              onlyIfNewer: true,
+                                              showErrors: false,
+                                            ),
+                                          );
+                                        }
+                                      },
+                                      onKeyEvent: (_, event) {
+                                        if (event is! KeyDownEvent &&
+                                            event is! KeyRepeatEvent) {
+                                          return KeyEventResult.ignored;
+                                        }
+                                        if (event.logicalKey ==
+                                            LogicalKeyboardKey.arrowLeft) {
+                                          if (i > 0) {
+                                            final prev = i - 1;
+                                            setState(() =>
+                                                selectedCategoryIndex = prev);
+                                            _focusCategoryNode(prev);
+                                          } else if (_headerHomeNode
+                                                  .canRequestFocus &&
+                                              _headerHomeNode.context != null) {
+                                            _headerHomeNode.requestFocus();
+                                          }
+                                          return KeyEventResult.handled;
+                                        }
+                                        if (event.logicalKey ==
+                                                LogicalKeyboardKey.arrowRight &&
+                                            i < navEntries.length - 1) {
+                                          final next = i + 1;
+                                          setState(() =>
+                                              selectedCategoryIndex = next);
+                                          _focusCategoryNode(next);
+                                          return KeyEventResult.handled;
+                                        }
+                                        if (event.logicalKey ==
+                                            LogicalKeyboardKey.arrowDown) {
+                                          _focusRightPane();
+                                          return KeyEventResult.handled;
+                                        }
+                                        return KeyEventResult.ignored;
+                                      },
+                                    ),
                                   ),
-                                ),
+                                ],
                               ],
-                            ],
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -3244,30 +3299,11 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                     child: Focus(
                       focusNode: _rightPaneScopeNode,
                       canRequestFocus: false,
-                      onKeyEvent: (node, event) {
-                        if (event is! KeyDownEvent &&
-                            event is! KeyRepeatEvent) {
-                          return KeyEventResult.ignored;
-                        }
-                        if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                          final prevFocus = FocusManager.instance.primaryFocus;
-                          final moved = FocusScope.of(context)
-                              .focusInDirection(TraversalDirection.up);
-                          final nextFocus = FocusManager.instance.primaryFocus;
-                          if (moved &&
-                              nextFocus != null &&
-                              nextFocus != prevFocus &&
-                              _isDescendantOfRightPane(nextFocus)) {
-                            return KeyEventResult.handled;
-                          }
-                          if (_focusCategoryNode(_safeSelectedIndex)) {
-                            return KeyEventResult.handled;
-                          }
-                          return KeyEventResult.ignored;
-                        }
+                      onKeyEvent: (_, event) {
                         if (event is KeyDownEvent &&
                             isTvBackKey(event.logicalKey) &&
-                            _rightPaneScopeNode.hasFocus) {
+                            (_rightPaneScopeNode.hasFocus ||
+                                _paneBodyScopeNode.hasFocus)) {
                           if (FloxTvBackCoordinator.tryDismissActiveTextInput(
                             context,
                           )) {
@@ -3279,30 +3315,66 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                         }
                         return KeyEventResult.ignored;
                       },
-                      child: FocusTraversalGroup(
-                        policy: ReadingOrderTraversalPolicy(),
-                        child: KeyedSubtree(
-                          key: ValueKey<String>(activeCategory.title),
-                          child: switch (safeIdx) {
-                            0 => _buildUnifiedGeneralPane(),
-                            1 => _buildUnifiedSourcesPane(),
-                            2 => const FloxPlaybackPane(),
-                            3 => _buildUnifiedNetworkPane(),
-                            4 => FloxDevicesBackupSettingsPane(
-                                onMoveUpToTopTabs: () =>
-                                    _focusCategoryNode(_safeSelectedIndex),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (_buildSubTabBarForCategory(safeIdx)
+                              case final subBar?)
+                            subBar,
+                          Expanded(
+                            child: _wrapPaneBody(
+                              KeyedSubtree(
+                                key: ValueKey<String>(
+                                  '${activeCategory.title}_${_activeSubIndexForCategory(safeIdx)}',
+                                ),
+                                child: switch (safeIdx) {
+                                  0 => switch (_generalSubIndex) {
+                                      1 => const FloxAppearancePane(),
+                                      2 => const FloxHomeAndDisplayPane(),
+                                      3 => const FloxCollectionsPane(),
+                                      _ => buildConfigurationPane(),
+                                    },
+                                  1 => _sourcesSubIndex.clamp(0, 1) == 1
+                                      ? buildTrackersPane()
+                                      : buildLiveTvPane(),
+                                  2 => FloxAddonsManagerPane(
+                                      showHeaderNav: false,
+                                      autofocusInitialControl: false,
+                                      onMoveUpToTopTabs: () =>
+                                          _focusCategoryNode(
+                                              _safeSelectedIndex),
+                                    ),
+                                  3 => FloxPlaybackPane(
+                                      firstFocusNode: _playbackFirstFocusNode,
+                                      onMoveUpToTopTabs: () =>
+                                          _focusCategoryNode(
+                                              _safeSelectedIndex),
+                                    ),
+                                  4 => _networkSubIndex.clamp(0, 1) == 1
+                                      ? FloxMetadataPane(
+                                          onEditTmdbKey: _openTmdbKeyDialog,
+                                        )
+                                      : buildConnectionsPane(),
+                                  5 => FloxDevicesBackupSettingsPane(
+                                      onMoveUpToTopTabs: () =>
+                                          _focusCategoryNode(
+                                              _safeSelectedIndex),
+                                    ),
+                                  6 => buildProfilesPane(),
+                                  7 => Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        const Expanded(child: FloxAboutPane()),
+                                        _buildLastExitReasonLine(),
+                                      ],
+                                    ),
+                                  _ => buildConfigurationPane(),
+                                },
                               ),
-                            5 => buildProfilesPane(),
-                            6 => Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  const Expanded(child: FloxAboutPane()),
-                                  _buildLastExitReasonLine(),
-                                ],
-                              ),
-                            _ => _buildUnifiedGeneralPane(),
-                          },
-                        ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -3845,6 +3917,9 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     return ValueListenableBuilder<IptvIngestionProgress>(
       valueListenable: FloxIptvIngestionStore.progressNotifier,
       builder: (_, __, ___) => FloxIptvSettingsPanel(
+        firstFocusNode: _firstIptvControlNode,
+        scrollController: _iptvScrollController,
+        onMoveUpToSubTabs: () => _focusSubTabPill(1, _sourcesSubIndex),
         onOpenPlaylistsScreen: _openIptvPlaylistsScreen,
         onOpenSportsHub: _openSportsHubFromSettings,
         onDisconnectPlaylist: _confirmDisconnectAllOrPickPlaylist,
@@ -4525,452 +4600,171 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     );
   }
 
+  int _activeSubIndexForCategory(int safeIdx) {
+    return switch (safeIdx) {
+      0 => _generalSubIndex,
+      1 => _sourcesSubIndex.clamp(0, 1),
+      4 => _networkSubIndex.clamp(0, 1),
+      _ => 0,
+    };
+  }
+
+  Widget? _buildSubTabBarForCategory(int safeIdx) {
+    return switch (safeIdx) {
+      0 => _buildUnifiedSubPillBar(
+          const [
+            (label: 'General', icon: Icons.tune_rounded),
+            (label: 'Appearance', icon: Icons.palette_outlined),
+            (label: 'Home & Display', icon: Icons.home_outlined),
+            (
+              label: 'Collections',
+              icon: Icons.collections_bookmark_outlined,
+            ),
+          ],
+          _generalSubIndex,
+          _generalSubNodes,
+          (i) => setState(() => _generalSubIndex = i),
+          onMoveDown: _focusFirstDescendantInBody,
+        ),
+      1 => _buildUnifiedSubPillBar(
+          const [
+            (label: 'IPTV & EPG', icon: Icons.live_tv_outlined),
+            (label: 'Trackers', icon: Icons.sync_alt_rounded),
+          ],
+          _sourcesSubIndex.clamp(0, 1),
+          _sourcesSubNodes,
+          (i) {
+            setState(() => _sourcesSubIndex = i);
+            if (i == 1) {
+              Future.microtask(
+                () => _fetchAndApplyVercelSync(
+                  onlyIfNewer: true,
+                  showErrors: false,
+                ),
+              );
+            }
+          },
+          onMoveDown: () {
+            if (_sourcesSubIndex.clamp(0, 1) == 0) {
+              if (_iptvScrollController.hasClients &&
+                  _iptvScrollController.offset > 0) {
+                _iptvScrollController.jumpTo(0);
+              }
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                if (!_focusNodeWithScroll(
+                  _firstIptvControlNode,
+                  alignment: 0.15,
+                )) {
+                  _focusFirstDescendantInBody();
+                }
+              });
+              return;
+            }
+            _focusFirstDescendantInBody();
+          },
+        ),
+      4 => _buildUnifiedSubPillBar(
+          const [
+            (label: 'Cloud & Sync', icon: Icons.cloud_sync_outlined),
+            (label: 'Metadata & Cache', icon: Icons.data_object_rounded),
+          ],
+          _networkSubIndex.clamp(0, 1),
+          _networkSubNodes,
+          (i) {
+            setState(() => _networkSubIndex = i);
+            if (i == 0) {
+              Future.microtask(
+                () => _fetchAndApplyVercelSync(
+                  onlyIfNewer: true,
+                  showErrors: false,
+                ),
+              );
+            }
+          },
+          onMoveDown: () {
+            if (_networkSubIndex.clamp(0, 1) == 0 &&
+                FloxSettingsStore.connections.isNotEmpty) {
+              if (_connectionsScrollController.hasClients &&
+                  _connectionsScrollController.offset > 0) {
+                _connectionsScrollController.jumpTo(0);
+              }
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                if (!_focusNodeWithScroll(
+                  _connectionCardNodeAt(0),
+                  alignment: 0.1,
+                )) {
+                  _focusFirstDescendantInBody();
+                }
+              });
+              return;
+            }
+            _focusFirstDescendantInBody();
+          },
+        ),
+      _ => null,
+    };
+  }
+
+  Widget _wrapPaneBody(Widget child) {
+    return FocusScope(
+      node: _paneBodyScopeNode,
+      child: Focus(
+        canRequestFocus: false,
+        onKeyEvent: (_, event) {
+          if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+            return KeyEventResult.ignored;
+          }
+          if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+            final prevFocus = FocusManager.instance.primaryFocus;
+            if (prevFocus == null || !_isDescendantOfPaneBody(prevFocus)) {
+              return _focusTopOrSubTabForCurrentPane()
+                  ? KeyEventResult.handled
+                  : KeyEventResult.ignored;
+            }
+            final moved =
+                _paneBodyScopeNode.focusInDirection(TraversalDirection.up);
+            final nextFocus = FocusManager.instance.primaryFocus;
+            if (moved &&
+                nextFocus != null &&
+                nextFocus != prevFocus &&
+                _isDescendantOfPaneBody(nextFocus)) {
+              return KeyEventResult.handled;
+            }
+            if (_focusTopOrSubTabForCurrentPane()) {
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
+          child: child,
+        ),
+      ),
+    );
+  }
+
   Future<void> _loadWebDavSyncConfig() async {
     final cfg = await WebDavSyncManager.instance.loadConfig();
     if (!mounted) return;
     setState(() => _webDavSyncConfig = cfg);
   }
 
-  Widget _buildWebDavTextField({
-    required TextEditingController controller,
-    required FocusNode focusNode,
-    required String label,
-    required String hint,
-    bool obscure = false,
-    FocusNode? nextFocus,
-  }) {
-    return TextField(
-      controller: controller,
-      focusNode: focusNode,
-      obscureText: obscure,
-      style: const TextStyle(
-        color: Colors.white,
-        fontSize: FloxTypography.bodyTitleSize,
-      ),
-      textInputAction:
-          nextFocus != null ? TextInputAction.next : TextInputAction.done,
-      onSubmitted: (_) {
-        safeRequestFocus(nextFocus);
-      },
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
-        labelStyle: const TextStyle(color: _tvAccent),
-        hintStyle: const TextStyle(color: Colors.white38),
-        filled: true,
-        fillColor: const Color(0xFF141824),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: Colors.white24),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: _tvAccent, width: 1.8),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _openWebDavSyncDialog() async {
-    final current = await WebDavSyncManager.instance.loadConfig();
-    if (!mounted) return;
-    final urlCtrl = TextEditingController(text: current.fileUrl);
-    final userCtrl = TextEditingController(text: current.username);
-    final passCtrl = TextEditingController(text: current.password);
-    final urlFocus = FocusNode(debugLabel: 'webdav_sync_url');
-    final userFocus = FocusNode(debugLabel: 'webdav_sync_user');
-    final passFocus = FocusNode(debugLabel: 'webdav_sync_pass');
-    final pullFocus = FocusNode(debugLabel: 'webdav_sync_pull');
-    final pushFocus = FocusNode(debugLabel: 'webdav_sync_push');
-    final closeFocus = FocusNode(debugLabel: 'webdav_sync_close');
-
-    bool isBusy = false;
-    bool statusIsError = false;
-    String statusText = current.isConfigured
-        ? (current.lastSyncedAt.isNotEmpty
-            ? 'Last synced: ${current.lastSyncedAt.split('T').first}'
-            : 'WebDAV credentials saved • ready to Pull or Push.')
-        : 'Enter your WebDAV file URL (e.g. https://.../flox_config.json), Username, and App Password.';
-
-    await showFloxDialogWithFocusRestore<void>(
-      context: context,
-      builder: (ctx) => TvBackScope(
-        canPop: true,
-        onDismissOverlay: () {
-          if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
-            safeRequestFocus(pullFocus);
-            return true;
-          }
-          return false;
-        },
-        child: StatefulBuilder(
-            builder: (dialogContext, setDlgState) {
-              Future<void> runSync({required bool isPull}) async {
-                if (isBusy) return;
-                setDlgState(() {
-                  isBusy = true;
-                  statusIsError = false;
-                  statusText = isPull
-                      ? 'Pulling flox_config.json from WebDAV...'
-                      : 'Backing up connections to WebDAV...';
-                });
-                final result = isPull
-                    ? await WebDavSyncManager.instance.pullConfig(
-                        fileUrl: urlCtrl.text,
-                        username: userCtrl.text,
-                        password: passCtrl.text,
-                      )
-                    : await WebDavSyncManager.instance.pushConfig(
-                        fileUrl: urlCtrl.text,
-                        username: userCtrl.text,
-                        password: passCtrl.text,
-                      );
-                final updatedCfg = await WebDavSyncManager.instance.loadConfig();
-                if (mounted) {
-                  setState(() => _webDavSyncConfig = updatedCfg);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      behavior: SnackBarBehavior.floating,
-                      backgroundColor: result.ok
-                          ? const Color(0xFF0F2922)
-                          : const Color(0xFF7F1D1D),
-                      content: Text(
-                        result.message,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  );
-                }
-                if (dialogContext.mounted) {
-                  setDlgState(() {
-                    isBusy = false;
-                    statusIsError = !result.ok;
-                    statusText = result.message;
-                  });
-                }
-              }
-
-              return Dialog(
-                backgroundColor: const Color(0xFF0E131F),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18),
-                  side: BorderSide(
-                    color: _tvAccent.withValues(alpha: 0.65),
-                    width: 1.4,
-                  ),
-                ),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(22),
-                    child: FocusTraversalGroup(
-                      policy: OrderedTraversalPolicy(),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(9),
-                                decoration: BoxDecoration(
-                                  color: _tvAccent.withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: _tvAccent.withValues(alpha: 0.5),
-                                  ),
-                                ),
-                                child: const Icon(
-                                  Icons.cloud_sync_rounded,
-                                  color: _tvAccent,
-                                  size: 20,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              const Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'WebDAV Cloud Config Sync',
-                                      style: TextStyle(
-                                        color: Colors.white,
-                                        fontSize:
-                                            FloxTypography.sectionHeaderSize,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                    Text(
-                                      'Sync all Debrid, Media Server, Tracker & IPTV connections via flox_config.json',
-                                      style: TextStyle(
-                                        color: Colors.white60,
-                                        fontSize: FloxTypography.subtitleSize,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 16),
-                          _buildWebDavTextField(
-                            controller: urlCtrl,
-                            focusNode: urlFocus,
-                            label: 'WebDAV File URL',
-                            hint: 'https://dav.example.com/flox/flox_config.json',
-                            nextFocus: userFocus,
-                          ),
-                          const SizedBox(height: 10),
-                          _buildWebDavTextField(
-                            controller: userCtrl,
-                            focusNode: userFocus,
-                            label: 'Username',
-                            hint: 'your-username',
-                            nextFocus: passFocus,
-                          ),
-                          const SizedBox(height: 10),
-                          _buildWebDavTextField(
-                            controller: passCtrl,
-                            focusNode: passFocus,
-                            label: 'App Password',
-                            hint: '••••••••••••',
-                            obscure: true,
-                            nextFocus: pullFocus,
-                          ),
-                          const SizedBox(height: 12),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 9,
-                            ),
-                            decoration: BoxDecoration(
-                              color: statusIsError
-                                  ? const Color(0xFF7F1D1D)
-                                      .withValues(alpha: 0.35)
-                                  : Colors.white.withValues(alpha: 0.05),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: statusIsError
-                                    ? const Color(0xFFF87171)
-                                    : Colors.white12,
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                if (isBusy)
-                                  const SizedBox(
-                                    width: 14,
-                                    height: 14,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: _tvAccent,
-                                    ),
-                                  )
-                                else
-                                  Icon(
-                                    statusIsError
-                                        ? Icons.error_outline_rounded
-                                        : Icons.info_outline_rounded,
-                                    size: 16,
-                                    color: statusIsError
-                                        ? const Color(0xFFF87171)
-                                        : const Color(0xFF34D399),
-                                  ),
-                                const SizedBox(width: 9),
-                                Expanded(
-                                  child: Text(
-                                    statusText,
-                                    style: TextStyle(
-                                      color: statusIsError
-                                          ? const Color(0xFFFCA5A5)
-                                          : Colors.white.withValues(alpha: 0.85),
-                                      fontSize: FloxTypography.subtitleSize,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          Wrap(
-                            spacing: 10,
-                            runSpacing: 10,
-                            alignment: WrapAlignment.end,
-                            children: [
-                              FloxTvFocusable(
-                                focusNode: pullFocus,
-                                borderRadius: BorderRadius.circular(10),
-                                onTap: isBusy ? null : () => runSync(isPull: true),
-                                builder: (_, focused) => Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 10,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: focused
-                                        ? const Color(0xFF34D399)
-                                        : const Color(0xFF34D399)
-                                            .withValues(alpha: 0.88),
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(
-                                      color: focused
-                                          ? Colors.white
-                                          : const Color(0xFF34D399),
-                                      width: focused ? 2.2 : 1.0,
-                                    ),
-                                  ),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.cloud_download_rounded,
-                                        size: 16,
-                                        color: Color(0xFF09101A),
-                                      ),
-                                      SizedBox(width: 7),
-                                      Text(
-                                        'Sync Now (Pull)',
-                                        style: TextStyle(
-                                          color: Color(0xFF09101A),
-                                          fontSize: FloxTypography.bodyTitleSize,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              FloxTvFocusable(
-                                focusNode: pushFocus,
-                                borderRadius: BorderRadius.circular(10),
-                                onTap:
-                                    isBusy ? null : () => runSync(isPull: false),
-                                builder: (_, focused) => Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 10,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: focused
-                                        ? _tvAccent
-                                        : const Color(0xEB141923),
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(
-                                      color: focused ? Colors.white : _tvAccent,
-                                      width: focused ? 2.2 : 1.2,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.cloud_upload_rounded,
-                                        size: 16,
-                                        color: focused
-                                            ? const Color(0xFF09101A)
-                                            : _tvAccent,
-                                      ),
-                                      const SizedBox(width: 7),
-                                      Text(
-                                        'Backup to Cloud (Push)',
-                                        style: TextStyle(
-                                          color: focused
-                                              ? const Color(0xFF09101A)
-                                              : Colors.white,
-                                          fontSize: FloxTypography.bodyTitleSize,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              FloxTvFocusable(
-                                focusNode: closeFocus,
-                                borderRadius: BorderRadius.circular(10),
-                                onTap: isBusy
-                                    ? null
-                                    : () async {
-                                        if (urlCtrl.text.trim().isNotEmpty) {
-                                          await WebDavSyncManager.instance
-                                              .saveConfig(
-                                            current.copyWith(
-                                              fileUrl: urlCtrl.text.trim(),
-                                              username: userCtrl.text.trim(),
-                                              password: passCtrl.text,
-                                            ),
-                                          );
-                                          await _loadWebDavSyncConfig();
-                                        }
-                                        if (ctx.mounted) Navigator.pop(ctx);
-                                      },
-                                builder: (_, focused) => Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 10,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: focused
-                                        ? const Color(0xFF1E293B)
-                                        : const Color(0xEB141923),
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(
-                                      color: focused
-                                          ? _tvAccent
-                                          : Colors.white24,
-                                      width: focused ? 2.0 : 1.0,
-                                    ),
-                                  ),
-                                  child: const Text(
-                                    'Save & Close',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: FloxTypography.bodyTitleSize,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-      ),
-    );
-
-    urlCtrl.dispose();
-    userCtrl.dispose();
-    passCtrl.dispose();
-    urlFocus.dispose();
-    userFocus.dispose();
-    passFocus.dispose();
-    pullFocus.dispose();
-    pushFocus.dispose();
-    closeFocus.dispose();
-  }
-
   Widget buildConnectionsPane() {
     final davHost = Uri.tryParse(_webDavSyncConfig.fileUrl.trim())?.host ?? '';
     final davSubtitle = _webDavSyncConfig.isConfigured
         ? '${davHost.isNotEmpty ? davHost : _webDavSyncConfig.fileUrl} • ${_webDavSyncConfig.lastSyncedAt.isNotEmpty ? 'Synced ${_webDavSyncConfig.lastSyncedAt.split('T').first}' : 'Credentials saved'}'
-        : 'Pull (GET) or Backup (PUT) flox_config.json across Fire TV, Android & Web';
+        : 'Optional cloud backup & WebDAV server login';
+    final items = FloxSettingsStore.connections;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'CONNECTIONS',
+          'CLOUD & SYNC',
           style: TextStyle(
             color: _tvAccent,
             fontSize: FloxTypography.badgeSize,
@@ -4980,7 +4774,7 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
         ),
         const SizedBox(height: 3),
         const Text(
-          'Services, all in one place.',
+          'Debrid, cloud sync & connected services.',
           style: TextStyle(
             color: Colors.white,
             fontSize: FloxTypography.sectionHeaderSize,
@@ -4989,205 +4783,189 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
         ),
         const SizedBox(height: 3),
         Text(
-          'Connect Debrid, cloud servers, trackers, or IPTV sources.',
+          'Firebase handles primary profile sync. Connect Debrid, WebDAV (optional), trackers, or IPTV below.',
           style: TextStyle(
             color: Colors.white.withValues(alpha: 0.55),
             fontSize: FloxTypography.bodyTitleSize,
           ),
         ),
-        const SizedBox(height: 12),
-        _TvFocusableContainer(
-          onTap: _openWebDavSyncDialog,
-          builder: (context, focused) => Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            decoration: BoxDecoration(
-              color: focused ? _tvFocusFill : const Color(0xFF111827),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: focused
-                    ? _tvAccent
-                    : (_webDavSyncConfig.isConfigured
-                        ? const Color(0xFF34D399).withValues(alpha: 0.5)
-                        : _tvAccent.withValues(alpha: 0.35)),
-                width: focused ? 2.0 : 1.1,
-              ),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: _tvAccent.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: const Icon(
-                    Icons.cloud_sync_rounded,
-                    color: _tvAccent,
-                    size: 19,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'WebDAV Sync (flox_config.json)',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: FloxTypography.bodyTitleSize,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      Text(
-                        davSubtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.62),
-                          fontSize: FloxTypography.subtitleSize,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: focused
-                        ? _tvAccent
-                        : const Color(0xFF34D399).withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: focused
-                          ? Colors.white
-                          : const Color(0xFF34D399).withValues(alpha: 0.5),
-                    ),
-                  ),
-                  child: Text(
-                    'Pull / Push',
-                    style: TextStyle(
-                      color: focused
-                          ? const Color(0xFF09101A)
-                          : const Color(0xFF34D399),
-                      fontSize: FloxTypography.subtitleSize,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         Expanded(
-          child: GridView.builder(
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 410,
-              mainAxisExtent: 58,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 10,
-            ),
-            itemCount: FloxSettingsStore.connections.length,
-            itemBuilder: (context, index) {
-              final item = FloxSettingsStore.connections[index];
-              final iptvProgress = FloxIptvIngestionStore.progressNotifier.value;
-              final isIptv = item.id == 'iptv';
-              final displaySubtitle = isIptv &&
-                      FloxIptvIngestionStore.hasHydratedContent
-                  ? 'Live ${FloxIptvIngestionStore.effectiveLiveCount} • Movies ${FloxIptvIngestionStore.effectiveVodCount} • Series ${FloxIptvIngestionStore.effectiveSeriesCount} • Programs ${FloxIptvIngestionStore.effectiveProgramCount}'
-                  : item.subtitle;
-              final displayStatus = isIptv && iptvProgress.isUpdating
-                  ? (iptvProgress.etaLabel.isNotEmpty
-                      ? iptvProgress.etaLabel
-                      : 'Syncing...')
-                  : item.statusText;
-              return _TvFocusableContainer(
-                onTap: () => openConnectionDialog(item),
-                builder: (context, focused) => Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: focused ? _tvFocusFill : const Color(0xFF111520),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: focused
-                          ? _tvAccent
-                          : (item.isConnected
-                              ? const Color(0xFF10B981).withValues(alpha: 0.35)
-                              : Colors.white.withValues(alpha: 0.08)),
-                      width: focused ? 1.8 : 1.0,
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 36,
-                        height: 36,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.06),
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        child: Text(
-                          item.badgeCode,
-                          style: const TextStyle(
-                            color: _tvAccent,
-                            fontSize: FloxTypography.bodyTitleSize,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              item.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: FloxTypography.bodyTitleSize,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            Text(
-                              displaySubtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.5),
-                                fontSize: FloxTypography.subtitleSize,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        displayStatus,
-                        style: TextStyle(
-                          color: item.isConnected
-                              ? const Color(0xFF34D399)
-                              : Colors.white54,
-                          fontSize: FloxTypography.subtitleSize,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final colCount = math.max(1, (constraints.maxWidth / 410).ceil());
+              return GridView.builder(
+                controller: _connectionsScrollController,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: colCount,
+                  mainAxisExtent: 62,
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 10,
                 ),
+                itemCount: items.length,
+                itemBuilder: (context, index) {
+                  final item = items[index];
+                  final iptvProgress =
+                      FloxIptvIngestionStore.progressNotifier.value;
+                  final isIptv = item.id == 'iptv';
+                  final isWebDav = item.id == 'webdav';
+                  final displayName = isWebDav ? 'WebDAV Sync' : item.name;
+                  final displaySubtitle = isWebDav
+                      ? davSubtitle
+                      : (isIptv && FloxIptvIngestionStore.hasHydratedContent
+                          ? 'Live ${FloxIptvIngestionStore.effectiveLiveCount} • Movies ${FloxIptvIngestionStore.effectiveVodCount} • Series ${FloxIptvIngestionStore.effectiveSeriesCount} • Programs ${FloxIptvIngestionStore.effectiveProgramCount}'
+                          : item.subtitle);
+                  final displayStatus = isWebDav
+                      ? (_webDavSyncConfig.isConfigured
+                          ? 'Configured'
+                          : 'Optional')
+                      : (isIptv && iptvProgress.isUpdating
+                          ? (iptvProgress.etaLabel.isNotEmpty
+                              ? iptvProgress.etaLabel
+                              : 'Syncing...')
+                          : item.statusText);
+                  final isConnected =
+                      isWebDav ? _webDavSyncConfig.isConfigured : item.isConnected;
+                  return _TvFocusableContainer(
+                    focusNode: _connectionCardNodeAt(index),
+                    onKeyEvent: (_, event) {
+                      if (event is! KeyDownEvent &&
+                          event is! KeyRepeatEvent) {
+                        return KeyEventResult.ignored;
+                      }
+                      final key = event.logicalKey;
+                      if (key == LogicalKeyboardKey.arrowUp) {
+                        if (index - colCount >= 0) {
+                          _focusNodeWithScroll(
+                            _connectionCardNodeAt(index - colCount),
+                            alignment: 0.25,
+                          );
+                        } else {
+                          _focusSubTabPill(4, _networkSubIndex);
+                        }
+                        return KeyEventResult.handled;
+                      }
+                      if (key == LogicalKeyboardKey.arrowDown) {
+                        if (index + colCount < items.length) {
+                          _focusNodeWithScroll(
+                            _connectionCardNodeAt(index + colCount),
+                            alignment: 0.75,
+                          );
+                        } else if (index < items.length - 1) {
+                          _focusNodeWithScroll(
+                            _connectionCardNodeAt(items.length - 1),
+                            alignment: 0.75,
+                          );
+                        }
+                        return KeyEventResult.handled;
+                      }
+                      if (key == LogicalKeyboardKey.arrowLeft) {
+                        if (index % colCount > 0) {
+                          _focusNodeWithScroll(
+                            _connectionCardNodeAt(index - 1),
+                            alignment: 0.5,
+                          );
+                        }
+                        return KeyEventResult.handled;
+                      }
+                      if (key == LogicalKeyboardKey.arrowRight) {
+                        if ((index % colCount) < colCount - 1 &&
+                            index + 1 < items.length) {
+                          _focusNodeWithScroll(
+                            _connectionCardNodeAt(index + 1),
+                            alignment: 0.5,
+                          );
+                        }
+                        return KeyEventResult.handled;
+                      }
+                      return KeyEventResult.ignored;
+                    },
+                    onTap: () => openConnectionDialog(item),
+                    builder: (context, focused) => AnimatedContainer(
+                      duration: const Duration(milliseconds: 110),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: focused ? _tvFocusFill : const Color(0xFF111520),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: focused
+                              ? _tvAccent
+                              : (isConnected
+                                  ? const Color(0xFF10B981)
+                                      .withValues(alpha: 0.45)
+                                  : Colors.white.withValues(alpha: 0.10)),
+                          width: focused ? 2.4 : 1.0,
+                        ),
+                        boxShadow: focused ? const [kFloxTvFocusGlow] : null,
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 36,
+                            height: 36,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: focused
+                                  ? _tvAccent.withValues(alpha: 0.24)
+                                  : Colors.white.withValues(alpha: 0.06),
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Text(
+                              item.badgeCode,
+                              style: const TextStyle(
+                                color: _tvAccent,
+                                fontSize: FloxTypography.bodyTitleSize,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  displayName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: FloxTypography.bodyTitleSize,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  displaySubtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.55),
+                                    fontSize: FloxTypography.subtitleSize,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            displayStatus,
+                            style: TextStyle(
+                              color: isConnected
+                                  ? const Color(0xFF34D399)
+                                  : Colors.white54,
+                              fontSize: FloxTypography.subtitleSize,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
               );
             },
           ),
@@ -5307,102 +5085,6 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
           activeThumbColor: _tvAccent,
           onChanged: (v) =>
               setState(() => FloxSettingsStore.hardwareDecoding = v),
-        ),
-      ],
-      ),
-    );
-  }
-
-  Widget buildSourcesAndAddonsPane() {
-    return Scrollbar(
-      controller: _sourcesScrollController,
-      thumbVisibility: true,
-      trackVisibility: true,
-      thickness: 8,
-      radius: const Radius.circular(6),
-      child: ListView(
-        controller: _sourcesScrollController,
-        padding: const EdgeInsets.only(right: 12, bottom: 28),
-        children: [
-          const Text(
-            'STREAM FILTERS',
-          style: TextStyle(
-            color: _tvAccent,
-            fontSize: FloxTypography.badgeSize,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 1.4,
-          ),
-        ),
-        const SizedBox(height: 4),
-        const Text(
-          'Manage active Stremio addons, CloudStream repositories, and QR source sync cleanly.',
-          style: TextStyle(
-            color: Colors.white70,
-            fontSize: FloxTypography.bodyTitleSize,
-          ),
-        ),
-        const SizedBox(height: 16),
-        _ConfigQuickActionCard(
-          icon: Icons.extension_rounded,
-          title: 'Browse & Manage Addons',
-          subtitle: 'Open the full Addons hub for community catalogs, repos & installed extensions',
-          onTap: () {
-            if (widget.onOpenAddons != null) {
-              widget.onOpenAddons!();
-              return;
-            }
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (routeCtx) => Scaffold(
-                  backgroundColor: FloxExtendedSettingsStore.effectiveBackground,
-                  body: SafeArea(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(28, 16, 28, 16),
-                      child: FloxAddonsManagerPane(
-                        onBack: () => Navigator.of(routeCtx).maybePop(),
-                        onHome: () => Navigator.of(routeCtx)
-                            .popUntil((route) => route.isFirst),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-        const SizedBox(height: 10),
-        _ConfigQuickActionCard(
-          icon: Icons.extension_rounded,
-          title: 'Add Stremio Addon (manifest.json)',
-          subtitle: 'Install or inspect custom metadata & stream addons',
-          onTap: _quickAddStremioAddonDialog,
-        ),
-        const SizedBox(height: 10),
-        _ConfigQuickActionCard(
-          icon: Icons.hub_rounded,
-          title: 'Add CloudStream Repo & Plugins',
-          subtitle: 'Import repo.json / CS.json repositories',
-          onTap: _quickAddCloudStreamRepoDialog,
-        ),
-        const SizedBox(height: 10),
-        _ConfigQuickActionCard(
-          icon: Icons.qr_code_scanner_rounded,
-          title: 'QR Companion & Raw JSON Sync',
-          subtitle: 'Push sources cleanly from the OmiaTV mobile web configurator',
-          onTap: () => FloxQrImportService.showImportDialog(
-            context,
-            initialTarget: FloxQrTarget.all,
-            onImported: () => setState(() {}),
-          ),
-        ),
-        const SizedBox(height: 10),
-        _ConfigQuickActionCard(
-          icon: Icons.public_rounded,
-          title: 'Web CORS Proxy URL',
-          subtitle: FloxSettingsStore.webCorsProxyUrl.trim().isNotEmpty
-              ? 'Web only • ${FloxSettingsStore.webCorsProxyUrl.trim()}'
-              : 'Optional (blank by default) • Prefix Web M3U/EPG & Stremio requests',
-          onTap: _editWebCorsProxyDialog,
         ),
       ],
       ),
@@ -5529,10 +5211,14 @@ class _ConfigQuickActionCard extends StatelessWidget {
 }
 
 class _TvFocusableContainer extends StatelessWidget {
+  final FocusNode? focusNode;
+  final KeyEventResult Function(FocusNode node, KeyEvent event)? onKeyEvent;
   final VoidCallback onTap;
   final Widget Function(BuildContext context, bool focused) builder;
 
   const _TvFocusableContainer({
+    this.focusNode,
+    this.onKeyEvent,
     required this.onTap,
     required this.builder,
   });
@@ -5540,8 +5226,577 @@ class _TvFocusableContainer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return FloxTvFocusable(
+      focusNode: focusNode,
+      onKeyEvent: onKeyEvent,
       onTap: onTap,
       builder: builder,
+    );
+  }
+}
+
+class FloxWebDavLoginScreen extends StatefulWidget {
+  final WebDavSyncConfig initialConfig;
+  final VoidCallback? onConfigChanged;
+
+  const FloxWebDavLoginScreen({
+    super.key,
+    required this.initialConfig,
+    this.onConfigChanged,
+  });
+
+  @override
+  State<FloxWebDavLoginScreen> createState() => _FloxWebDavLoginScreenState();
+}
+
+class _FloxWebDavLoginScreenState extends State<FloxWebDavLoginScreen> {
+  static const Color _accent = kFloxTvAccent;
+
+  late final TextEditingController _urlCtrl =
+      TextEditingController(text: widget.initialConfig.fileUrl);
+  late final TextEditingController _userCtrl =
+      TextEditingController(text: widget.initialConfig.username);
+  late final TextEditingController _passCtrl =
+      TextEditingController(text: widget.initialConfig.password);
+
+  final FocusNode _backFocus = FocusNode(debugLabel: 'webdav_login_back');
+  final FocusNode _homeFocus = FocusNode(debugLabel: 'webdav_login_home');
+  final FocusNode _urlFocus = FocusNode(debugLabel: 'webdav_login_url');
+  final FocusNode _userFocus = FocusNode(debugLabel: 'webdav_login_user');
+  final FocusNode _passFocus = FocusNode(debugLabel: 'webdav_login_pass');
+  final FocusNode _testFocus = FocusNode(debugLabel: 'webdav_login_test');
+  final FocusNode _pullFocus = FocusNode(debugLabel: 'webdav_login_pull');
+  final FocusNode _pushFocus = FocusNode(debugLabel: 'webdav_login_push');
+  final FocusNode _saveFocus = FocusNode(debugLabel: 'webdav_login_save');
+
+  bool _isBusy = false;
+  bool _statusIsError = false;
+  String _statusText = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _statusText = widget.initialConfig.isConfigured
+        ? (widget.initialConfig.lastSyncedAt.isNotEmpty
+            ? 'Last synced: ${widget.initialConfig.lastSyncedAt.split('T').first}'
+            : 'Credentials saved • Test Connection, Pull, or Push below.')
+        : 'Enter your WebDAV file URL (e.g. https://dav.example.com/flox_config.json), Username, and App Password.';
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      safeRequestFocus(_backFocus, isMounted: () => mounted);
+    });
+  }
+
+  @override
+  void dispose() {
+    _urlCtrl.dispose();
+    _userCtrl.dispose();
+    _passCtrl.dispose();
+    _backFocus.dispose();
+    _homeFocus.dispose();
+    _urlFocus.dispose();
+    _userFocus.dispose();
+    _passFocus.dispose();
+    _testFocus.dispose();
+    _pullFocus.dispose();
+    _pushFocus.dispose();
+    _saveFocus.dispose();
+    super.dispose();
+  }
+
+  Uri _resolveUri(String rawUrl) {
+    final clean = rawUrl.trim();
+    if (kIsWeb) {
+      final proxy = FloxSettingsStore.webCorsProxyUrl.trim();
+      if (proxy.isNotEmpty) {
+        final sep = proxy.contains('?') ? '&' : '?';
+        return Uri.parse('$proxy${sep}url=${Uri.encodeComponent(clean)}');
+      }
+    }
+    return Uri.parse(clean);
+  }
+
+  void _showSnack(bool ok, String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor:
+            ok ? const Color(0xFF0F2922) : const Color(0xFF7F1D1D),
+        content: Text(
+          message,
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _persistCredentials({String? lastSyncedAt}) async {
+    final url = _urlCtrl.text.trim();
+    final user = _userCtrl.text.trim();
+    final pass = _passCtrl.text;
+    final nextCfg = WebDavSyncConfig(
+      fileUrl: url,
+      username: user,
+      password: pass,
+      lastSyncedAt: lastSyncedAt ?? widget.initialConfig.lastSyncedAt,
+    );
+    await WebDavSyncManager.instance.saveConfig(nextCfg);
+    final conn = FloxSettingsStore.connectionById('webdav');
+    conn.serverUrl = url;
+    conn.username = user;
+    conn.password = pass;
+    conn.isConnected = url.isNotEmpty;
+    conn.statusText = url.isNotEmpty ? 'Configured' : 'Optional';
+    await FloxProfileStorage.saveConnections();
+    FloxSettingsStore.notifySyncChanged();
+    widget.onConfigChanged?.call();
+  }
+
+  Future<void> _testConnection() async {
+    if (_isBusy) return;
+    final cleanUrl = _urlCtrl.text.trim();
+    if (cleanUrl.isEmpty ||
+        (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://'))) {
+      setState(() {
+        _statusIsError = true;
+        _statusText =
+            'Enter a valid WebDAV URL starting with http:// or https://.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isBusy = true;
+      _statusIsError = false;
+      _statusText = 'Testing connection to WebDAV server...';
+    });
+
+    final client = http.Client();
+    try {
+      final headers = <String, String>{
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+      };
+      if (_userCtrl.text.trim().isNotEmpty || _passCtrl.text.isNotEmpty) {
+        headers['Authorization'] = WebDavSyncManager.buildBasicAuthHeader(
+          _userCtrl.text,
+          _passCtrl.text,
+        );
+      }
+      final uri = _resolveUri(cleanUrl);
+      http.Response res =
+          await client.head(uri, headers: headers).timeout(
+                const Duration(seconds: 12),
+              );
+      if (res.statusCode == 405 || res.statusCode == 501) {
+        res = await client
+            .get(uri, headers: {...headers, 'Range': 'bytes=0-0'})
+            .timeout(const Duration(seconds: 12));
+      }
+      final ok = (res.statusCode >= 200 && res.statusCode < 300) ||
+          res.statusCode == 404;
+      final msg = switch (res.statusCode) {
+        >= 200 && < 300 =>
+          'Connected! Server & credentials verified (HTTP ${res.statusCode}).',
+        404 =>
+          'Server reachable & auth OK (HTTP 404 — file not created yet; use Push Sync).',
+        401 || 403 =>
+          'Authentication failed (HTTP ${res.statusCode}). Check Username & App Password.',
+        _ => 'Connection test returned HTTP ${res.statusCode}.',
+      };
+      if (!mounted) return;
+      setState(() {
+        _isBusy = false;
+        _statusIsError = !ok;
+        _statusText = msg;
+      });
+      _showSnack(ok, msg);
+    } catch (e) {
+      if (!mounted) return;
+      final msg = 'Connection failed: $e';
+      setState(() {
+        _isBusy = false;
+        _statusIsError = true;
+        _statusText = msg;
+      });
+      _showSnack(false, msg);
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<void> _runSync({required bool isPull}) async {
+    if (_isBusy) return;
+    setState(() {
+      _isBusy = true;
+      _statusIsError = false;
+      _statusText = isPull
+          ? 'Pulling flox_config.json from WebDAV...'
+          : 'Pushing backup configuration to WebDAV...';
+    });
+    final result = isPull
+        ? await WebDavSyncManager.instance.pullConfig(
+            fileUrl: _urlCtrl.text,
+            username: _userCtrl.text,
+            password: _passCtrl.text,
+          )
+        : await WebDavSyncManager.instance.pushConfig(
+            fileUrl: _urlCtrl.text,
+            username: _userCtrl.text,
+            password: _passCtrl.text,
+          );
+    if (result.ok) {
+      await _persistCredentials(lastSyncedAt: DateTime.now().toIso8601String());
+    }
+    if (!mounted) return;
+    setState(() {
+      _isBusy = false;
+      _statusIsError = !result.ok;
+      _statusText = result.message;
+    });
+    _showSnack(result.ok, result.message);
+  }
+
+  Future<void> _saveAndClose() async {
+    if (_isBusy) return;
+    setState(() {
+      _isBusy = true;
+      _statusIsError = false;
+      _statusText = 'Saving WebDAV credentials...';
+    });
+    await _persistCredentials();
+    if (!mounted) return;
+    _showSnack(true, 'WebDAV credentials saved.');
+    Navigator.of(context).maybePop();
+  }
+
+  Widget _actionButton({
+    required FocusNode focusNode,
+    required IconData icon,
+    required String label,
+    required Color accentColor,
+    required FocusNode? prevFocus,
+    required FocusNode? nextFocus,
+    required VoidCallback onTap,
+  }) {
+    return FloxTvFocusable(
+      focusNode: focusNode,
+      borderRadius: BorderRadius.circular(11),
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+          return KeyEventResult.ignored;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+          safeRequestFocus(_passFocus, isMounted: () => mounted);
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
+            prevFocus != null) {
+          safeRequestFocus(prevFocus, isMounted: () => mounted);
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.arrowRight &&
+            nextFocus != null) {
+          safeRequestFocus(nextFocus, isMounted: () => mounted);
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      onTap: _isBusy ? null : onTap,
+      builder: (_, focused) {
+        final fg = focused ? kFloxTvInvertedText : Colors.white;
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          decoration: BoxDecoration(
+            color: focused ? kFloxTvFocusFill : const Color(0xFF141B29),
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+              color: focused ? kFloxTvFocusFill : accentColor.withValues(alpha: 0.65),
+              width: focused ? 2.2 : 1.2,
+            ),
+            boxShadow: focused ? kFloxTvDoubleRingShadows : null,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 17, color: focused ? kFloxTvInvertedText : accentColor),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: TextStyle(
+                  color: fg,
+                  fontSize: FloxTypography.bodyTitleSize,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TvBackScope(
+      canPop: true,
+      onDismissOverlay: () {
+        if (FloxTvBackCoordinator.tryDismissActiveTextInput(context)) {
+          safeRequestFocus(_backFocus, isMounted: () => mounted);
+          return true;
+        }
+        return false;
+      },
+      child: Scaffold(
+        backgroundColor: FloxExtendedSettingsStore.effectiveBackground,
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(28, 22, 28, 22),
+            child: FocusTraversalGroup(
+              policy: OrderedTraversalPolicy(),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      FloxInnerBackHomeHeader(
+                        backFocusNode: _backFocus,
+                        homeFocusNode: _homeFocus,
+                        autofocusBack: true,
+                        onBack: () => Navigator.of(context).maybePop(),
+                        onHome: () => Navigator.of(context)
+                            .popUntil((route) => route.isFirst),
+                        onMoveDown: () => safeRequestFocus(
+                          _urlFocus,
+                          isMounted: () => mounted,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      const Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'WEBDAV LOGIN & SYNC',
+                            style: TextStyle(
+                              color: _accent,
+                              fontSize: FloxTypography.badgeSize,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 1.4,
+                            ),
+                          ),
+                          Text(
+                            'Optional cloud config backup & WebDAV server credentials',
+                            style: TextStyle(
+                              color: Colors.white70,
+                              fontSize: FloxTypography.subtitleSize,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 680),
+                          child: FloxCurvedPanel(
+                            padding: const EdgeInsets.all(24),
+                            radius: 18,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: _accent.withValues(alpha: 0.16),
+                                        borderRadius: BorderRadius.circular(11),
+                                        border: Border.all(
+                                          color: _accent.withValues(alpha: 0.5),
+                                        ),
+                                      ),
+                                      child: const Icon(
+                                        Icons.cloud_sync_rounded,
+                                        color: _accent,
+                                        size: 22,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    const Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Connect WebDAV Server',
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: FloxTypography
+                                                  .sectionHeaderSize,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                          Text(
+                                            'Firebase remains your primary sync. Use WebDAV optionally for flox_config.json backup & restore.',
+                                            style: TextStyle(
+                                              color: Colors.white60,
+                                              fontSize:
+                                                  FloxTypography.subtitleSize,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 20),
+                                FloxTvDialogTextField(
+                                  controller: _urlCtrl,
+                                  focusNode: _urlFocus,
+                                  prevFocusNode: _backFocus,
+                                  nextFocusNode: _userFocus,
+                                  keyboardType: TextInputType.url,
+                                  labelText: 'Server URL / WebDAV File URL',
+                                  hintText:
+                                      'https://dav.example.com/flox/flox_config.json',
+                                ),
+                                const SizedBox(height: 12),
+                                FloxTvDialogTextField(
+                                  controller: _userCtrl,
+                                  focusNode: _userFocus,
+                                  prevFocusNode: _urlFocus,
+                                  nextFocusNode: _passFocus,
+                                  labelText: 'Username',
+                                  hintText: 'your-username',
+                                ),
+                                const SizedBox(height: 12),
+                                FloxTvDialogTextField(
+                                  controller: _passCtrl,
+                                  focusNode: _passFocus,
+                                  prevFocusNode: _userFocus,
+                                  nextFocusNode: _testFocus,
+                                  obscureText: true,
+                                  labelText: 'Password / App Password',
+                                  hintText: '••••••••••••',
+                                ),
+                                const SizedBox(height: 16),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 11,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: _statusIsError
+                                        ? const Color(0xFF7F1D1D)
+                                            .withValues(alpha: 0.35)
+                                        : Colors.white.withValues(alpha: 0.05),
+                                    borderRadius: BorderRadius.circular(11),
+                                    border: Border.all(
+                                      color: _statusIsError
+                                          ? const Color(0xFFF87171)
+                                          : Colors.white12,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      if (_isBusy)
+                                        const SizedBox(
+                                          width: 15,
+                                          height: 15,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: _accent,
+                                          ),
+                                        )
+                                      else
+                                        Icon(
+                                          _statusIsError
+                                              ? Icons.error_outline_rounded
+                                              : Icons.info_outline_rounded,
+                                          size: 17,
+                                          color: _statusIsError
+                                              ? const Color(0xFFF87171)
+                                              : const Color(0xFF34D399),
+                                        ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          _statusText,
+                                          style: TextStyle(
+                                            color: _statusIsError
+                                                ? const Color(0xFFFCA5A5)
+                                                : Colors.white
+                                                    .withValues(alpha: 0.86),
+                                            fontSize:
+                                                FloxTypography.subtitleSize,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 20),
+                                Wrap(
+                                  spacing: 10,
+                                  runSpacing: 10,
+                                  children: [
+                                    _actionButton(
+                                      focusNode: _testFocus,
+                                      icon: Icons.network_check_rounded,
+                                      label: 'Test Connection',
+                                      accentColor: _accent,
+                                      prevFocus: null,
+                                      nextFocus: _pullFocus,
+                                      onTap: _testConnection,
+                                    ),
+                                    _actionButton(
+                                      focusNode: _pullFocus,
+                                      icon: Icons.cloud_download_rounded,
+                                      label: 'Pull Sync (GET)',
+                                      accentColor: const Color(0xFF34D399),
+                                      prevFocus: _testFocus,
+                                      nextFocus: _pushFocus,
+                                      onTap: () => _runSync(isPull: true),
+                                    ),
+                                    _actionButton(
+                                      focusNode: _pushFocus,
+                                      icon: Icons.cloud_upload_rounded,
+                                      label: 'Push Sync (PUT)',
+                                      accentColor: _accent,
+                                      prevFocus: _pullFocus,
+                                      nextFocus: _saveFocus,
+                                      onTap: () => _runSync(isPull: false),
+                                    ),
+                                    _actionButton(
+                                      focusNode: _saveFocus,
+                                      icon: Icons.save_rounded,
+                                      label: 'Save & Back',
+                                      accentColor: Colors.white70,
+                                      prevFocus: _pushFocus,
+                                      nextFocus: null,
+                                      onTap: _saveAndClose,
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
