@@ -701,4 +701,428 @@ class StalkerPortalClient {
       client.close();
     }
   }
+
+  /// Fetches VOD Movie categories (`?type=vod&action=get_categories&JsHttpRequest=1-xml`).
+  static Future<List<StalkerVodCategory>> fetchVodCategories({
+    required StalkerHandshakeResult handshake,
+    String customHeader = '',
+    Duration timeout = const Duration(seconds: 20),
+  }) =>
+      _fetchVodOrSeriesCategories(
+        handshake: handshake,
+        type: 'vod',
+        customHeader: customHeader,
+        timeout: timeout,
+      );
+
+  /// Fetches Series categories (`?type=series&action=get_categories&JsHttpRequest=1-xml`).
+  static Future<List<StalkerVodCategory>> fetchSeriesCategories({
+    required StalkerHandshakeResult handshake,
+    String customHeader = '',
+    Duration timeout = const Duration(seconds: 20),
+  }) =>
+      _fetchVodOrSeriesCategories(
+        handshake: handshake,
+        type: 'series',
+        customHeader: customHeader,
+        timeout: timeout,
+      );
+
+  static Future<List<StalkerVodCategory>> _fetchVodOrSeriesCategories({
+    required StalkerHandshakeResult handshake,
+    required String type,
+    String customHeader = '',
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (!handshake.ok || handshake.resolvedEndpoint.isEmpty) {
+      return const [];
+    }
+    final headers = buildHeaders(
+      mac: handshake.normalizedMac,
+      token: handshake.token,
+      customHeader: customHeader,
+    );
+    final uri = buildActionUri(handshake.resolvedEndpoint, {
+      'type': type,
+      'action': 'get_categories',
+      'JsHttpRequest': '1-xml',
+    });
+
+    final client = http.Client();
+    try {
+      final res = await _getWithRedirects(
+        uri,
+        headers: headers,
+        timeout: timeout,
+        client: client,
+      );
+      if (res.statusCode < 200 || res.statusCode >= 300) return const [];
+      final json = tryParseStalkerJson(res);
+      final js = json?['js'];
+      if (js is! List) return const [];
+
+      final out = <StalkerVodCategory>[];
+      for (final raw in js) {
+        if (raw is! Map) continue;
+        final id = (raw['id'] ?? '').toString().trim();
+        final title = (raw['title'] ?? raw['name'] ?? '').toString().trim();
+        if (id.isEmpty && title.isEmpty) continue;
+        out.add(StalkerVodCategory(
+          id: id,
+          title: title.isEmpty ? 'Uncategorized' : title,
+          alias: (raw['alias'] ?? '').toString().trim(),
+          isCensored: (raw['censored'] ?? '0').toString() == '1',
+        ));
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    } finally {
+      client.close();
+    }
+  }
+
+  /// Fetches a page of VOD Movies (`?type=vod&action=get_ordered_list&category=<id>&p=<page>&sortby=added&JsHttpRequest=1-xml`).
+  static Future<StalkerPaginatedResult> fetchVodItems({
+    required StalkerHandshakeResult handshake,
+    required String categoryId,
+    int page = 1,
+    String categoryName = '',
+    String customHeader = '',
+    Duration timeout = const Duration(seconds: 20),
+    http.Client? client,
+  }) =>
+      _fetchOrderedList(
+        handshake: handshake,
+        type: 'vod',
+        categoryId: categoryId,
+        categoryName: categoryName,
+        page: page,
+        customHeader: customHeader,
+        timeout: timeout,
+        sharedClient: client,
+      );
+
+  /// Fetches a page of Series (`?type=series&action=get_ordered_list&category=<id>&p=<page>&sortby=added&JsHttpRequest=1-xml`).
+  static Future<StalkerPaginatedResult> fetchSeriesItems({
+    required StalkerHandshakeResult handshake,
+    required String categoryId,
+    int page = 1,
+    String categoryName = '',
+    String customHeader = '',
+    Duration timeout = const Duration(seconds: 20),
+    http.Client? client,
+  }) =>
+      _fetchOrderedList(
+        handshake: handshake,
+        type: 'series',
+        categoryId: categoryId,
+        categoryName: categoryName,
+        page: page,
+        customHeader: customHeader,
+        timeout: timeout,
+        sharedClient: client,
+      );
+
+  static Future<StalkerPaginatedResult> _fetchOrderedList({
+    required StalkerHandshakeResult handshake,
+    required String type,
+    required String categoryId,
+    required String categoryName,
+    required int page,
+    String customHeader = '',
+    Duration timeout = const Duration(seconds: 20),
+    http.Client? sharedClient,
+  }) async {
+    if (!handshake.ok || handshake.resolvedEndpoint.isEmpty) {
+      return StalkerPaginatedResult(
+        items: const [],
+        totalItems: 0,
+        maxPageItems: 0,
+        page: page,
+      );
+    }
+
+    final headers = buildHeaders(
+      mac: handshake.normalizedMac,
+      token: handshake.token,
+      customHeader: customHeader,
+    );
+    final uri = buildActionUri(handshake.resolvedEndpoint, {
+      'type': type,
+      'action': 'get_ordered_list',
+      'category': categoryId.isEmpty ? '*' : categoryId,
+      'p': '$page',
+      'sortby': 'added',
+      'JsHttpRequest': '1-xml',
+    });
+
+    final originUri = Uri.tryParse(handshake.resolvedEndpoint);
+    final origin = (originUri != null && originUri.hasScheme && originUri.host.isNotEmpty)
+        ? '${originUri.scheme}://${originUri.host}${originUri.hasPort ? ':${originUri.port}' : ''}'
+        : '';
+
+    final client = sharedClient ?? http.Client();
+    try {
+      http.Response? res;
+      for (int attempt = 0; attempt < 2; attempt++) {
+        res = await _getWithRedirects(
+          uri,
+          headers: headers,
+          timeout: timeout,
+          client: client,
+        );
+        if ((res.statusCode == 429 || res.statusCode == 503) && attempt == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 1500));
+          continue;
+        }
+        break;
+      }
+      if (res == null || res.statusCode < 200 || res.statusCode >= 300) {
+        return StalkerPaginatedResult(
+          items: const [],
+          totalItems: 0,
+          maxPageItems: 0,
+          page: page,
+        );
+      }
+
+      final json = tryParseStalkerJson(res);
+      final js = json?['js'];
+      if (js is! Map) {
+        return StalkerPaginatedResult(
+          items: const [],
+          totalItems: 0,
+          maxPageItems: 0,
+          page: page,
+        );
+      }
+
+      final totalItems = _parseDynamicInt(js['total_items']);
+      final maxPageItems = _parseDynamicInt(js['max_page_items']);
+      final rawList = js['data'];
+      if (rawList is! List) {
+        return StalkerPaginatedResult(
+          items: const [],
+          totalItems: totalItems,
+          maxPageItems: maxPageItems,
+          page: page,
+        );
+      }
+
+      final isSeries = type == 'series';
+      final items = <StalkerVodItem>[];
+      for (final raw in rawList) {
+        if (raw is! Map) continue;
+        final id = (raw['id'] ?? '').toString().trim();
+        if (id.isEmpty) continue;
+        final name =
+            (raw['name'] ?? raw['o_name'] ?? 'Untitled').toString().trim();
+        final itemCatId = (raw['category_id'] ?? categoryId).toString().trim();
+        final rawPoster =
+            (raw['screenshot_uri'] ?? raw['pic'] ?? raw['cover'] ?? '')
+                .toString()
+                .trim();
+        final posterUrl = _resolveMediaUrl(rawPoster, origin);
+        final rawAdded = (raw['added'] ?? '').toString().trim();
+        final genre = (raw['genres_str'] ?? raw['genre'] ?? categoryName)
+            .toString()
+            .trim();
+
+        items.add(StalkerVodItem(
+          id: id,
+          name: name,
+          categoryId: itemCatId,
+          categoryName: categoryName,
+          cmd: (raw['cmd'] ?? '').toString().trim(),
+          posterUrl: posterUrl,
+          description:
+              (raw['description'] ?? raw['plot'] ?? '').toString().trim(),
+          genre: genre,
+          year: (raw['year'] ?? '').toString().trim(),
+          rating: (raw['rating_imdb'] ?? raw['rating_kinopoisk'] ?? '')
+              .toString()
+              .trim(),
+          duration: (raw['time'] ?? '').toString().trim(),
+          addedTs: _parseAddedTs(rawAdded),
+          tmdbId: (raw['tmdb_id'] ?? '').toString().trim(),
+          isSeries: isSeries,
+        ));
+      }
+
+      return StalkerPaginatedResult(
+        items: items,
+        totalItems: totalItems,
+        maxPageItems: maxPageItems,
+        page: page,
+      );
+    } catch (_) {
+      return StalkerPaginatedResult(
+        items: const [],
+        totalItems: 0,
+        maxPageItems: 0,
+        page: page,
+      );
+    } finally {
+      if (sharedClient == null) {
+        client.close();
+      }
+    }
+  }
+
+  /// Resolves a Stalker VOD `cmd` into a playable stream URL via
+  /// `?type=vod&action=create_link&cmd=<cmd>&JsHttpRequest=1-xml`.
+  static Future<String?> createLink({
+    required StalkerHandshakeResult handshake,
+    required String cmd,
+    String type = 'vod',
+    String customHeader = '',
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    final trimmedCmd = cmd.trim();
+    if (!handshake.ok ||
+        handshake.resolvedEndpoint.isEmpty ||
+        trimmedCmd.isEmpty) {
+      return null;
+    }
+
+    final headers = buildHeaders(
+      mac: handshake.normalizedMac,
+      token: handshake.token,
+      customHeader: customHeader,
+    );
+    final uri = buildActionUri(handshake.resolvedEndpoint, {
+      'type': type,
+      'action': 'create_link',
+      'cmd': trimmedCmd,
+      'JsHttpRequest': '1-xml',
+    });
+
+    final client = http.Client();
+    try {
+      final res = await _getWithRedirects(
+        uri,
+        headers: headers,
+        timeout: timeout,
+        client: client,
+      );
+      if (res.statusCode < 200 || res.statusCode >= 300) return null;
+      final json = tryParseStalkerJson(res);
+      final js = json?['js'];
+      String rawLink = '';
+      if (js is Map) {
+        rawLink = (js['cmd'] ?? js['url'] ?? '').toString().trim();
+      } else if (js is String) {
+        rawLink = js.trim();
+      }
+      if (rawLink.isEmpty) return null;
+      final cleaned = cleanStreamCmd(rawLink);
+      return cleaned.isEmpty ? null : cleaned;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close();
+    }
+  }
+
+  static String _resolveMediaUrl(String raw, String origin) {
+    if (raw.isEmpty) return '';
+    if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
+    if (origin.isEmpty) return raw;
+    return raw.startsWith('/') ? '$origin$raw' : '$origin/$raw';
+  }
+
+  static int _parseDynamicInt(dynamic val) {
+    if (val is int) return val;
+    if (val is num) return val.toInt();
+    return int.tryParse((val ?? '').toString().trim()) ?? 0;
+  }
+
+  static int _parseAddedTs(String raw) {
+    if (raw.isEmpty) return 0;
+    final asInt = int.tryParse(raw);
+    if (asInt != null) return asInt;
+    final dt = DateTime.tryParse(raw);
+    if (dt != null) return dt.millisecondsSinceEpoch ~/ 1000;
+    return 0;
+  }
+}
+
+/// VOD Movie or Series category returned by Stalker `get_categories`.
+class StalkerVodCategory {
+  final String id;
+  final String title;
+  final String alias;
+  final bool isCensored;
+
+  const StalkerVodCategory({
+    required this.id,
+    required this.title,
+    this.alias = '',
+    this.isCensored = false,
+  });
+
+  bool get isAllWildcard => id.trim() == '*' || id.trim().isEmpty;
+
+  bool get isHindi =>
+      title.toLowerCase().contains('hindi') ||
+      alias.toLowerCase().contains('hindi');
+}
+
+/// VOD Movie or Series item returned by Stalker `get_ordered_list`.
+class StalkerVodItem {
+  final String id;
+  final String name;
+  final String categoryId;
+  final String categoryName;
+  final String cmd;
+  final String posterUrl;
+  final String description;
+  final String genre;
+  final String year;
+  final String rating;
+  final String duration;
+  final int addedTs;
+  final String tmdbId;
+  final bool isSeries;
+
+  const StalkerVodItem({
+    required this.id,
+    required this.name,
+    required this.categoryId,
+    required this.categoryName,
+    this.cmd = '',
+    this.posterUrl = '',
+    this.description = '',
+    this.genre = '',
+    this.year = '',
+    this.rating = '',
+    this.duration = '',
+    this.addedTs = 0,
+    this.tmdbId = '',
+    this.isSeries = false,
+  });
+}
+
+/// Paginated response wrapper for Stalker `get_ordered_list`.
+class StalkerPaginatedResult {
+  final List<StalkerVodItem> items;
+  final int totalItems;
+  final int maxPageItems;
+  final int page;
+
+  const StalkerPaginatedResult({
+    required this.items,
+    required this.totalItems,
+    required this.maxPageItems,
+    required this.page,
+  });
+
+  bool get hasMore {
+    if (items.isEmpty) return false;
+    if (maxPageItems > 0 && totalItems > 0) {
+      return (page * maxPageItems) < totalItems;
+    }
+    return false;
+  }
 }

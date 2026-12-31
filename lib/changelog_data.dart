@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.8.3',
+      title: 'Stalker Portal VOD Movies & Series Sync',
+      changes: [
+        'Added VOD Movies & Series category/catalog pagination, Hindi category priority, and create_link stream resolution to StalkerPortalClient',
+        'Wired Stalker Portal Movies and Series syncing into SQLite active playlist sync so pinning a Stalker playlist as Primary replaces stale VOD counts and updates Settings & IPTV Playlists counters',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.8.2',
       title: 'Fix: Stalker Portal Endpoint Probing, Handshake & Error Reporting',
       changes: [

@@ -3252,6 +3252,194 @@ class FloxIptvDatabase {
     }
   }
 
+  /// Fetches paginated Stalker VOD Movies or Series categories and items with
+  /// safe pagination caps, inter-page throttling, and Hindi category priority.
+  Future<List<Map<String, Object?>>> _fetchStalkerVodRows({
+    required StalkerHandshakeResult handshake,
+    required String sourceName,
+    required String customHeader,
+    required bool isSeries,
+    required int startOrder,
+    required IptvSyncCancellationToken cancelToken,
+    void Function(String categoryTitle, int count)? onProgress,
+  }) async {
+    const int maxCategories = 150;
+    const int maxPagesPerCategory = 40;
+    const int maxTotalItems = 60000;
+
+    final rawCategories = isSeries
+        ? await StalkerPortalClient.fetchSeriesCategories(
+            handshake: handshake,
+            customHeader: customHeader,
+          )
+        : await StalkerPortalClient.fetchVodCategories(
+            handshake: handshake,
+            customHeader: customHeader,
+          );
+
+    final specificCats =
+        rawCategories.where((c) => !c.isAllWildcard).toList();
+    final categories = specificCats.isNotEmpty
+        ? specificCats
+        : [
+            StalkerVodCategory(
+              id: '*',
+              title: isSeries ? 'VOD Series' : 'VOD Movies',
+            ),
+          ];
+
+    // Prioritize Hindi categories first so Hindi VOD buckets are always
+    // captured even on large 50k+ portals.
+    final hindiCats = <StalkerVodCategory>[];
+    final otherCats = <StalkerVodCategory>[];
+    for (final cat in categories) {
+      if (cat.isHindi) {
+        hindiCats.add(cat);
+      } else {
+        otherCats.add(cat);
+      }
+    }
+    final orderedCats = <StalkerVodCategory>[...hindiCats, ...otherCats]
+        .take(maxCategories)
+        .toList();
+
+    final catOrderMap = <String, int>{};
+    for (int i = 0; i < orderedCats.length; i++) {
+      catOrderMap[orderedCats[i].id] = i;
+    }
+
+    final playbackHeader = StalkerPortalClient.buildPlaybackHeaderString(
+      mac: handshake.normalizedMac,
+      token: handshake.token,
+    );
+    final effectiveHeader =
+        customHeader.trim().isNotEmpty ? customHeader : playbackHeader;
+
+    final seenIds = <String>{};
+    final rows = <Map<String, Object?>>[];
+
+    for (final cat in orderedCats) {
+      if (cancelToken.isCancelled || FloxIptvIngestionStore.stopRequested) {
+        throw const IptvSyncCancelledException();
+      }
+      if (rows.length >= maxTotalItems) break;
+
+      for (int page = 1; page <= maxPagesPerCategory; page++) {
+        if (cancelToken.isCancelled || FloxIptvIngestionStore.stopRequested) {
+          throw const IptvSyncCancelledException();
+        }
+        if (rows.length >= maxTotalItems) break;
+
+        final res = isSeries
+            ? await StalkerPortalClient.fetchSeriesItems(
+                handshake: handshake,
+                categoryId: cat.id,
+                page: page,
+                categoryName: cat.title,
+                customHeader: customHeader,
+              )
+            : await StalkerPortalClient.fetchVodItems(
+                handshake: handshake,
+                categoryId: cat.id,
+                page: page,
+                categoryName: cat.title,
+                customHeader: customHeader,
+              );
+
+        if (res.items.isEmpty) break;
+
+        for (final item in res.items) {
+          if (!seenIds.add(item.id)) continue;
+          final cleanName = normalizeVodTitle(item.name);
+          final groupName = cat.isAllWildcard
+              ? (isSeries ? 'VOD Series' : 'VOD Movies')
+              : cat.title;
+          var genre = item.genre.isNotEmpty ? item.genre : groupName;
+          if (cat.isHindi && !genre.toLowerCase().contains('hindi')) {
+            genre = genre.isEmpty ? 'Hindi' : 'Hindi, $genre';
+          }
+          final mediaClass = classifyVodMediaType(
+            defaultClass: isSeries ? 'Series' : 'Movies',
+            name: cleanName,
+            group: groupName,
+            genre: genre,
+          );
+          final idx = startOrder + rows.length;
+          final catOrder = catOrderMap[cat.id] ?? 999999;
+
+          if (isSeries) {
+            rows.add({
+              'id': 'stk-$sourceName-series-${item.id}',
+              'name': cleanName,
+              'name_lower': cleanName.toLowerCase(),
+              'category_id': item.categoryId,
+              'group_name': groupName,
+              'group_lower': groupName.toLowerCase(),
+              'source_name': sourceName,
+              'poster': item.posterUrl,
+              'backdrop': item.posterUrl,
+              'rating': item.rating,
+              'release_date': item.year,
+              'genre': genre,
+              'plot': item.description,
+              'added_ts': item.addedTs,
+              'xtream_base_url': handshake.resolvedEndpoint,
+              'xtream_user': handshake.normalizedMac,
+              'xtream_pass': '',
+              'xtream_series_id': item.id,
+              'custom_header': effectiveHeader,
+              'tmdb_id': item.tmdbId,
+              'media_class': mediaClass,
+              'is_hidden': 0,
+              'sort_index': idx,
+              'cat_order': catOrder,
+            });
+          } else {
+            final cleanCmd = StalkerPortalClient.cleanStreamCmd(item.cmd);
+            final streamUrl = cleanCmd.isNotEmpty ? cleanCmd : item.cmd;
+            rows.add({
+              'id': 'stk-$sourceName-vod-${item.id}',
+              'name': cleanName,
+              'name_lower': cleanName.toLowerCase(),
+              'category_id': item.categoryId,
+              'group_name': groupName,
+              'group_lower': groupName.toLowerCase(),
+              'source_name': sourceName,
+              'poster': item.posterUrl,
+              'backdrop': item.posterUrl,
+              'stream_url': streamUrl,
+              'container_ext': 'mp4',
+              'rating': item.rating,
+              'release_date': item.year,
+              'duration': item.duration,
+              'genre': genre,
+              'plot': item.description,
+              'added_ts': item.addedTs,
+              'xtream_base_url': handshake.resolvedEndpoint,
+              'xtream_user': handshake.normalizedMac,
+              'xtream_pass': '',
+              'xtream_stream_id': item.id,
+              'custom_header': effectiveHeader,
+              'tmdb_id': item.tmdbId,
+              'media_class': mediaClass,
+              'is_hidden': 0,
+              'sort_index': idx,
+              'cat_order': catOrder,
+            });
+          }
+          if (rows.length >= maxTotalItems) break;
+        }
+
+        onProgress?.call(cat.title, rows.length);
+        if (!res.hasMore) break;
+        // Polite inter-page delay to avoid Cloudflare rate limits and keep UI smooth.
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+      }
+    }
+
+    return rows;
+  }
+
   /// Alias matching [syncConfiguredSources] for auto-hydrating active playlists
   /// into `flox_iptv.db`.
   Future<({int liveCount, int vodCount, int seriesCount, int epgCount, String? error})>
@@ -3562,6 +3750,7 @@ class FloxIptvDatabase {
 
       // Phase 1: Download & insert Live TV channels per provider FIRST so UI shows channels fast!
       final liveExt = FloxIptvIngestionService.effectiveXtreamLiveExtension;
+      final stalkerHandshakes = <String, StalkerHandshakeResult>{};
       if (!skipLive) {
       for (final xt in resolvedXtream) {
         if (cancelToken.isCancelled || FloxIptvIngestionStore.stopRequested) {
@@ -3663,6 +3852,8 @@ class FloxIptvDatabase {
             macAddress: src.macAddress,
             customHeader: src.customHeader,
           );
+          final lockKey = src.id.isNotEmpty ? src.id : src.name;
+          stalkerHandshakes[lockKey] = hs;
           if (!hs.ok) {
             src.lastError = hs.errorMessage;
             src.serverStatus = 'Error: ${hs.errorMessage}';
@@ -3706,6 +3897,7 @@ class FloxIptvDatabase {
             );
             liveTotal += fetched.rows.length;
             src.tvCount = fetched.rows.length;
+            src.programCount = fetched.rows.length * 2;
             src.serverStatus = 'Online';
             src.lastError = '';
             src.lastUpdatedAt = DateTime.now().toIso8601String();
@@ -3936,6 +4128,167 @@ class FloxIptvDatabase {
             break;
           } catch (e) {
             errors.add('${xt.src.name} Series: $e');
+          }
+        }
+
+        for (final src in stalkerSources) {
+          if (cancelToken.isCancelled || FloxIptvIngestionStore.stopRequested) {
+            wasCancelled = true;
+            break;
+          }
+          final lockKey = src.id.isNotEmpty ? src.id : src.name;
+          var hs = stalkerHandshakes[lockKey];
+          if (hs == null) {
+            hs = await StalkerPortalClient.connectAndHandshake(
+              rawUrl: src.serverOrUrl,
+              macAddress: src.macAddress,
+              customHeader: src.customHeader,
+            );
+            stalkerHandshakes[lockKey] = hs;
+          }
+          if (!hs.ok) {
+            continue;
+          }
+
+          final replaceAllVod = src.isPrimary && resolvedXtream.isEmpty;
+
+          try {
+            syncStatus.value = 'Indexing Stalker Movies (${src.name})...';
+            emitProgress(
+              phase: 'Indexing Stalker Movies (${src.name})...',
+              processed: liveTotal + vodTotal + seriesTotal,
+              sourceName: src.name,
+              fraction: 0.52,
+              stepIndex: 3,
+            );
+            final movieRows = await _fetchStalkerVodRows(
+              handshake: hs,
+              sourceName: src.name,
+              customHeader: src.customHeader,
+              isSeries: false,
+              startOrder: vodTotal,
+              cancelToken: cancelToken,
+              onProgress: (catTitle, count) {
+                syncStatus.value =
+                    'Indexing Stalker Movies ($catTitle • $count)...';
+                emitProgress(
+                  phase: 'Indexing Stalker Movies ($catTitle • $count)...',
+                  processed: liveTotal + vodTotal + count + seriesTotal,
+                  sourceName: src.name,
+                  fraction: 0.65,
+                  stepIndex: 3,
+                );
+              },
+            );
+
+            if (cancelToken.isCancelled || FloxIptvIngestionStore.stopRequested) {
+              wasCancelled = true;
+              break;
+            }
+
+            if (replaceAllVod) {
+              await _batchInsertTable(
+                'vod_movies',
+                movieRows,
+                clearExisting: true,
+              );
+            } else {
+              await _batchReplaceProviderTable(
+                'vod_movies',
+                src.name,
+                movieRows,
+              );
+            }
+            vodTotal += movieRows.length;
+            src.movieCount = movieRows.length;
+            src.serverStatus = 'Online';
+            src.lastError = '';
+            src.lastUpdatedAt = DateTime.now().toIso8601String();
+            emitProgress(
+              phase: 'Indexed ${movieRows.length} Stalker Movies (${src.name})',
+              processed: liveTotal + vodTotal + seriesTotal,
+              sourceName: src.name,
+              fraction: 0.72,
+              stepIndex: 3,
+            );
+            revision.value++;
+          } on IptvSyncCancelledException {
+            wasCancelled = true;
+            break;
+          } catch (e) {
+            errors.add('${src.name} Stalker Movies: $e');
+          }
+
+          if (cancelToken.isCancelled || FloxIptvIngestionStore.stopRequested) {
+            wasCancelled = true;
+            break;
+          }
+
+          try {
+            syncStatus.value = 'Indexing Stalker Series (${src.name})...';
+            emitProgress(
+              phase: 'Indexing Stalker Series (${src.name})...',
+              processed: liveTotal + vodTotal + seriesTotal,
+              sourceName: src.name,
+              fraction: 0.78,
+              stepIndex: 4,
+            );
+            final seriesRows = await _fetchStalkerVodRows(
+              handshake: hs,
+              sourceName: src.name,
+              customHeader: src.customHeader,
+              isSeries: true,
+              startOrder: seriesTotal,
+              cancelToken: cancelToken,
+              onProgress: (catTitle, count) {
+                syncStatus.value =
+                    'Indexing Stalker Series ($catTitle • $count)...';
+                emitProgress(
+                  phase: 'Indexing Stalker Series ($catTitle • $count)...',
+                  processed: liveTotal + vodTotal + seriesTotal + count,
+                  sourceName: src.name,
+                  fraction: 0.86,
+                  stepIndex: 4,
+                );
+              },
+            );
+
+            if (cancelToken.isCancelled || FloxIptvIngestionStore.stopRequested) {
+              wasCancelled = true;
+              break;
+            }
+
+            if (replaceAllVod) {
+              await _batchInsertTable(
+                'vod_series',
+                seriesRows,
+                clearExisting: true,
+              );
+            } else {
+              await _batchReplaceProviderTable(
+                'vod_series',
+                src.name,
+                seriesRows,
+              );
+            }
+            seriesTotal += seriesRows.length;
+            src.seriesCount = seriesRows.length;
+            src.serverStatus = 'Online';
+            src.lastError = '';
+            src.lastUpdatedAt = DateTime.now().toIso8601String();
+            emitProgress(
+              phase: 'Indexed ${seriesRows.length} Stalker Series (${src.name})',
+              processed: liveTotal + vodTotal + seriesTotal,
+              sourceName: src.name,
+              fraction: 0.9,
+              stepIndex: 4,
+            );
+            revision.value++;
+          } on IptvSyncCancelledException {
+            wasCancelled = true;
+            break;
+          } catch (e) {
+            errors.add('${src.name} Stalker Series: $e');
           }
         }
       }
