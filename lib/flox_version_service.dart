@@ -61,8 +61,8 @@ class FloxVersionService {
   FloxVersionService._();
   static final FloxVersionService instance = FloxVersionService._();
 
-  static const String appVersion = '1.8.0';
-  static const String appBuildNumber = '245';
+  static const String appVersion = '1.8.1';
+  static const String appBuildNumber = '246';
   static const String publicReleasesRepo = 'pksankeerth/flox';
   static const String downloadShortCode = '1699207';
   static const String downloadShortUrl = 'aftv.news/1699207';

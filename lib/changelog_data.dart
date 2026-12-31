@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.8.1',
+      title: 'Analyzer Warning Cleanup',
+      changes: [
+        'Removed unused optional parameters trailingIcon and isHighlighted from Home floating pill button',
+        'Removed unused settings_theme_store.dart import from VOD screen',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.8.0',
       title: 'OM AI Assistant, Decluttered Headers, LAN Bubble Sync & Browser QR Backup',
       changes: [

@@ -7132,10 +7132,8 @@ class _HomePosterCardState extends State<_HomePosterCard> {
 class _FloatingPillButton extends StatefulWidget {
   final FocusNode? focusNode;
   final IconData icon;
-  final IconData? trailingIcon;
   final String tooltip;
   final bool alwaysShowLabel;
-  final bool isHighlighted;
   final VoidCallback onTap;
   final VoidCallback? onMoveLeft;
   final VoidCallback? onMoveRight;
@@ -7144,10 +7142,8 @@ class _FloatingPillButton extends StatefulWidget {
   const _FloatingPillButton({
     this.focusNode,
     required this.icon,
-    this.trailingIcon,
     required this.tooltip,
     this.alwaysShowLabel = false,
-    this.isHighlighted = false,
     required this.onTap,
     this.onMoveLeft,
     this.onMoveRight,
@@ -7222,11 +7218,7 @@ class _FloatingPillButtonState extends State<_FloatingPillButton> {
                   radius: 13,
                   slant: kFloxSlantFactor,
                   side: BorderSide(
-                    color: isFocused
-                        ? Colors.white
-                        : (widget.isHighlighted
-                            ? kFloxTvAccent.withValues(alpha: 0.65)
-                            : kFloxHairlineBorder),
+                    color: isFocused ? Colors.white : kFloxHairlineBorder,
                     width: isFocused ? 1.8 : 1.0,
                   ),
                 ),
@@ -7249,14 +7241,6 @@ class _FloatingPillButtonState extends State<_FloatingPillButton> {
                         fontSize: FloxTypography.badge,
                         fontWeight: FontWeight.w800,
                       ),
-                    ),
-                  ],
-                  if (widget.trailingIcon != null) ...[
-                    const SizedBox(width: 3),
-                    Icon(
-                      widget.trailingIcon,
-                      size: 15,
-                      color: isFocused ? kFloxTvAccent : Colors.white54,
                     ),
                   ],
                 ],

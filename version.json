@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.8.0",
-  "build_number": "245",
-  "buildNumber": 245,
+  "version": "1.8.1",
+  "build_number": "246",
+  "buildNumber": 246,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.8.0+245/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.8.1+246/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.8.0+245: Animated OM AI orb & conversational overlay, decluttered D-pad headers, Multi-Profile LAN Bubble Sync (47831/47832), and Browser QR Backup & Safe Restore."
+  "notes": "v1.8.1+246: Remove unused parameters in home_screen and unused import in vod_screen."
 }
