@@ -4,13 +4,16 @@ import 'package:flutter/services.dart';
 import 'flox_media_engine.dart';
 import 'flox_multiview_screen.dart';
 import 'iptv_ingestion.dart';
+import 'profile_storage.dart';
+import 'services/om_ai_profile_memory.dart';
 import 'services/sports_service.dart';
 import 'services/sports_stream_verifier.dart';
 import 'services/verified_sports_match_store.dart';
 import 'sports_match_detail_screen.dart';
 import 'tv_focus.dart';
 import 'widgets/flox_filter_box_dialog.dart';
-import 'widgets/live_clock_widget.dart';
+import 'widgets/om_ai_orb_button.dart';
+import 'widgets/om_ai_overlay.dart';
 import 'widgets/team_logo_widget.dart';
 
 export 'services/sports_service.dart' show SportsFixture, FloxSportsService;
@@ -77,6 +80,10 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
       FocusNode(debugLabel: 'sports_multiview');
   final FocusNode _refreshFocus =
       FocusNode(debugLabel: 'sports_refresh');
+  final FocusNode _omAiFocus =
+      FocusNode(debugLabel: 'sports_om_ai');
+  final FocusNode _avatarFocus =
+      FocusNode(debugLabel: 'sports_avatar');
   final FocusNode _emptyRetryFocus =
       FocusNode(debugLabel: 'sports_empty_retry');
   final FocusNode _emptyBackFocus =
@@ -107,6 +114,11 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _assignInitialFocus();
+      if (OmAiProfileMemory.instance.pendingOpenContextAfterNavigate ==
+          OmAiScreenContext.sportsHub) {
+        OmAiProfileMemory.instance.pendingOpenContextAfterNavigate = null;
+        _openSportsOmAiOverlay();
+      }
     });
 
     _loadFromCacheThenRefresh();
@@ -135,6 +147,8 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
     _leaguePickerFocus.dispose();
     _multiviewFocus.dispose();
     _refreshFocus.dispose();
+    _omAiFocus.dispose();
+    _avatarFocus.dispose();
     _emptyRetryFocus.dispose();
     _emptyBackFocus.dispose();
     _railScrollController.dispose();
@@ -819,6 +833,65 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
     );
   }
 
+  void _openSportsOmAiOverlay() {
+    unawaited(
+      showOmAiOverlay(
+        context: context,
+        currentScreenContext: OmAiScreenContext.sportsHub,
+        activeProfileId: FloxProfileStorage.activeProfileId,
+        returnFocusNode: _omAiFocus,
+        onAction: (action) {
+          if (!mounted) return;
+          switch (action.kind) {
+            case OmAiAction.kindSport:
+              final val = action.value.toLowerCase();
+              setState(() {
+                if (val.contains('live')) {
+                  _selectedTimeWindow = 'live';
+                  _selectedLeagueKey = 'all';
+                } else if (val.contains('cricket')) {
+                  _selectedLeagueKey = 'cricket';
+                } else if (val.contains('football') || val.contains('soccer')) {
+                  _selectedLeagueKey = 'football';
+                } else if (val.contains('nfl') || val.contains('nba')) {
+                  _selectedLeagueKey = 'nba';
+                }
+                _recomputeFilterCache();
+              });
+              _safeJumpToTop(_gridScrollController);
+            case OmAiAction.kindBestStream:
+              final live = _visibleFixtures.where((f) => f.isLive).toList();
+              final target =
+                  live.isNotEmpty ? live.first : _visibleFixtures.firstOrNull;
+              if (target != null) _openMatchDetail(target);
+            case OmAiAction.kindToggleVerified:
+              unawaited(
+                VerifiedSportsMatchStore.instance.ensureLoaded().then((_) {
+                  if (!mounted) return;
+                  setState(() {
+                    _verifiedOnly = !_verifiedOnly;
+                    _recomputeFilterCache();
+                  });
+                  _safeJumpToTop(_gridScrollController);
+                }),
+              );
+            case OmAiAction.kindOpenRegion:
+              unawaited(_openCountryModalPicker());
+            case OmAiAction.kindResetFilters:
+              setState(() {
+                _selectedLeagueKey = 'all';
+                _selectedCountry = 'All Regions';
+                _verifiedOnly = false;
+                _selectedTimeWindow = 'today';
+                _recomputeFilterCache();
+              });
+              _safeJumpToTop(_gridScrollController);
+          }
+        },
+      ),
+    );
+  }
+
   Widget _buildTopHeaderBar({required bool isNarrow}) {
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -939,7 +1012,7 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
                                 if (i + 1 < _timeTabFocusNodes.length) {
                                   _focusSafe(_timeTabFocusNodes[i + 1]);
                                 } else {
-                                  _focusSafe(_verifiedOnlyFocus);
+                                  _focusSafe(_multiviewFocus);
                                 }
                                 return KeyEventResult.handled;
                               }
@@ -993,203 +1066,6 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
                       },
                     ),
                   ],
-                  const SizedBox(width: 4),
-                  FloxTvFocusable(
-                    focusNode: _verifiedOnlyFocus,
-                    onKeyEvent: (_, event) {
-                      if (event is! KeyDownEvent) {
-                        return KeyEventResult.ignored;
-                      }
-                      if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-                        _focusSafe(_timeTabFocusNodes.last);
-                        return KeyEventResult.handled;
-                      }
-                      if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-                        _focusSafe(_regionPickerFocus);
-                        return KeyEventResult.handled;
-                      }
-                      return KeyEventResult.ignored;
-                    },
-                    onTap: () async {
-                      await VerifiedSportsMatchStore.instance.ensureLoaded();
-                      if (!mounted) return;
-                      setState(() {
-                        _verifiedOnly = !_verifiedOnly;
-                        _recomputeFilterCache();
-                      });
-                      _safeJumpToTop(_gridScrollController);
-                    },
-                    borderRadius: BorderRadius.circular(10),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 11, vertical: 8),
-                    idleFillColor: _verifiedOnly
-                        ? _accentCyan.withValues(alpha: 0.22)
-                        : Colors.white.withValues(alpha: 0.06),
-                    idleBorderColor: _verifiedOnly
-                        ? _accentCyan
-                        : Colors.white.withValues(alpha: 0.12),
-                    focusBorderColor: _accentCyan,
-                    builder: (context, focused) {
-                      final fg = focused
-                          ? kFloxTvInvertedText
-                          : (_verifiedOnly ? _accentCyan : Colors.white70);
-                      return Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 11, vertical: 8),
-                        decoration: BoxDecoration(
-                          gradient: focused ? kTvFocusGradient : null,
-                          color: focused
-                              ? null
-                              : (_verifiedOnly
-                                  ? _accentCyan.withValues(alpha: 0.22)
-                                  : Colors.white.withValues(alpha: 0.06)),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: focused
-                                ? _accentCyan
-                                : (_verifiedOnly
-                                    ? _accentCyan
-                                    : Colors.white.withValues(alpha: 0.12)),
-                            width: focused ? 2.0 : 1.0,
-                          ),
-                          boxShadow: focused ? kFloxTvDoubleRingShadows : null,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.verified_rounded,
-                              color: fg,
-                              size: 14,
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              'Verified Only',
-                              style: TextStyle(
-                                color: fg,
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    width: 1,
-                    height: 22,
-                    color: Colors.white.withValues(alpha: 0.14),
-                  ),
-                  const SizedBox(width: 12),
-                  FloxTvFocusable(
-                    focusNode: _regionPickerFocus,
-                    onKeyEvent: (_, event) {
-                      if (event is! KeyDownEvent) {
-                        return KeyEventResult.ignored;
-                      }
-                      if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-                        _focusSafe(_verifiedOnlyFocus);
-                        return KeyEventResult.handled;
-                      }
-                      if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-                        _focusSafe(_leaguePickerFocus);
-                        return KeyEventResult.handled;
-                      }
-                      return KeyEventResult.ignored;
-                    },
-                    onTap: _openCountryModalPicker,
-                    borderRadius: BorderRadius.circular(10),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 11, vertical: 8),
-                    idleFillColor: Colors.white.withValues(alpha: 0.06),
-                    idleBorderColor: Colors.white.withValues(alpha: 0.12),
-                    focusBorderColor: _accentCyan,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 160),
-                          child: Text(
-                            'Region: $_selectedCountry',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        const Icon(
-                          Icons.keyboard_arrow_down_rounded,
-                          color: Colors.white70,
-                          size: 16,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  FloxTvFocusable(
-                    focusNode: _leaguePickerFocus,
-                    onKeyEvent: (_, event) {
-                      if (event is! KeyDownEvent) {
-                        return KeyEventResult.ignored;
-                      }
-                      if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-                        _focusSafe(_regionPickerFocus);
-                        return KeyEventResult.handled;
-                      }
-                      if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-                        _focusSafe(_multiviewFocus);
-                        return KeyEventResult.handled;
-                      }
-                      return KeyEventResult.ignored;
-                    },
-                    onTap: _openLeagueModalPicker,
-                    borderRadius: BorderRadius.circular(10),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 11, vertical: 8),
-                    idleFillColor: _selectedLeagueKey != 'all'
-                        ? _accentCyan.withValues(alpha: 0.16)
-                        : Colors.white.withValues(alpha: 0.06),
-                    idleBorderColor: _selectedLeagueKey != 'all'
-                        ? _accentCyan.withValues(alpha: 0.55)
-                        : Colors.white.withValues(alpha: 0.12),
-                    focusBorderColor: _accentCyan,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 200),
-                          child: Text(
-                            _selectedLeagueKey == 'all'
-                                ? 'League: All'
-                                : 'League: ${SportsCatalog.byKey(_selectedLeagueKey)?.label ?? _selectedLeagueKey}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: _selectedLeagueKey != 'all'
-                                  ? _accentCyan
-                                  : Colors.white,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(
-                          Icons.keyboard_arrow_down_rounded,
-                          color: _selectedLeagueKey != 'all'
-                              ? _accentCyan
-                              : Colors.white70,
-                          size: 16,
-                        ),
-                      ],
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -1201,7 +1077,7 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
             onKeyEvent: (_, event) {
               if (event is! KeyDownEvent) return KeyEventResult.ignored;
               if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-                _focusSafe(_leaguePickerFocus);
+                _focusSafe(_timeTabFocusNodes.last);
                 return KeyEventResult.handled;
               }
               if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
@@ -1241,6 +1117,10 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
                 _focusSafe(_multiviewFocus);
                 return KeyEventResult.handled;
               }
+              if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+                _focusSafe(_omAiFocus);
+                return KeyEventResult.handled;
+              }
               return KeyEventResult.ignored;
             },
             onTap: _isRefreshing ? null : () => _refreshScoreboards(),
@@ -1264,7 +1144,19 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
                   ),
           ),
           const SizedBox(width: 10),
-          const LiveClockWidget(),
+          OmAiOrbPillButton(
+            focusNode: _omAiFocus,
+            height: 36,
+            onTap: _openSportsOmAiOverlay,
+            onMoveLeft: () => _focusSafe(_refreshFocus),
+            onMoveRight: () => _focusSafe(_avatarFocus),
+          ),
+          const SizedBox(width: 8),
+          OmAiProfileAvatarButton(
+            focusNode: _avatarFocus,
+            size: 36,
+            onMoveLeft: () => _focusSafe(_omAiFocus),
+          ),
         ],
       ),
     );

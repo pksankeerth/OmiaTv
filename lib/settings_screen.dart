@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:qr_flutter/qr_flutter.dart';
 import 'addons_manager_pane.dart';
+import 'devices_backup_settings_pane.dart';
 import 'flox_media_engine.dart';
 import 'flox_qr_import.dart';
 import 'flox_typography.dart';
@@ -20,6 +21,7 @@ import 'profile_screen.dart';
 import 'profile_storage.dart';
 import 'services/firebase_vault_service.dart';
 import 'services/flox_nav_shell.dart';
+import 'services/om_ai_profile_memory.dart';
 import 'services/parental_control_service.dart';
 import 'services/settings_store.dart';
 import 'services/webdav_sync_manager.dart';
@@ -105,6 +107,11 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
           subtitle: 'Cache, timeouts, cloud & device sync',
         ),
         _SettingsNavEntry(
+          icon: Icons.devices_other_rounded,
+          title: 'DEVICES & BACKUP',
+          subtitle: 'LAN Bubble Sync, QR portal & JSON backups',
+        ),
+        _SettingsNavEntry(
           icon: Icons.people_alt_outlined,
           title: 'PARENTAL',
           subtitle: 'PIN lock, category filters & age ratings',
@@ -122,9 +129,9 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
       1 || 9 || 10 => 1,
       5 => 2,
       2 || 3 => 3,
-      8 => 4,
-      11 => 5,
-      _ => raw.clamp(0, 5),
+      8 => 5,
+      11 => 6,
+      _ => raw.clamp(0, 6),
     };
   }
 
@@ -3202,8 +3209,12 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                             1 => _buildUnifiedSourcesPane(),
                             2 => const FloxPlaybackPane(),
                             3 => _buildUnifiedNetworkPane(),
-                            4 => buildProfilesPane(),
-                            5 => Column(
+                            4 => FloxDevicesBackupSettingsPane(
+                                onMoveUpToTopTabs: () =>
+                                    _focusCategoryNode(_safeSelectedIndex),
+                              ),
+                            5 => buildProfilesPane(),
+                            6 => Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   const Expanded(child: FloxAboutPane()),
@@ -4225,6 +4236,27 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                   title: 'Edit this profile',
                   subtitle: 'Name, avatar, PIN & access ($profileName)',
                   onTap: _editCurrentProfileDialog,
+                ),
+                const SizedBox(height: 10),
+                _ProfileActionTile(
+                  icon: Icons.auto_fix_high_rounded,
+                  title: 'Reset My OM AI Pattern',
+                  subtitle:
+                      'Clear learned languages, genres & mood signals for $profileName',
+                  onTap: () async {
+                    await OmAiProfileMemory.instance
+                        .resetForProfile(FloxProfileStorage.activeProfileId);
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        backgroundColor: const Color(0xFF10203A),
+                        content: Text(
+                          'OM AI taste pattern reset for $profileName.',
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 16),
                 const Text(

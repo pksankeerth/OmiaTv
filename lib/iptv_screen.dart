@@ -10,6 +10,7 @@ import 'navigation/tv_back_handler.dart';
 import 'player_screen.dart';
 import 'profile_storage.dart';
 import 'services/flox_nav_shell.dart';
+import 'services/om_ai_profile_memory.dart';
 import 'services/sports_channel_matcher.dart';
 import 'services/sports_stream_verifier.dart';
 import 'services/verified_sports_match_store.dart';
@@ -19,9 +20,10 @@ import 'tv_focus.dart';
 import 'widgets/flox_channel_action_row.dart';
 import 'widgets/flox_filter_box_dialog.dart';
 import 'widgets/flox_quick_filter_chips.dart';
-import 'widgets/flox_search_bar.dart';
 import 'widgets/flox_slanted_ui.dart';
 import 'widgets/live_clock_widget.dart';
+import 'widgets/om_ai_orb_button.dart';
+import 'widgets/om_ai_overlay.dart';
 
 export 'iptv_ingestion.dart';
 
@@ -358,6 +360,8 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   final FocusNode _syncFocusNode = FocusNode(debugLabel: 'flox_live_sync');
   final FocusNode _multiviewFocusNode =
       FocusNode(debugLabel: 'flox_live_multiview');
+  final FocusNode _omAiFocusNode = FocusNode(debugLabel: 'flox_iptv_om_ai');
+  final FocusNode _avatarFocusNode = FocusNode(debugLabel: 'flox_iptv_avatar');
   final FocusNode _sportsChipFocus =
       FocusNode(debugLabel: 'flox_live_sports_chip');
   final FocusNode _previewMuteFocus =
@@ -385,6 +389,14 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     _db.isSyncing.addListener(_onSyncStateChanged);
     FloxExtendedSettingsStore.revision.addListener(_onSettingsChanged);
     _bootstrapData();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (OmAiProfileMemory.instance.pendingOpenContextAfterNavigate ==
+          OmAiScreenContext.liveTv) {
+        OmAiProfileMemory.instance.pendingOpenContextAfterNavigate = null;
+        _openLiveTvOmAiOverlay();
+      }
+    });
   }
 
   @override
@@ -504,6 +516,8 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     _categoryChipFocus.dispose();
     _syncFocusNode.dispose();
     _multiviewFocusNode.dispose();
+    _omAiFocusNode.dispose();
+    _avatarFocusNode.dispose();
     _sportsChipFocus.dispose();
     _previewMuteFocus.dispose();
     _previewCcFocus.dispose();
@@ -1811,298 +1825,173 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     }
   }
 
-  Widget _buildTopBarAndSportsFilters() {
-    final allProviderTotal =
-        _providers.fold<int>(0, (sum, p) => sum + p.count);
-    final activeProviderCount = _selectedProvider == 'All'
-        ? allProviderTotal
-        : _providers
-                .where((p) => p.providerName == _selectedProvider)
-                .map((p) => p.count)
-                .firstOrNull ??
-            _totalChannels;
-    final providerPillLabel = _selectedProvider == 'All'
-        ? 'Profile: All ($allProviderTotal)'
-        : activeProviderCount > 0
-            ? 'Profile: $_selectedProvider ($activeProviderCount)'
-            : 'Profile: $_selectedProvider';
-    final groupPillLabel = _selectedGroup == 'All'
-        ? 'Category: All'
-        : _selectedGroup;
+  void _openLiveTvOmAiOverlay() {
+    unawaited(
+      showOmAiOverlay(
+        context: context,
+        currentScreenContext: OmAiScreenContext.liveTv,
+        activeProfileId: FloxProfileStorage.activeProfileId,
+        returnFocusNode: _omAiFocusNode,
+        onAction: (action) {
+          if (!mounted) return;
+          switch (action.kind) {
+            case OmAiAction.kindLanguage:
+              setState(() {
+                _selectedCountry = 'All Countries';
+                _searchQuery = action.value;
+                _searchCtrl.text = action.value;
+                if (action.secondaryValue != null &&
+                    action.secondaryValue!.isNotEmpty) {
+                  _sportsOnly =
+                      action.secondaryValue!.toLowerCase() == 'sports';
+                }
+              });
+              unawaited(_reloadGroupsAndChannels(resetScroll: true));
+            case OmAiAction.kindCategory:
+              final isSports = action.value.toLowerCase() == 'sports';
+              setState(() {
+                _favoritesOnly = false;
+                _sportsOnly = isSports;
+                _selectedGroup = isSports ? 'Sports' : action.value;
+                if (action.secondaryValue != null &&
+                    action.secondaryValue!.isNotEmpty) {
+                  _searchQuery = action.secondaryValue!;
+                  _searchCtrl.text = action.secondaryValue!;
+                }
+              });
+              unawaited(_reloadGroupsAndChannels(resetScroll: true));
+            case OmAiAction.kindSearch:
+              setState(() {
+                _searchQuery = action.value;
+                _searchCtrl.text = action.value;
+              });
+              unawaited(_reloadGroupsAndChannels(resetScroll: true));
+            case OmAiAction.kindSurpriseMe:
+              if (_channels.isNotEmpty) {
+                unawaited(_expandToFullscreen(_channels.first));
+              }
+            case OmAiAction.kindToggleVerified:
+              setState(() => _verifiedOnly = !_verifiedOnly);
+              unawaited(_reloadGroupsAndChannels(resetScroll: true));
+            case OmAiAction.kindOpenProvider:
+              _openProviderPicker();
+            case OmAiAction.kindOpenRegion:
+              _openCountryPicker();
+            case OmAiAction.kindOpenRatings:
+              unawaited(
+                FloxRatingsFilterChip.openPicker(
+                  context,
+                  onChanged: () =>
+                      unawaited(_reloadGroupsAndChannels(resetScroll: true)),
+                ),
+              );
+            case OmAiAction.kindOpenTextSize:
+              unawaited(FloxFontSizeFilterChip.openPicker(context));
+            case OmAiAction.kindResetFilters:
+              setState(() {
+                _searchQuery = '';
+                _searchCtrl.clear();
+                _favoritesOnly = false;
+                _verifiedOnly = false;
+                _sportsOnly = false;
+                _selectedGroup = 'All';
+                _selectedCountry = 'All Countries';
+              });
+              unawaited(_reloadGroupsAndChannels(resetScroll: true));
+          }
+        },
+      ),
+    );
+  }
 
+  Widget _buildTopBarAndSportsFilters() {
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
       decoration: BoxDecoration(
         color: _paneDark,
         border: Border(
           bottom: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
         ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          // Header strip: Brand + Active Category Count + FloxSearchBar + Sync + Clock
-          Row(
-            children: [
-              // Top-left Back (←) and Home (⌂) slanted pills
-              FloxInnerBackHomeHeader(
-                backFocusNode: _menuButtonFocus,
-                homeFocusNode: _homeMenuBackFocus,
-                onBack: () => unawaited(_handleBackExit()),
-                onHome: () {
-                  if (widget.onBackToChannels != null) {
-                    widget.onBackToChannels!();
-                  } else {
-                    Navigator.of(context).popUntil((route) => route.isFirst);
-                  }
-                },
-              ),
-              const SizedBox(width: 10),
-              Text(
-                'OmiaTV LIVE',
-                style: TextStyle(
-                  color: _accentCyan,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 1.4,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  _activeCategoryHeadingLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              FloxSearchBar(
-                width: 220,
-                height: 36,
-                controller: _searchCtrl,
-                focusNode: _searchFocusNode,
-                hintText: 'Filter live channels...',
-                accentColor: _accentCyan,
-                onChanged: (v) {
-                  _searchQuery = v.trim();
-                  unawaited(_reloadGroupsAndChannels(resetScroll: true));
-                },
-                onSubmitted: (v) {
-                  _searchQuery = v.trim();
-                  unawaited(_reloadGroupsAndChannels(resetScroll: true));
-                },
-                onClear: () {
-                  _searchQuery = '';
-                  unawaited(_reloadGroupsAndChannels(resetScroll: true));
-                },
-              ),
-              const SizedBox(width: 8),
-              _LiveChipPill(
-                focusNode: _multiviewFocusNode,
-                icon: Icons.view_column_rounded,
-                label: 'Multiview',
-                selected: false,
-                accentColor: _accentCyan,
-                onPressed: _openMultiview,
-              ),
-              const SizedBox(width: 8),
-              ValueListenableBuilder<bool>(
-                valueListenable: _db.isSyncing,
-                builder: (context, syncing, _) {
-                  final activeSync = _refreshingLazyCategories ||
-                      _loadingLazyCategory ||
-                      (syncing &&
-                          !_syncBannerDismissed &&
-                          !FloxIptvIngestionStore.stopRequested &&
-                          (_userInitiatedSync || !_hasPopulatedLocalCache));
-                  return _LiveChipPill(
-                    focusNode: _syncFocusNode,
-                    icon: activeSync ? Icons.sync : Icons.refresh,
-                    label: activeSync ? 'Reloading…' : 'Reload Playlist',
-                    selected: activeSync,
-                    onPressed: activeSync
-                        ? _stopActiveSync
-                        : _startManualPlaylistRefresh,
-                  );
-                },
-              ),
-            ],
+          FloxInnerBackHomeHeader(
+            backFocusNode: _menuButtonFocus,
+            homeFocusNode: _homeMenuBackFocus,
+            onBack: () => unawaited(_handleBackExit()),
+            onHome: () {
+              if (widget.onBackToChannels != null) {
+                widget.onBackToChannels!();
+              } else {
+                Navigator.of(context).popUntil((route) => route.isFirst);
+              }
+            },
           ),
-          const SizedBox(height: 8),
-
-          // Live Filter Bar: Providers, All channels, Favourites, Category/Group, Country, Sports
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _LiveChipPill(
-                  focusNode: _providersChipFocus,
-                  icon: Icons.dns_outlined,
-                  label: providerPillLabel,
-                  selected: _selectedProvider != 'All',
-                  onPressed: _openProviderPicker,
-                ),
-                const SizedBox(width: 8),
-                _LiveChipPill(
-                  focusNode: _allChannelsChipFocus,
-                  icon: Icons.live_tv_outlined,
-                  label: 'All channels',
-                  selected: !_favoritesOnly &&
-                      !_verifiedOnly &&
-                      !_sportsOnly &&
-                      _selectedGroup == 'All',
-                  onPressed: () {
-                    setState(() {
-                      _favoritesOnly = false;
-                      _verifiedOnly = false;
-                      _sportsOnly = false;
-                      _selectedGroup = 'All';
-                    });
-                    unawaited(_reloadGroupsAndChannels(resetScroll: true));
-                  },
-                ),
-                const SizedBox(width: 8),
-                _LiveChipPill(
-                  focusNode: _favoritesChipFocus,
-                  icon: Icons.star,
-                  label: _favoriteIds.isNotEmpty
-                      ? 'Favourites (${_favoriteIds.length})'
-                      : 'Favourites',
-                  selected: _favoritesOnly,
-                  onPressed: () {
-                    setState(() {
-                      _favoritesOnly = !_favoritesOnly;
-                      if (_favoritesOnly) {
-                        _sportsOnly = false;
-                        _selectedGroup = 'Favorites';
-                      } else {
-                        _selectedGroup = 'All';
-                      }
-                    });
-                    unawaited(_reloadGroupsAndChannels(resetScroll: true));
-                  },
-                ),
-                const SizedBox(width: 8),
-                _LiveChipPill(
-                  focusNode: _verifiedChipFocus,
-                  icon: Icons.verified_rounded,
-                  label: 'Verified Only',
-                  selected: _verifiedOnly,
-                  onPressed: () {
-                    setState(() {
-                      _verifiedOnly = !_verifiedOnly;
-                    });
-                    unawaited(_reloadGroupsAndChannels(resetScroll: true));
-                  },
-                ),
-                const SizedBox(width: 8),
-                if (_buildAvailableCategoryItems(_groups).isNotEmpty ||
-                    _selectedGroup != 'All') ...[
-                  _LiveChipPill(
-                    focusNode: _categoryChipFocus,
-                    icon: Icons.category_outlined,
-                    label: groupPillLabel,
-                    selected: !_favoritesOnly &&
-                        !_sportsOnly &&
-                        _selectedGroup != 'All',
-                    onPressed: _openGroupPicker,
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                _LiveChipPill(
-                  icon: Icons.public,
-                  label: _selectedCountry == 'All Countries'
-                      ? 'Country: All'
-                      : 'Country: $_selectedCountry',
-                  selected: _selectedCountry != 'All Countries',
-                  onPressed: _openCountryPicker,
-                ),
-                const SizedBox(width: 8),
-                _LiveChipPill(
-                  focusNode: _sportsChipFocus,
-                  icon: Icons.sports_football,
-                  label: 'Sports',
-                  selected: _sportsOnly,
-                  accentColor: _accentPink,
-                  onPressed: () {
-                    setState(() {
-                      _sportsOnly = !_sportsOnly;
-                      if (_sportsOnly) {
-                        _favoritesOnly = false;
-                        _selectedGroup = 'Sports';
-                      } else {
-                        _selectedGroup = 'All';
-                      }
-                    });
-                    unawaited(_reloadGroupsAndChannels(resetScroll: true));
-                  },
-                ),
-                const SizedBox(width: 8),
-                FloxRatingsFilterChip(
-                  height: 32,
-                  onChanged: () =>
-                      unawaited(_reloadGroupsAndChannels(resetScroll: true)),
-                ),
-                const SizedBox(width: 8),
-                const FloxFontSizeFilterChip(height: 32),
-              ],
+          const SizedBox(width: 10),
+          Text(
+            'OmiaTV LIVE',
+            style: TextStyle(
+              color: _accentCyan,
+              fontSize: 16,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 1.4,
             ),
           ),
-
-          // Multi-level Cascading Sports Filter (`Region` -> `Sport/League`)
-          if (_sportsOnly) ...[
-            const SizedBox(height: 6),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final reg in FloxIptvSportsFilter.regionOptions) ...[
-                    Builder(
-                      builder: (_) {
-                        final isAllChip = reg == 'All Regions';
-                        final mappedCountry = isAllChip ? 'All Countries' : reg;
-                        return _LiveChipPill(
-                          label: isAllChip ? 'All' : reg,
-                          compact: true,
-                          selected: _selectedCountry == mappedCountry,
-                          onPressed: () {
-                            setState(() => _selectedCountry = mappedCountry);
-                            unawaited(_reloadGroupsAndChannels(resetScroll: true));
-                          },
-                        );
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                ],
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              _activeCategoryHeadingLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800,
               ),
             ),
-            const SizedBox(height: 6),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final lg in FloxIptvSportsFilter.sportOptions) ...[
-                    _LiveChipPill(
-                      label: lg,
-                      compact: true,
-                      accentColor: _accentPink,
-                      selected: _sportsLeague == lg,
-                      onPressed: () {
-                        setState(() => _sportsLeague = lg);
-                        unawaited(_reloadGroupsAndChannels(resetScroll: true));
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                ],
-              ),
-            ),
-          ],
+          ),
+          _LiveChipPill(
+            focusNode: _multiviewFocusNode,
+            icon: Icons.view_column_rounded,
+            label: 'Multiview',
+            selected: false,
+            accentColor: _accentCyan,
+            onPressed: _openMultiview,
+          ),
+          const SizedBox(width: 8),
+          ValueListenableBuilder<bool>(
+            valueListenable: _db.isSyncing,
+            builder: (context, syncing, _) {
+              final activeSync = _refreshingLazyCategories ||
+                  _loadingLazyCategory ||
+                  (syncing &&
+                      !_syncBannerDismissed &&
+                      !FloxIptvIngestionStore.stopRequested &&
+                      (_userInitiatedSync || !_hasPopulatedLocalCache));
+              return _LiveChipPill(
+                focusNode: _syncFocusNode,
+                icon: activeSync ? Icons.sync : Icons.refresh,
+                label: activeSync ? 'Reloading…' : 'Reload Playlist',
+                selected: activeSync,
+                onPressed: activeSync
+                    ? _stopActiveSync
+                    : _startManualPlaylistRefresh,
+              );
+            },
+          ),
+          const SizedBox(width: 10),
+          OmAiOrbPillButton(
+            focusNode: _omAiFocusNode,
+            height: 36,
+            onTap: _openLiveTvOmAiOverlay,
+            onMoveRight: () => _avatarFocusNode.requestFocus(),
+          ),
+          const SizedBox(width: 8),
+          OmAiProfileAvatarButton(
+            focusNode: _avatarFocusNode,
+            size: 36,
+            onMoveLeft: () => _omAiFocusNode.requestFocus(),
+          ),
         ],
       ),
     );

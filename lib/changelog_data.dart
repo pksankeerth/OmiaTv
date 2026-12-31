@@ -13,6 +13,17 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.8.0',
+      title: 'OM AI Assistant, Decluttered Headers, LAN Bubble Sync & Browser QR Backup',
+      changes: [
+        'Added fixed-position animated OM AI orb pill (breathing cyan/violet/gold rings, D-pad focus aura, live voice waveform) next to the Profile Avatar on Home, Live TV, SportsHub, VOD, and Catch-up (all screens except Settings)',
+        'Added non-blocking 5-second Home welcome speech bubble below OM AI after unlocking a profile, auto-fading or dismissing immediately on remote movement',
+        'Implemented step-by-step glassmorphic OM AI overlay with Voice (speech_to_text), Search, Home 2-step guided navigation, screen-aware Step 2 choices, per-profile pattern memory ("For Your Vibe" & "Mood Pivot"), and "Reset My OM AI Pattern" in Profile Settings',
+        'Decluttered Home, Live TV, SportsHub, VOD, and Catch-up headers while keeping SportsHub time tabs, VOD All | Movies | Series toggle, Home Reorder Rows, and Live TV Multiview/Reload Playlist',
+        'Added Settings -> DEVICES & BACKUP tab with LAN Bubble Sync (UDP 47831 / TCP 47832, Phone QR, 6-digit code, omiatv://bubble deep link, manual host:port, granular category toggles, multi-profile isolation) and Backup & Restore (JSON presets, Save/Save As/Copy JSON, temporary Browser QR HTTP portal with one-time token, preview & safety backup before restore)',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.7.111',
       title: 'Centralized TvBackScope Navigation Refactor (Wave 1)',
       changes: [

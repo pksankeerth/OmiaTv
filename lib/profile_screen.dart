@@ -11,6 +11,7 @@ import 'flox_version_service.dart';
 import 'home_screen.dart';
 import 'iptv_ingestion.dart';
 import 'profile_storage.dart';
+import 'services/om_ai_profile_memory.dart';
 import 'services/parental_control_service.dart';
 import 'settings_screen.dart';
 import 'settings_theme_store.dart';
@@ -1118,6 +1119,7 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
       allowAdult: allowAdult,
     );
     ParentalControlService.instance.setAdultUnlocked(allowAdult);
+    OmAiProfileMemory.instance.markWelcomePending(profile.name);
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(builder: (_) => const FloxHomeScreen()),
     );

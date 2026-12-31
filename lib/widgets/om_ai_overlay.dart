@@ -1,0 +1,1032 @@
+import 'dart:async';
+import 'dart:ui';
+import 'package:flutter/material.dart';
+import '../navigation/tv_back_handler.dart';
+import '../profile_storage.dart';
+import '../services/om_ai_profile_memory.dart';
+import '../services/om_ai_voice_service.dart';
+import '../tv_focus.dart';
+import 'om_ai_orb_button.dart';
+
+/// Opens the sleek glassmorphic **OM AI** conversational overlay passing
+/// `currentScreenContext` and `activeProfileId`. Restores D-pad focus cleanly
+/// to [returnFocusNode] (or previous primary focus) when closed via Back or
+/// selection.
+Future<void> showOmAiOverlay({
+  required BuildContext context,
+  required OmAiScreenContext currentScreenContext,
+  String? activeProfileId,
+  FocusNode? returnFocusNode,
+  ValueChanged<OmAiDestination>? onNavigate,
+  ValueChanged<OmAiAction>? onAction,
+  bool startAtStep2 = false,
+}) async {
+  final previousFocus = returnFocusNode ?? FocusManager.instance.primaryFocus;
+  final resolvedProfileId =
+      (activeProfileId != null && activeProfileId.trim().isNotEmpty)
+          ? activeProfileId.trim()
+          : FloxProfileStorage.activeProfileId;
+
+  await showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'Close OM AI',
+    barrierColor: Colors.black.withValues(alpha: 0.62),
+    transitionDuration: const Duration(milliseconds: 190),
+    pageBuilder: (dialogCtx, _, _) => _OmAiOverlayPanel(
+      screenContext: currentScreenContext,
+      profileId: resolvedProfileId,
+      startAtStep2: startAtStep2 ||
+          currentScreenContext != OmAiScreenContext.home,
+      onNavigate: onNavigate,
+      onAction: onAction,
+    ),
+    transitionBuilder: (_, animation, _, child) {
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+      );
+      return FadeTransition(
+        opacity: curved,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
+          child: child,
+        ),
+      );
+    },
+  );
+
+  await OmAiVoiceService.instance.stopListening();
+  restoreFloxFocusNode(previousFocus);
+}
+
+class _OmAiOverlayPanel extends StatefulWidget {
+  final OmAiScreenContext screenContext;
+  final String profileId;
+  final bool startAtStep2;
+  final ValueChanged<OmAiDestination>? onNavigate;
+  final ValueChanged<OmAiAction>? onAction;
+
+  const _OmAiOverlayPanel({
+    required this.screenContext,
+    required this.profileId,
+    required this.startAtStep2,
+    this.onNavigate,
+    this.onAction,
+  });
+
+  @override
+  State<_OmAiOverlayPanel> createState() => _OmAiOverlayPanelState();
+}
+
+class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
+  final FocusNode _voiceBtnFocus = FocusNode(debugLabel: 'om_ai_voice_btn');
+  final FocusNode _searchBtnFocus = FocusNode(debugLabel: 'om_ai_search_btn');
+  final FocusNode _searchFieldFocus = FocusNode(debugLabel: 'om_ai_search_tf');
+  final TextEditingController _searchCtrl = TextEditingController();
+
+  late OmAiScreenContext _activeStepContext;
+  late bool _showingStep2;
+  bool _showSearchInput = false;
+  bool _isClosing = false;
+
+  OmAiVibeSuggestion? _vibe;
+  OmAiVibeSuggestion? _pivot;
+
+  @override
+  void initState() {
+    super.initState();
+    _activeStepContext = widget.screenContext;
+    _showingStep2 = widget.startAtStep2;
+    unawaited(_refreshSuggestions());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _voiceBtnFocus.canRequestFocus) {
+        _voiceBtnFocus.requestFocus();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _voiceBtnFocus.dispose();
+    _searchBtnFocus.dispose();
+    _searchFieldFocus.dispose();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refreshSuggestions() async {
+    final mem = OmAiProfileMemory.instance;
+    final vibe = await mem.getVibeSuggestion(
+      profileId: widget.profileId,
+      context: _activeStepContext,
+    );
+    final pivot = await mem.getMoodPivotSuggestion(
+      profileId: widget.profileId,
+      context: _activeStepContext,
+    );
+    if (!mounted) return;
+    setState(() {
+      _vibe = vibe;
+      _pivot = pivot;
+    });
+  }
+
+  void _close() {
+    if (_isClosing || !mounted) return;
+    _isClosing = true;
+    Navigator.of(context).pop();
+  }
+
+  void _emitAction(OmAiAction action, {bool record = true}) {
+    if (record) {
+      unawaited(
+        OmAiProfileMemory.instance.recordSignal(
+          profileId: widget.profileId,
+          liveLanguage: action.kind == OmAiAction.kindLanguage
+              ? action.value
+              : (action.kind == OmAiAction.kindCategory
+                  ? action.secondaryValue
+                  : null),
+          liveCategory: action.kind == OmAiAction.kindCategory
+              ? action.value
+              : (action.kind == OmAiAction.kindLanguage
+                  ? action.secondaryValue
+                  : null),
+          sportsLeague:
+              action.kind == OmAiAction.kindSport ? action.value : null,
+          vodGenre: action.kind == OmAiAction.kindGenre ? action.value : null,
+          vodEra: action.kind == OmAiAction.kindEra ? action.value : null,
+          query: action.kind == OmAiAction.kindSearch ? action.value : null,
+        ),
+      );
+    }
+    _close();
+    widget.onAction?.call(action);
+  }
+
+  void _handleVoiceTap() {
+    if (OmAiVoiceService.instance.isListening.value) {
+      unawaited(OmAiVoiceService.instance.stopListening());
+      return;
+    }
+    unawaited(
+      OmAiVoiceService.instance.startListening(
+        onFinalTranscript: (transcript) {
+          if (!mounted) return;
+          _routeVoiceOrSearch(transcript);
+        },
+      ),
+    );
+  }
+
+  void _routeVoiceOrSearch(String raw) {
+    final query = raw.trim();
+    if (query.isEmpty) return;
+    final lower = query.toLowerCase();
+
+    if (widget.screenContext == OmAiScreenContext.home) {
+      if (lower.contains('live') || lower.contains('channel')) {
+        _navigateFromStep1(OmAiDestination.liveTv);
+        return;
+      }
+      if (lower.contains('sport') ||
+          lower.contains('cricket') ||
+          lower.contains('football') ||
+          lower.contains('nba') ||
+          lower.contains('nfl')) {
+        _navigateFromStep1(OmAiDestination.sportsHub);
+        return;
+      }
+      if (lower.contains('continue') || lower.contains('favorite')) {
+        _navigateFromStep1(OmAiDestination.continueWatching);
+        return;
+      }
+    }
+
+    _emitAction(OmAiAction(kind: OmAiAction.kindSearch, value: query));
+  }
+
+  void _navigateFromStep1(OmAiDestination dest) {
+    if (dest == OmAiDestination.continueWatching) {
+      _close();
+      widget.onNavigate?.call(dest);
+      return;
+    }
+    final nextCtx = switch (dest) {
+      OmAiDestination.liveTv => OmAiScreenContext.liveTv,
+      OmAiDestination.sportsHub => OmAiScreenContext.sportsHub,
+      OmAiDestination.vod => OmAiScreenContext.vod,
+      OmAiDestination.continueWatching => OmAiScreenContext.home,
+    };
+    OmAiProfileMemory.instance.pendingOpenContextAfterNavigate = nextCtx;
+    _close();
+    widget.onNavigate?.call(dest);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final maxW = (size.width - 40).clamp(320.0, 820.0);
+    final maxH = (size.height - 56).clamp(340.0, 640.0);
+
+    return TvBackScope(
+      onDismissOverlay: () {
+        if (_showSearchInput) {
+          setState(() => _showSearchInput = false);
+          safeRequestFocus(_searchBtnFocus);
+          return true;
+        }
+        if (OmAiVoiceService.instance.isListening.value) {
+          unawaited(OmAiVoiceService.instance.stopListening());
+          return true;
+        }
+        return false;
+      },
+      onPop: _close,
+      child: Center(
+        child: Material(
+          color: Colors.transparent,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(22),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+              child: Container(
+                width: maxW,
+                constraints: BoxConstraints(maxHeight: maxH),
+                padding: const EdgeInsets.fromLTRB(22, 18, 22, 20),
+                decoration: BoxDecoration(
+                  color: const Color(0xE80A1222),
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: kFloxTvAccent.withValues(alpha: 0.45),
+                    width: 1.4,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: kFloxTvAccent.withValues(alpha: 0.18),
+                      blurRadius: 34,
+                      spreadRadius: 2,
+                    ),
+                    BoxShadow(
+                      color: const Color(0xFF9B5CFF).withValues(alpha: 0.16),
+                      blurRadius: 42,
+                      spreadRadius: 1,
+                    ),
+                  ],
+                ),
+                child: FocusTraversalGroup(
+                  policy: OrderedTraversalPolicy(),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildHeader(),
+                      if (_showSearchInput) ...[
+                        const SizedBox(height: 12),
+                        _buildSearchRow(),
+                      ],
+                      ValueListenableBuilder<bool>(
+                        valueListenable: OmAiVoiceService.instance.isListening,
+                        builder: (_, listening, _) {
+                          if (!listening) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 10),
+                            child: _buildVoiceBanner(),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      _buildVibeRow(),
+                      const SizedBox(height: 16),
+                      Flexible(
+                        child: SingleChildScrollView(
+                          child: _showingStep2
+                              ? _buildStep2Content()
+                              : _buildStep1Content(),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeader() {
+    final stepTitle = _showingStep2
+        ? 'What do you want to watch? • ${_activeStepContext.label}'
+        : 'Where do you want to navigate?';
+
+    return Row(
+      children: [
+        const OmAiAnimatedOrb(size: 36),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '✦ OM AI  •  ${_activeStepContext.wireName}',
+                style: const TextStyle(
+                  color: kFloxTvAccent,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.2,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                stepTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 10),
+        FocusTraversalOrder(
+          order: const NumericFocusOrder(1),
+          child: ValueListenableBuilder<bool>(
+            valueListenable: OmAiVoiceService.instance.isListening,
+            builder: (_, listening, _) => _OmAiActionPill(
+              focusNode: _voiceBtnFocus,
+              icon: listening ? Icons.graphic_eq_rounded : Icons.mic_rounded,
+              label: listening ? 'Listening' : 'Voice',
+              accent: listening ? const Color(0xFF9B5CFF) : kFloxTvAccent,
+              onTap: _handleVoiceTap,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        FocusTraversalOrder(
+          order: const NumericFocusOrder(2),
+          child: _OmAiActionPill(
+            focusNode: _searchBtnFocus,
+            icon: Icons.search_rounded,
+            label: 'Search',
+            onTap: () {
+              setState(() => _showSearchInput = !_showSearchInput);
+              if (_showSearchInput) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  safeRequestFocus(_searchFieldFocus);
+                });
+              }
+            },
+          ),
+        ),
+        const SizedBox(width: 8),
+        FocusTraversalOrder(
+          order: const NumericFocusOrder(3),
+          child: _OmAiActionPill(
+            icon: Icons.close_rounded,
+            label: 'Close',
+            onTap: _close,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSearchRow() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: kFloxTvAccent.withValues(alpha: 0.45)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.search_rounded, color: kFloxTvAccent, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: TextField(
+              controller: _searchCtrl,
+              focusNode: _searchFieldFocus,
+              style: const TextStyle(color: Colors.white, fontSize: 14),
+              cursorColor: kFloxTvAccent,
+              textInputAction: TextInputAction.search,
+              onSubmitted: _routeVoiceOrSearch,
+              decoration: InputDecoration(
+                isDense: true,
+                border: InputBorder.none,
+                hintText: 'Ask OM AI or type a title, channel, or league…',
+                hintStyle: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.48),
+                  fontSize: 13,
+                ),
+              ),
+            ),
+          ),
+          _OmAiActionPill(
+            icon: Icons.arrow_forward_rounded,
+            label: 'Go',
+            onTap: () => _routeVoiceOrSearch(_searchCtrl.text),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVoiceBanner() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF9B5CFF).withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: const Color(0xFF9B5CFF).withValues(alpha: 0.55),
+        ),
+      ),
+      child: Row(
+        children: [
+          const OmAiAnimatedOrb(size: 24, forceListening: true),
+          const SizedBox(width: 10),
+          Expanded(
+            child: ValueListenableBuilder<String>(
+              valueListenable: OmAiVoiceService.instance.liveTranscript,
+              builder: (_, words, _) => Text(
+                words.isEmpty
+                    ? 'Listening… speak a channel, sport, or movie'
+                    : words,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVibeRow() {
+    final vibe = _vibe;
+    final pivot = _pivot;
+    if (vibe == null && pivot == null) return const SizedBox.shrink();
+
+    return Wrap(
+      spacing: 10,
+      runSpacing: 8,
+      children: [
+        if (vibe != null)
+          _OmAiChoiceChip(
+            icon: Icons.auto_awesome_rounded,
+            label: vibe.label,
+            accent: kFloxTvAccent,
+            onTap: () => _emitAction(vibe.action),
+          ),
+        if (pivot != null)
+          _OmAiChoiceChip(
+            icon: Icons.shuffle_rounded,
+            label: pivot.label,
+            accent: const Color(0xFFFFD166),
+            onTap: () => _emitAction(pivot.action),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildStep1Content() {
+    return GridView.count(
+      crossAxisCount: MediaQuery.sizeOf(context).width < 580 ? 1 : 2,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      mainAxisSpacing: 12,
+      crossAxisSpacing: 12,
+      childAspectRatio: MediaQuery.sizeOf(context).width < 580 ? 4.4 : 2.9,
+      children: [
+        _OmAiDestinationCard(
+          icon: Icons.live_tv_rounded,
+          title: 'Live TV',
+          subtitle: 'Filter by language, category, or Surprise Me',
+          accent: kFloxTvAccent,
+          onTap: () => _navigateFromStep1(OmAiDestination.liveTv),
+        ),
+        _OmAiDestinationCard(
+          icon: Icons.sports_cricket_rounded,
+          title: 'SportsHub',
+          subtitle: 'Cricket, Football, NFL / NBA & best streams',
+          accent: const Color(0xFFFF5C8A),
+          onTap: () => _navigateFromStep1(OmAiDestination.sportsHub),
+        ),
+        _OmAiDestinationCard(
+          icon: Icons.movie_filter_rounded,
+          title: 'Movies & Series (VOD)',
+          subtitle: 'Genres, 2026 releases, dubs & top rated',
+          accent: const Color(0xFF9B5CFF),
+          onTap: () => _navigateFromStep1(OmAiDestination.vod),
+        ),
+        _OmAiDestinationCard(
+          icon: Icons.bookmark_added_rounded,
+          title: 'Continue Watching / Favorites',
+          subtitle: 'Jump right back into your watchlist',
+          accent: const Color(0xFFFFD166),
+          onTap: () => _navigateFromStep1(OmAiDestination.continueWatching),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStep2Content() {
+    return switch (_activeStepContext) {
+      OmAiScreenContext.liveTv => _buildLiveTvStep2(),
+      OmAiScreenContext.sportsHub => _buildSportsStep2(),
+      OmAiScreenContext.vod => _buildVodStep2(),
+      OmAiScreenContext.home => _buildStep1Content(),
+    };
+  }
+
+  Widget _buildSectionLabel(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(
+          text,
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.68),
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1.2,
+          ),
+        ),
+      );
+
+  Widget _buildLiveTvStep2() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSectionLabel('LANGUAGE'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final lang in OmAiProfileMemory.liveLanguages)
+              _OmAiChoiceChip(
+                icon: Icons.translate_rounded,
+                label: lang,
+                onTap: () => _emitAction(
+                  OmAiAction(kind: OmAiAction.kindLanguage, value: lang),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _buildSectionLabel('CATEGORY'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final cat in OmAiProfileMemory.liveCategories)
+              _OmAiChoiceChip(
+                icon: Icons.category_rounded,
+                label: cat,
+                onTap: () => _emitAction(
+                  OmAiAction(kind: OmAiAction.kindCategory, value: cat),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _buildSectionLabel('QUICK ACTIONS'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _OmAiChoiceChip(
+              icon: Icons.play_circle_fill_rounded,
+              label: 'Surprise Me (Play Top Match)',
+              accent: const Color(0xFFFFD166),
+              onTap: () => _emitAction(
+                const OmAiAction(kind: OmAiAction.kindSurpriseMe),
+              ),
+            ),
+            _OmAiChoiceChip(
+              icon: Icons.verified_rounded,
+              label: 'Verified Only',
+              onTap: () => _emitAction(
+                const OmAiAction(kind: OmAiAction.kindToggleVerified),
+                record: false,
+              ),
+            ),
+            _OmAiChoiceChip(
+              icon: Icons.dns_rounded,
+              label: 'Provider / Playlist',
+              onTap: () => _emitAction(
+                const OmAiAction(kind: OmAiAction.kindOpenProvider),
+                record: false,
+              ),
+            ),
+            _OmAiChoiceChip(
+              icon: Icons.shield_outlined,
+              label: 'Ratings',
+              onTap: () => _emitAction(
+                const OmAiAction(kind: OmAiAction.kindOpenRatings),
+                record: false,
+              ),
+            ),
+            _OmAiChoiceChip(
+              icon: Icons.format_size_rounded,
+              label: 'Text Size',
+              onTap: () => _emitAction(
+                const OmAiAction(kind: OmAiAction.kindOpenTextSize),
+                record: false,
+              ),
+            ),
+            _OmAiChoiceChip(
+              icon: Icons.restart_alt_rounded,
+              label: 'Reset Filters',
+              onTap: () => _emitAction(
+                const OmAiAction(kind: OmAiAction.kindResetFilters),
+                record: false,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSportsStep2() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSectionLabel('SPORT / LEAGUE'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final sport in OmAiProfileMemory.sportsLeagues)
+              _OmAiChoiceChip(
+                icon: Icons.sports_rounded,
+                label: sport,
+                onTap: () => _emitAction(
+                  OmAiAction(kind: OmAiAction.kindSport, value: sport),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _buildSectionLabel('QUICK ACTIONS'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _OmAiChoiceChip(
+              icon: Icons.bolt_rounded,
+              label: 'Find Best Working Stream',
+              accent: const Color(0xFFFFD166),
+              onTap: () => _emitAction(
+                const OmAiAction(kind: OmAiAction.kindBestStream),
+              ),
+            ),
+            _OmAiChoiceChip(
+              icon: Icons.verified_rounded,
+              label: 'Verified Only',
+              onTap: () => _emitAction(
+                const OmAiAction(kind: OmAiAction.kindToggleVerified),
+                record: false,
+              ),
+            ),
+            _OmAiChoiceChip(
+              icon: Icons.public_rounded,
+              label: 'Region',
+              onTap: () => _emitAction(
+                const OmAiAction(kind: OmAiAction.kindOpenRegion),
+                record: false,
+              ),
+            ),
+            _OmAiChoiceChip(
+              icon: Icons.restart_alt_rounded,
+              label: 'Reset Filters',
+              onTap: () => _emitAction(
+                const OmAiAction(kind: OmAiAction.kindResetFilters),
+                record: false,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildVodStep2() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSectionLabel('GENRE'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final g in OmAiProfileMemory.vodGenres)
+              _OmAiChoiceChip(
+                icon: Icons.local_movies_rounded,
+                label: g,
+                onTap: () => _emitAction(
+                  OmAiAction(kind: OmAiAction.kindGenre, value: g),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _buildSectionLabel('ERA / LANGUAGE'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final era in OmAiProfileMemory.vodEras)
+              _OmAiChoiceChip(
+                icon: Icons.auto_awesome_rounded,
+                label: era,
+                accent: const Color(0xFF9B5CFF),
+                onTap: () => _emitAction(
+                  OmAiAction(kind: OmAiAction.kindEra, value: era),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _buildSectionLabel('CONTROLS & FILTERS'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _OmAiChoiceChip(
+              icon: Icons.sort_rounded,
+              label: 'Sort',
+              onTap: () => _emitAction(
+                const OmAiAction(kind: OmAiAction.kindOpenSort),
+                record: false,
+              ),
+            ),
+            _OmAiChoiceChip(
+              icon: Icons.calendar_today_rounded,
+              label: 'Year',
+              onTap: () => _emitAction(
+                const OmAiAction(kind: OmAiAction.kindOpenYear),
+                record: false,
+              ),
+            ),
+            _OmAiChoiceChip(
+              icon: Icons.shield_outlined,
+              label: 'Ratings',
+              onTap: () => _emitAction(
+                const OmAiAction(kind: OmAiAction.kindOpenRatings),
+                record: false,
+              ),
+            ),
+            _OmAiChoiceChip(
+              icon: Icons.explicit_rounded,
+              label: 'Adult (18+)',
+              onTap: () => _emitAction(
+                const OmAiAction(kind: OmAiAction.kindToggleAdult),
+                record: false,
+              ),
+            ),
+            _OmAiChoiceChip(
+              icon: Icons.visibility_off_outlined,
+              label: 'Hidden',
+              onTap: () => _emitAction(
+                const OmAiAction(kind: OmAiAction.kindToggleHidden),
+                record: false,
+              ),
+            ),
+            _OmAiChoiceChip(
+              icon: Icons.format_size_rounded,
+              label: 'Text Size',
+              onTap: () => _emitAction(
+                const OmAiAction(kind: OmAiAction.kindOpenTextSize),
+                record: false,
+              ),
+            ),
+            _OmAiChoiceChip(
+              icon: Icons.restart_alt_rounded,
+              label: 'Reset Filters',
+              onTap: () => _emitAction(
+                const OmAiAction(kind: OmAiAction.kindResetFilters),
+                record: false,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _OmAiActionPill extends StatelessWidget {
+  final FocusNode? focusNode;
+  final IconData icon;
+  final String label;
+  final Color accent;
+  final VoidCallback onTap;
+
+  const _OmAiActionPill({
+    this.focusNode,
+    required this.icon,
+    required this.label,
+    this.accent = kFloxTvAccent,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return FloxTvFocusable(
+      focusNode: focusNode,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      builder: (_, focused) => AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: focused ? kFloxTvFocusFill : Colors.white.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: focused ? kFloxTvAccent : accent.withValues(alpha: 0.45),
+            width: focused ? 2.0 : 1.0,
+          ),
+          boxShadow: focused ? kFloxTvDoubleRingShadows : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 15,
+              color: focused ? kFloxTvInvertedText : accent,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                color: focused ? kFloxTvInvertedText : Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OmAiChoiceChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color accent;
+  final VoidCallback onTap;
+
+  const _OmAiChoiceChip({
+    required this.icon,
+    required this.label,
+    this.accent = kFloxTvAccent,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return FloxTvFocusable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      builder: (_, focused) => AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+        decoration: BoxDecoration(
+          color: focused
+              ? kFloxTvFocusFill
+              : accent.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: focused ? kFloxTvAccent : accent.withValues(alpha: 0.4),
+            width: focused ? 2.0 : 1.0,
+          ),
+          boxShadow: focused ? kFloxTvDoubleRingShadows : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 15,
+              color: focused ? kFloxTvInvertedText : accent,
+            ),
+            const SizedBox(width: 7),
+            Text(
+              label,
+              style: TextStyle(
+                color: focused ? kFloxTvInvertedText : Colors.white,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OmAiDestinationCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Color accent;
+  final VoidCallback onTap;
+
+  const _OmAiDestinationCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.accent,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return FloxTvFocusable(
+      onTap: onTap,
+      scaleOnFocus: 1.03,
+      borderRadius: BorderRadius.circular(16),
+      builder: (_, focused) => AnimatedContainer(
+        duration: const Duration(milliseconds: 130),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: focused
+              ? kFloxTvFocusFill
+              : const Color(0xFF10192D).withValues(alpha: 0.9),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: focused ? kFloxTvAccent : accent.withValues(alpha: 0.45),
+            width: focused ? 2.2 : 1.2,
+          ),
+          boxShadow: focused ? kFloxTvDoubleRingShadows : null,
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: focused
+                    ? kFloxTvInvertedText.withValues(alpha: 0.14)
+                    : accent.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(
+                icon,
+                size: 24,
+                color: focused ? kFloxTvInvertedText : accent,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: focused ? kFloxTvInvertedText : Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    subtitle,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: focused
+                          ? kFloxTvInvertedText.withValues(alpha: 0.85)
+                          : Colors.white.withValues(alpha: 0.68),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
