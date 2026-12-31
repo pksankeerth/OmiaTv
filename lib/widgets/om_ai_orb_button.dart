@@ -361,7 +361,7 @@ class OmAiProfileAvatarButton extends StatelessWidget {
                 () {
                   Navigator.of(context).pushReplacement(
                     MaterialPageRoute(
-                      builder: (_) => const FloxProfileScreen(),
+                      builder: (_) => const ProfileSelectionScreen(),
                     ),
                   );
                 },
