@@ -94,7 +94,7 @@ class OmAiAgentService {
         .take(8)
         .join(', ');
     final enabledServices = FloxSettingsStore.connections
-        .where((c) => c.enabled)
+        .where((c) => c.isConnected)
         .map((c) => c.name)
         .take(10)
         .join(', ');
@@ -352,7 +352,7 @@ Keep spoken/text responses very concise (under 18 words) and natural.
     if (action == 'list') {
       final playlists = FloxSettingsStore.iptvSources.map((e) => e.name).toList();
       final debrid = FloxSettingsStore.connections
-          .where((c) => c.enabled)
+          .where((c) => c.isConnected)
           .map((c) => c.name)
           .toList();
       final combined = [...playlists, ...debrid];
@@ -405,8 +405,9 @@ Keep spoken/text responses very concise (under 18 words) and natural.
         await FloxProfileStorage.saveConnections();
         return 'Prioritizing ${conn.name} sources.';
       } else if (action == 'remove') {
-        conn.enabled = false;
+        conn.isConnected = false;
         conn.apiKey = '';
+        conn.statusText = 'Not connected';
         await FloxProfileStorage.saveConnections();
         return 'Disabled ${conn.name}.';
       }

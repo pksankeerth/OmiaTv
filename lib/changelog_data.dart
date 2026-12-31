@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.1',
+      title: 'Fix: Web TTS Conditional Import & Analyzer Errors',
+      changes: [
+        'Guarded flutter_tts behind conditional IO/Web imports (om_ai_tts_io.dart / om_ai_tts_stub.dart) so Flutter Web builds cleanly without flutter_tts_web.dart',
+        'Fixed compile errors in home_screen.dart (_FloatingPillButton trailingIcon/isHighlighted), search_screen.dart (_selectedBucket), and om_ai_agent_service.dart (ServiceConnectionItem.isConnected)',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.0',
       title: 'Manual Filters Restored & OM AI Voice Agent (TTS + Gemini)',
       changes: [

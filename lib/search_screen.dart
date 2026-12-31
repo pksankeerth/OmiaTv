@@ -349,7 +349,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     }
     final initQuery = (widget.initialQuery ?? '').trim();
     if (widget.initialBucket != null) {
-      _activeBucket = widget.initialBucket!;
+      _selectedBucket = widget.initialBucket!;
     }
     if (initQuery.isNotEmpty) {
       _query = initQuery;

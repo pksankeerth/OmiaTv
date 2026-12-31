@@ -7260,8 +7260,10 @@ class _HomePosterCardState extends State<_HomePosterCard> {
 class _FloatingPillButton extends StatefulWidget {
   final FocusNode? focusNode;
   final IconData icon;
+  final IconData? trailingIcon;
   final String tooltip;
   final bool alwaysShowLabel;
+  final bool isHighlighted;
   final VoidCallback onTap;
   final VoidCallback? onMoveLeft;
   final VoidCallback? onMoveRight;
@@ -7270,8 +7272,10 @@ class _FloatingPillButton extends StatefulWidget {
   const _FloatingPillButton({
     this.focusNode,
     required this.icon,
+    this.trailingIcon,
     required this.tooltip,
     this.alwaysShowLabel = false,
+    this.isHighlighted = false,
     required this.onTap,
     this.onMoveLeft,
     this.onMoveRight,
@@ -7341,12 +7345,18 @@ class _FloatingPillButtonState extends State<_FloatingPillButton> {
               decoration: ShapeDecoration(
                 color: isFocused
                     ? kFloxTvFocusFill
-                    : kFloxGlassSurfaceSubtle,
+                    : (widget.isHighlighted
+                        ? kFloxTvAccent.withValues(alpha: 0.16)
+                        : kFloxGlassSurfaceSubtle),
                 shape: FloxSlantedRoundedBorder(
                   radius: 13,
                   slant: kFloxSlantFactor,
                   side: BorderSide(
-                    color: isFocused ? Colors.white : kFloxHairlineBorder,
+                    color: isFocused
+                        ? Colors.white
+                        : (widget.isHighlighted
+                            ? kFloxTvAccent
+                            : kFloxHairlineBorder),
                     width: isFocused ? 1.8 : 1.0,
                   ),
                 ),
@@ -7358,17 +7368,37 @@ class _FloatingPillButtonState extends State<_FloatingPillButton> {
                   Icon(
                     widget.icon,
                     size: 15,
-                    color: isFocused ? kFloxTvInvertedText : Colors.white70,
+                    color: isFocused
+                        ? kFloxTvInvertedText
+                        : (widget.isHighlighted
+                            ? kFloxTvAccent
+                            : Colors.white70),
                   ),
                   if (showLabel) ...[
                     const SizedBox(width: 6),
                     Text(
                       widget.tooltip,
                       style: TextStyle(
-                        color: isFocused ? kFloxTvInvertedText : Colors.white70,
+                        color: isFocused
+                            ? kFloxTvInvertedText
+                            : (widget.isHighlighted
+                                ? kFloxTvAccent
+                                : Colors.white70),
                         fontSize: FloxTypography.badge,
                         fontWeight: FontWeight.w800,
                       ),
+                    ),
+                  ],
+                  if (widget.trailingIcon != null) ...[
+                    const SizedBox(width: 4),
+                    Icon(
+                      widget.trailingIcon,
+                      size: 16,
+                      color: isFocused
+                          ? kFloxTvInvertedText
+                          : (widget.isHighlighted
+                              ? kFloxTvAccent
+                              : Colors.white70),
                     ),
                   ],
                 ],

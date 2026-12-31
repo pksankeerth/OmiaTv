@@ -1,14 +1,13 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'om_ai_tts_stub.dart' if (dart.library.io) 'om_ai_tts_io.dart';
 import 'settings_store.dart';
 
 /// Cross-platform voice recognition (STT) + spoken voice output (TTS)
-/// controller for OM AI powered by `speech_to_text` and `flutter_tts`.
-/// Supports the full Listen -> Think -> Speak -> Act loop and handles devices
-/// without microphones or TTS engines gracefully without throwing.
+/// controller for OM AI powered by `speech_to_text` and native `flutter_tts`
+/// (with a safe Web stub via conditional import).
 class OmAiVoiceService {
   OmAiVoiceService._();
   static final OmAiVoiceService instance = OmAiVoiceService._();
@@ -16,7 +15,7 @@ class OmAiVoiceService {
   static const String _greetingPrefKey = 'om_ai_spoken_greeting_v1';
 
   final stt.SpeechToText _speech = stt.SpeechToText();
-  final FlutterTts _tts = FlutterTts();
+  final OmAiTtsAdapter _tts = OmAiTtsAdapter();
 
   final ValueNotifier<bool> isListening = ValueNotifier<bool>(false);
   final ValueNotifier<bool> isSpeaking = ValueNotifier<bool>(false);
@@ -61,24 +60,15 @@ class OmAiVoiceService {
     _ttsInitialized = true;
     await loadPreferences();
     try {
-      _tts.setStartHandler(() {
-        isSpeaking.value = true;
-      });
-      _tts.setCompletionHandler(() {
-        isSpeaking.value = false;
-      });
-      _tts.setCancelHandler(() {
-        isSpeaking.value = false;
-      });
-      _tts.setErrorHandler((dynamic msg) {
-        isSpeaking.value = false;
-        debugPrint('OmAiVoiceService TTS warning: $msg');
-      });
-      await _tts.setLanguage('en-US');
-      await _tts.setSpeechRate(0.52);
-      await _tts.setVolume(1.0);
-      await _tts.setPitch(1.0);
-      await _tts.awaitSpeakCompletion(true);
+      await _tts.init(
+        onStart: () => isSpeaking.value = true,
+        onComplete: () => isSpeaking.value = false,
+        onCancel: () => isSpeaking.value = false,
+        onError: (String msg) {
+          isSpeaking.value = false;
+          debugPrint('OmAiVoiceService TTS warning: $msg');
+        },
+      );
     } catch (e) {
       debugPrint('OmAiVoiceService TTS init warning: $e');
     }
