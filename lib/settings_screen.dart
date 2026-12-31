@@ -24,6 +24,7 @@ import 'services/flox_nav_shell.dart';
 import 'services/om_ai_profile_memory.dart';
 import 'services/parental_control_service.dart';
 import 'services/settings_store.dart';
+import 'services/stalker_portal_client.dart';
 import 'services/webdav_sync_manager.dart';
 import 'settings_panes.dart';
 import 'settings_theme_store.dart';
@@ -737,6 +738,8 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     final epgFocus = FocusNode();
     final cancelFocus = FocusNode();
     final saveFocus = FocusNode();
+    String? stalkerError;
+    bool stalkerConnecting = false;
 
     await showFloxDialogWithFocusRestore<void>(
       context: context,
@@ -831,8 +834,10 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                                 autofocus:
                                     entry.$1 == IptvSourceLoginType.fromUrl,
                                 borderRadius: BorderRadius.circular(10),
-                                onTap: () =>
-                                    setDlgState(() => selectedType = entry.$1),
+                                onTap: () => setDlgState(() {
+                                  selectedType = entry.$1;
+                                  stalkerError = null;
+                                }),
                                 builder: (_, focused) {
                                   final isSel = selectedType == entry.$1;
                                   return Container(
@@ -947,6 +952,45 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                               fontFamily: 'monospace',
                             ),
                           ),
+                          if (stalkerError != null &&
+                              stalkerError!.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF3B1520),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: const Color(0xFFF87171)
+                                      .withValues(alpha: 0.65),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.error_outline_rounded,
+                                    color: Color(0xFFFCA5A5),
+                                    size: 16,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      stalkerError!,
+                                      style: const TextStyle(
+                                        color: Color(0xFFFECACA),
+                                        fontSize: FloxTypography.subtitleSize,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ],
                         if (selectedType == IptvSourceLoginType.m3u8Login) ...[
                           const SizedBox(height: 10),
@@ -988,18 +1032,52 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                       backgroundColor: _tvAccent,
                       foregroundColor: _tvBg,
                     ),
-                    onPressed: () async {
+                    onPressed: stalkerConnecting
+                        ? null
+                        : () async {
                       final primary = primaryCtrl.text.trim();
                       if (primary.isEmpty) return;
+
+                      String resolvedUrl = primary;
+                      String resolvedMac = macCtrl.text.trim();
+                      if (selectedType == IptvSourceLoginType.stalkerLogin) {
+                        if (resolvedMac.isEmpty) {
+                          setDlgState(() {
+                            stalkerError = 'Please enter a valid MAC address.';
+                          });
+                          return;
+                        }
+                        setDlgState(() {
+                          stalkerConnecting = true;
+                          stalkerError = null;
+                        });
+                        final hs = await StalkerPortalClient.connectAndHandshake(
+                          rawUrl: primary,
+                          macAddress: resolvedMac,
+                          customHeader: headerCtrl.text.trim(),
+                        );
+                        if (!ctx.mounted) return;
+                        if (!hs.ok) {
+                          setDlgState(() {
+                            stalkerConnecting = false;
+                            stalkerError = hs.errorMessage;
+                          });
+                          return;
+                        }
+                        resolvedUrl = hs.resolvedEndpoint;
+                        resolvedMac = hs.normalizedMac;
+                        setDlgState(() => stalkerConnecting = false);
+                      }
+
                       final sanitized = selectedType ==
                               IptvSourceLoginType.xtreamLogin
                           ? FloxIptvIngestionService.sanitizeXtreamInputs(
-                              serverUrl: primary,
+                              serverUrl: resolvedUrl,
                               username: userCtrl.text.trim(),
                               password: passCtrl.text.trim(),
                             )
                           : (
-                              serverUrl: primary,
+                              serverUrl: resolvedUrl,
                               username: userCtrl.text.trim(),
                               password: passCtrl.text.trim(),
                               warning: null,
@@ -1025,7 +1103,7 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                           .extractXtreamCredentials(sanitized.serverUrl);
                       final cleanUrl = sanitized.serverUrl.isNotEmpty
                           ? sanitized.serverUrl
-                          : primary;
+                          : resolvedUrl;
                       final name = nameCtrl.text.trim().isNotEmpty
                           ? nameCtrl.text.trim()
                           : (Uri.tryParse(cleanUrl)?.host.isNotEmpty == true
@@ -1045,7 +1123,7 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                           password: sanitized.password.isNotEmpty
                               ? sanitized.password
                               : (extracted?.password ?? ''),
-                          macAddress: macCtrl.text.trim(),
+                          macAddress: resolvedMac,
                           customHeader: headerCtrl.text.trim(),
                           epgUrl: epgCtrl.text.trim(),
                           initialSyncCompleted: false,
@@ -1086,9 +1164,9 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                           ),
                         );
                     },
-                    child: const Text(
-                      'Save Playlist',
-                      style: TextStyle(fontWeight: FontWeight.w800),
+                    child: Text(
+                      stalkerConnecting ? 'Connecting…' : 'Save Playlist',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                   ),
                 ],
@@ -5443,6 +5521,8 @@ class FloxIptvPlaylistsScreen extends StatefulWidget {
 
 class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
   IptvSourceLoginType _selectedLoginType = IptvSourceLoginType.fromUrl;
+  String? _stalkerFormError;
+  bool _stalkerConnecting = false;
 
   final TextEditingController _nameCtrl = TextEditingController();
   final TextEditingController _urlOrServerCtrl = TextEditingController();
@@ -5552,14 +5632,45 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
     final primary = _urlOrServerCtrl.text.trim();
     if (primary.isEmpty) return;
 
+    String resolvedPrimary = primary;
+    String resolvedMac = _macCtrl.text.trim();
+    if (_selectedLoginType == IptvSourceLoginType.stalkerLogin) {
+      if (resolvedMac.isEmpty) {
+        setState(() {
+          _stalkerFormError = 'Please enter a valid MAC address.';
+        });
+        return;
+      }
+      setState(() {
+        _stalkerConnecting = true;
+        _stalkerFormError = null;
+      });
+      final hs = await StalkerPortalClient.connectAndHandshake(
+        rawUrl: primary,
+        macAddress: resolvedMac,
+        customHeader: _headerCtrl.text.trim(),
+      );
+      if (!mounted) return;
+      if (!hs.ok) {
+        setState(() {
+          _stalkerConnecting = false;
+          _stalkerFormError = hs.errorMessage;
+        });
+        return;
+      }
+      resolvedPrimary = hs.resolvedEndpoint;
+      resolvedMac = hs.normalizedMac;
+      setState(() => _stalkerConnecting = false);
+    }
+
     final sanitized = _selectedLoginType == IptvSourceLoginType.xtreamLogin
         ? FloxIptvIngestionService.sanitizeXtreamInputs(
-            serverUrl: primary,
+            serverUrl: resolvedPrimary,
             username: _userCtrl.text.trim(),
             password: _passCtrl.text.trim(),
           )
         : (
-            serverUrl: primary,
+            serverUrl: resolvedPrimary,
             username: _userCtrl.text.trim(),
             password: _passCtrl.text.trim(),
             warning: null,
@@ -5584,13 +5695,8 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
       return;
     }
 
-    if (_selectedLoginType == IptvSourceLoginType.stalkerLogin &&
-        _macCtrl.text.trim().isEmpty) {
-      return;
-    }
-
     final cleanServerOrUrl =
-        sanitized.serverUrl.isNotEmpty ? sanitized.serverUrl : primary;
+        sanitized.serverUrl.isNotEmpty ? sanitized.serverUrl : resolvedPrimary;
     final defaultName = _nameCtrl.text.trim().isNotEmpty
         ? _nameCtrl.text.trim()
         : (Uri.tryParse(cleanServerOrUrl)?.host.isNotEmpty == true
@@ -5615,7 +5721,7 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
       password: sanitized.password.isNotEmpty
           ? sanitized.password
           : (extracted?.password ?? ''),
-      macAddress: _macCtrl.text.trim(),
+      macAddress: resolvedMac,
       customHeader: _headerCtrl.text.trim(),
       epgUrl: _epgCtrl.text.trim(),
       isPrimary: FloxSettingsStore.iptvSources.isEmpty,
@@ -5627,6 +5733,7 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
       FloxSettingsStore.normalizeIptvSortOrders();
       FloxSettingsStore.syncIptvConnectionSummary();
       FloxIptvIngestionService.resetSyncCooldown();
+      _stalkerFormError = null;
       _nameCtrl.clear();
       _urlOrServerCtrl.clear();
       _userCtrl.clear();
@@ -6515,6 +6622,45 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
                               label: 'MAC Address',
                               hint: '00:1A:79:XX:XX:XX',
                             ),
+                            if (_stalkerFormError != null &&
+                                _stalkerFormError!.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF3B1520),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: const Color(0xFFF87171)
+                                        .withValues(alpha: 0.65),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.error_outline_rounded,
+                                      color: Color(0xFFFCA5A5),
+                                      size: 16,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        _stalkerFormError!,
+                                        style: const TextStyle(
+                                          color: Color(0xFFFECACA),
+                                          fontSize: FloxTypography.subtitleSize,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ],
                           if (_selectedLoginType ==
                               IptvSourceLoginType.m3u8Login) ...[
@@ -6558,11 +6704,17 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
                                 backgroundColor: const Color(0xFF38BDF8),
                                 foregroundColor: const Color(0xFF090B10),
                               ),
-                              onPressed: _addPlaylistSource,
+                              onPressed: _stalkerConnecting
+                                  ? null
+                                  : _addPlaylistSource,
                               icon: const Icon(Icons.add_rounded, size: 16),
-                              label: const Text(
-                                'Add Playlist',
-                                style: TextStyle(fontWeight: FontWeight.w800),
+                              label: Text(
+                                _stalkerConnecting
+                                    ? 'Connecting…'
+                                    : 'Add Playlist',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                ),
                               ),
                             ),
                           ),

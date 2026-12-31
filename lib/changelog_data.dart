@@ -13,6 +13,16 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.8.2',
+      title: 'Fix: Stalker Portal Endpoint Probing, Handshake & Error Reporting',
+      changes: [
+        'Added StalkerPortalClient with URL normalization (stripping trailing slashes and /c or /c/ suffixes) and ordered PHP API endpoint probing (<entered>.php, <base>/portal.php, <base>/server/load.php, <base>/stalker_portal/server/load.php, <host>/portal.php, <host>/stalker_portal/server/load.php)',
+        'Rejected HTML responses (<!DOCTYPE, <html, Content-Type: text/html) and accepted the first endpoint returning valid JSON containing js or token, persisting the resolved PHP endpoint URL on the saved playlist for subsequent launches',
+        'Implemented redirect-preserving MAG STB handshake requests (301/302/303/307/308) with required User-Agent, X-User-Agent: Model: MAG250; Link: WiFi, URL-encoded uppercase MAC cookie (mac=<MAC>; stb_lang=en; timezone=UTC), Authorization: Bearer <token> on get_profile and channel requests',
+        'Wired Stalker Portal syncing into Live TV sync pipelines and added clear inline error reporting inside both Add Playlist forms (HTML response, MAC rejected / unauthorized, timeout, empty response, or HTTP status)',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.8.1',
       title: 'Analyzer Warning Cleanup',
       changes: [

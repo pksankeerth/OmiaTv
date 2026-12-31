@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.8.1",
-  "build_number": "246",
-  "buildNumber": 246,
+  "version": "1.8.2",
+  "build_number": "247",
+  "buildNumber": 247,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.8.1+246/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.8.2+247/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.8.1+246: Remove unused parameters in home_screen and unused import in vod_screen."
+  "notes": "v1.8.2+247: Added Stalker Portal PHP endpoint auto-probing with HTML rejection, redirect-preserving MAG250 handshake + Bearer token auth, resolved endpoint persistence, Live TV sync support, and clear inline Add Playlist error reporting."
 }

@@ -20,6 +20,7 @@ import 'services/hybrid_source_engine.dart';
 import 'services/media_taxonomy.dart';
 import 'services/parental_control_service.dart';
 import 'services/sports_channel_matcher.dart';
+import 'services/stalker_portal_client.dart';
 import 'settings_screen.dart';
 import 'settings_theme_store.dart';
 
@@ -3057,6 +3058,68 @@ class FloxIptvDatabase {
         if (cancelToken.isCancelled || FloxIptvIngestionStore.stopRequested) {
           break;
         }
+        if (src.loginType == IptvSourceLoginType.stalkerLogin) {
+          try {
+            syncStatus.value = 'Handshaking Stalker Portal (${src.name})…';
+            final hs = await StalkerPortalClient.connectAndHandshake(
+              rawUrl: src.serverOrUrl,
+              macAddress: src.macAddress,
+              customHeader: src.customHeader,
+              timeoutPerEndpoint: timeout,
+            );
+            if (!hs.ok) {
+              src.lastError = hs.errorMessage;
+              src.serverStatus = 'Error: ${hs.errorMessage}';
+              errors.add('${src.name} Stalker: ${hs.errorMessage}');
+              continue;
+            }
+            src.lastLatencyMs = hs.latencyMs;
+            if (hs.resolvedEndpoint.isNotEmpty &&
+                hs.resolvedEndpoint != src.serverOrUrl) {
+              final idx = FloxSettingsStore.iptvSources
+                  .indexWhere((s) => s.id == src.id);
+              if (idx >= 0) {
+                FloxSettingsStore.iptvSources[idx] = src.copyWith(
+                  serverOrUrl: hs.resolvedEndpoint,
+                  macAddress: hs.normalizedMac,
+                );
+                await FloxProfileStorage.saveConnections();
+              }
+            }
+            syncStatus.value = 'Syncing Live TV (${src.name})…';
+            final fetched = await StalkerPortalClient.fetchLiveChannelRows(
+              handshake: hs,
+              sourceLabel: src.name,
+              customHeader: src.customHeader,
+              startOrder: liveTotal,
+              timeout: timeout,
+            );
+            if (fetched.rows.isNotEmpty) {
+              await _batchReplaceProviderTable(
+                'live_channels',
+                src.name,
+                fetched.rows,
+              );
+              liveTotal += fetched.rows.length;
+              src.tvCount = fetched.rows.length;
+              src.serverStatus = 'Online';
+              src.lastError = '';
+              src.lastUpdatedAt = DateTime.now().toIso8601String();
+              revision.value++;
+            } else {
+              final err =
+                  fetched.error ?? 'Stalker returned 0 channels (cache kept)';
+              src.lastError = err;
+              src.serverStatus = 'Error: $err';
+              errors.add('${src.name} Stalker: $err');
+            }
+          } on TimeoutException {
+            errors.add('${src.name} Stalker timed out (${timeout.inSeconds}s)');
+          } catch (e) {
+            errors.add('${src.name} Stalker: $e');
+          }
+          continue;
+        }
         final extracted = FloxIptvIngestionService.extractXtreamCredentials(
           src.serverOrUrl,
         );
@@ -3447,10 +3510,15 @@ class FloxIptvDatabase {
         String encPass,
       })>[];
       final m3uSources = <IptvPlaylistSource>[];
+      final stalkerSources = <IptvPlaylistSource>[];
 
       for (final src in sourcesToSync) {
         if (src.epgUrl.trim().isNotEmpty) {
           xmltvUrls.add((url: src.epgUrl.trim(), customHeader: src.customHeader));
+        }
+        if (src.loginType == IptvSourceLoginType.stalkerLogin) {
+          stalkerSources.add(src);
+          continue;
         }
         final extracted = FloxIptvIngestionService.extractXtreamCredentials(
           src.serverOrUrl,
@@ -3574,6 +3642,94 @@ class FloxIptvDatabase {
           break;
         } catch (e) {
           errors.add('${xt.src.name} Live: $e');
+        }
+      }
+
+      for (final src in stalkerSources) {
+        if (cancelToken.isCancelled || FloxIptvIngestionStore.stopRequested) {
+          wasCancelled = true;
+          break;
+        }
+        try {
+          syncStatus.value = 'Handshaking Stalker Portal (${src.name})...';
+          emitProgress(
+            phase: 'Handshaking Stalker Portal (${src.name})...',
+            sourceName: src.name,
+            fraction: 0.2,
+            stepIndex: 2,
+          );
+          final hs = await StalkerPortalClient.connectAndHandshake(
+            rawUrl: src.serverOrUrl,
+            macAddress: src.macAddress,
+            customHeader: src.customHeader,
+          );
+          if (!hs.ok) {
+            src.lastError = hs.errorMessage;
+            src.serverStatus = 'Error: ${hs.errorMessage}';
+            errors.add('${src.name} Stalker: ${hs.errorMessage}');
+            continue;
+          }
+          src.lastLatencyMs = hs.latencyMs;
+          if (hs.resolvedEndpoint.isNotEmpty &&
+              hs.resolvedEndpoint != src.serverOrUrl) {
+            final idx = FloxSettingsStore.iptvSources
+                .indexWhere((s) => s.id == src.id);
+            if (idx >= 0) {
+              FloxSettingsStore.iptvSources[idx] = src.copyWith(
+                serverOrUrl: hs.resolvedEndpoint,
+                macAddress: hs.normalizedMac,
+              );
+              await FloxProfileStorage.saveConnections();
+            }
+          }
+          syncStatus.value = 'Fetching Live TV channels (${src.name})...';
+          final fetched = await StalkerPortalClient.fetchLiveChannelRows(
+            handshake: hs,
+            sourceLabel: src.name,
+            customHeader: src.customHeader,
+            startOrder: liveTotal,
+          );
+          if (cancelToken.isCancelled || FloxIptvIngestionStore.stopRequested) {
+            wasCancelled = true;
+            break;
+          }
+          if (fetched.rows.isNotEmpty) {
+            for (final r in fetched.rows) {
+              final eid =
+                  (r['epg_channel_id'] ?? '').toString().trim().toLowerCase();
+              if (eid.isNotEmpty) allLiveChannelIds.add(eid);
+            }
+            await _batchReplaceProviderTable(
+              'live_channels',
+              src.name,
+              fetched.rows,
+            );
+            liveTotal += fetched.rows.length;
+            src.tvCount = fetched.rows.length;
+            src.serverStatus = 'Online';
+            src.lastError = '';
+            src.lastUpdatedAt = DateTime.now().toIso8601String();
+            emitProgress(
+              phase:
+                  'Loaded ${fetched.rows.length} Stalker channels (${src.name})',
+              processed: liveTotal + vodTotal + seriesTotal,
+              sourceName: src.name,
+              fraction: 0.4,
+              stepIndex: 2,
+            );
+            revision.value++;
+          } else {
+            final err =
+                fetched.error ?? 'Stalker returned 0 channels (cache kept)';
+            src.lastError = err;
+            src.serverStatus = 'Error: $err';
+            errors.add('${src.name} Stalker: $err');
+          }
+        } on IptvSyncCancelledException {
+          wasCancelled = true;
+          break;
+        } catch (e) {
+          errors.add('${src.name} Stalker: $e');
         }
       }
 
