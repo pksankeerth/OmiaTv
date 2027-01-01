@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.17",
-  "build_number": "266",
-  "buildNumber": 266,
+  "version": "1.9.18",
+  "build_number": "267",
+  "buildNumber": 267,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.17+266/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.18+267/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.17+266: Multi-provider cascading Live TV filter aggregation, Primary + Other Verified Sources two-tier list, health/resolution/FPS badges, and shared Sports Hub verification."
+  "notes": "v1.9.18+267: Added in-screen Provider switcher pill on VOD Hub top bar with D-pad picker, immediate stale-grid clearing, and request ID state guard."
 }

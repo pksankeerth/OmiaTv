@@ -57,15 +57,18 @@ class _VodCategoryRef {
   final String name;
   final String kind; // 'movie' | 'series'
   final int count;
+  final IptvPlaylistSource? source;
 
   const _VodCategoryRef({
     required this.id,
     required this.name,
     required this.kind,
     this.count = 0,
+    this.source,
   });
 
-  String get uniqueKey => '$kind::$name';
+  String get uniqueKey =>
+      source != null ? '${source!.id}::$kind::$name' : '$kind::$name';
   bool get isSeries => kind == 'series';
 }
 
@@ -101,7 +104,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   static const double _carouselCardExtent = _carouselCardWidth + _carouselCardGap;
   static const double _carouselRowHeight = 228.0;
   static const Duration _inlineTrailerDwell = Duration(milliseconds: 1500);
-  static const int _headerItemCount = 8; // Back, Search, All, Recent, Fav, Refresh, Lang, Rating
+  static const int _headerItemCount = 9; // Back, Search, All, Provider, Recent, Fav, Refresh, Lang, Rating
   static const int _filterChipCountBase = 8; // Sort, Genre, Year, Reset, Ratings, Adult (18+), Text, Hidden
   static const int _maxConcurrentLazyFetches = 3;
 
@@ -206,6 +209,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   // Primary VOD profile (Xtream like PrimeReserve OR unified Stalker like primeHub)
   IptvPlaylistSource? _primeProfile;
   String _activeSourceName = '';
+  bool _allProvidersMode = false;
+  String? _selectedProviderId;
+  int _providerRequestId = 0;
   bool get _isUnifiedStalker =>
       _primeProfile != null &&
       FloxIptvDatabase.isStalkerSource(_primeProfile!) &&
@@ -743,17 +749,21 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     return prevSig != nextSig;
   }
 
-  Future<void> _hydrateSmartBucketsFromCache({required int seq}) async {
+  Future<void> _hydrateSmartBucketsFromCache({
+    required int seq,
+    int? requestId,
+  }) async {
+    final reqId = requestId ?? _providerRequestId;
     final profile = _primeProfile;
-    if (profile == null) return;
+    if (profile == null && !_allProvidersMode) return;
     final hydrateId = ++_smartHydrateSeq;
     final db = FloxIptvDatabase.instance;
 
     // 1. Fold in anything already loaded in memory (zero IO, zero network).
     for (final entry in _carouselItemsCache.entries) {
       final parts = entry.key.split('::');
-      if (parts.length < 3) continue;
-      final catName = parts.sublist(2).join('::');
+      if (parts.length < 4) continue;
+      final catName = parts.sublist(3).join('::');
       final parentKey = _classifyLanguageGroup(catName);
       if (_smartBucketParentGroups.contains(parentKey)) {
         _ingestSmartSourceItems(parentKey, entry.value);
@@ -776,13 +786,19 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     }
 
     for (final cat in targetCats) {
-      if (!mounted || seq != _loadSeq || hydrateId != _smartHydrateSeq) return;
+      if (!mounted ||
+          seq != _loadSeq ||
+          reqId != _providerRequestId ||
+          hydrateId != _smartHydrateSeq) {
+        return;
+      }
       final parentKey = _classifyLanguageGroup(cat.name);
+      final catProfile = cat.source ?? profile;
       try {
         List<FloxVodItem> cached = const [];
-        if (cat.id.isNotEmpty) {
+        if (catProfile != null && cat.id.isNotEmpty) {
           cached = await db.getCachedVodCategoryItems(
-            profile,
+            catProfile,
             kind: cat.kind,
             categoryId: cat.id,
             categoryName: cat.name,
@@ -793,7 +809,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           final local = await db.queryVodItems(
             kind: cat.kind,
             group: cat.name,
-            sourceName: _activeSourceName,
+            sourceName: catProfile?.name ?? _activeSourceName,
             sortBy: 'recent',
             limit: 1000,
             offset: 0,
@@ -806,7 +822,12 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       } catch (_) {}
     }
 
-    if (!mounted || seq != _loadSeq || hydrateId != _smartHydrateSeq) return;
+    if (!mounted ||
+        seq != _loadSeq ||
+        reqId != _providerRequestId ||
+        hydrateId != _smartHydrateSeq) {
+      return;
+    }
     final changed = _recomputeSmartBuckets();
     if (changed) {
       setState(() {
@@ -1032,15 +1053,48 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     }
   }
 
-  Future<void> _loadInitial({bool forceCategoryRefresh = false}) async {
+  List<IptvPlaylistSource> _enabledVodProviders() {
+    final sorted = FloxSettingsStore.sortedIptvSources(
+      sortMode: FloxExtendedSettingsStore.iptvPlaylistSortMode,
+      enabledOnly: true,
+    );
+    return sorted
+        .where(
+          (s) =>
+              FloxIptvDatabase.isXtreamSource(s) ||
+              FloxIptvDatabase.isStalkerSource(s),
+        )
+        .toList();
+  }
+
+  IptvPlaylistSource? _resolveSelectedProfile(FloxIptvDatabase db) {
+    if (_allProvidersMode) return null;
+    if (_selectedProviderId != null) {
+      final providers = _enabledVodProviders();
+      final match = providers
+          .where((s) => s.id == _selectedProviderId)
+          .firstOrNull;
+      if (match != null) return match;
+    }
+    return db.resolvePrimeReserveVodProfile();
+  }
+
+  Future<void> _loadInitial({
+    bool forceCategoryRefresh = false,
+    int? requestId,
+  }) async {
     if (!mounted) return;
+    final reqId = requestId ?? ++_providerRequestId;
     final seq = ++_loadSeq;
     final db = FloxIptvDatabase.instance;
 
-    // Strictly lock VOD fetching to the primary/pinned PrimeReserve profile.
-    final profile = db.resolvePrimeReserveVodProfile();
+    final providers = _enabledVodProviders();
+    final profile = _allProvidersMode ? null : _resolveSelectedProfile(db);
     _primeProfile = profile;
-    _activeSourceName = profile?.name ?? '';
+    if (!_allProvidersMode) {
+      _selectedProviderId = profile?.id;
+    }
+    _activeSourceName = _allProvidersMode ? '' : (profile?.name ?? '');
 
     _lazyQueue.clear();
     _carouselQueued.clear();
@@ -1057,7 +1111,57 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     // Phase 1: Instant local hydration for BOTH Movies and Series categories.
     List<_VodCategoryRef> hydratedAll = const [];
     bool needsCacheBust = false;
-    if (profile != null) {
+    if (_allProvidersMode && providers.isNotEmpty) {
+      final combined = <_VodCategoryRef>[];
+      for (final p in providers) {
+        final results = await Future.wait<Object>([
+          db.getCachedVodCategories(p, kind: 'movie'),
+          db.getCachedVodCategories(p, kind: 'series'),
+          db.needsVodCategoriesCacheBust(p, kind: 'movie'),
+          db.needsVodCategoriesCacheBust(p, kind: 'series'),
+        ]);
+        if (!mounted || seq != _loadSeq || reqId != _providerRequestId) return;
+        final cachedMovies =
+            results[0] as List<({String id, String name, int count})>;
+        final cachedSeries =
+            results[1] as List<({String id, String name, int count})>;
+        if ((results[2] as bool) ||
+            (results[3] as bool) ||
+            (cachedMovies.isEmpty && cachedSeries.isEmpty)) {
+          needsCacheBust = true;
+        }
+        for (final c in cachedMovies) {
+          combined.add(
+            _VodCategoryRef(
+              id: c.id,
+              name: c.name,
+              kind: 'movie',
+              count: c.count,
+              source: p,
+            ),
+          );
+        }
+        for (final c in cachedSeries) {
+          combined.add(
+            _VodCategoryRef(
+              id: c.id,
+              name: c.name,
+              kind: 'series',
+              count: c.count,
+              source: p,
+            ),
+          );
+        }
+      }
+      for (final c in combined) {
+        if (c.count > 0) _itemCountByKey[c.uniqueKey] = c.count;
+      }
+      hydratedAll = combined;
+      debugPrint(
+        '[VODHub] Phase1 AllProviders count=${providers.length} kind=$_kind '
+        'cats=${combined.length} needsCacheBust=$needsCacheBust',
+      );
+    } else if (profile != null) {
       final results = await Future.wait<Object>([
         db.getCachedVodCategories(profile, kind: 'movie'),
         db.getCachedVodCategories(profile, kind: 'series'),
@@ -1069,7 +1173,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       final cachedSeries =
           results[1] as List<({String id, String name, int count})>;
       needsCacheBust = (results[2] as bool) || (results[3] as bool);
-      if (!mounted || seq != _loadSeq) return;
+      if (!mounted || seq != _loadSeq || reqId != _providerRequestId) return;
 
       final combined = <_VodCategoryRef>[
         for (final c in cachedMovies)
@@ -1078,6 +1182,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
             name: c.name,
             kind: 'movie',
             count: c.count,
+            source: profile,
           ),
         for (final c in cachedSeries)
           _VodCategoryRef(
@@ -1085,6 +1190,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
             name: c.name,
             kind: 'series',
             count: c.count,
+            source: profile,
           ),
       ];
       for (final c in combined) {
@@ -1112,12 +1218,24 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           sourceName: _activeSourceName,
         ),
       ]);
-      if (!mounted || seq != _loadSeq) return;
+      if (!mounted || seq != _loadSeq || reqId != _providerRequestId) return;
       hydratedAll = [
         for (final g in fallbackResults[0])
-          _VodCategoryRef(id: '', name: g.name, kind: 'movie', count: g.count),
+          _VodCategoryRef(
+            id: '',
+            name: g.name,
+            kind: 'movie',
+            count: g.count,
+            source: profile,
+          ),
         for (final g in fallbackResults[1])
-          _VodCategoryRef(id: '', name: g.name, kind: 'series', count: g.count),
+          _VodCategoryRef(
+            id: '',
+            name: g.name,
+            kind: 'series',
+            count: g.count,
+            source: profile,
+          ),
       ];
       for (final g in hydratedAll) {
         if (g.count > 0) _itemCountByKey[g.uniqueKey] = g.count;
@@ -1136,7 +1254,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       db.queryVodItems(kind: 'movie', sourceName: _activeSourceName, limit: 1),
       db.queryVodItems(kind: 'series', sourceName: _activeSourceName, limit: 1),
     ]);
-    if (!mounted || seq != _loadSeq) return;
+    if (!mounted || seq != _loadSeq || reqId != _providerRequestId) return;
 
     final movieFavs = meta[0] as Set<String>;
     final seriesFavs = meta[1] as Set<String>;
@@ -1150,11 +1268,15 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       _cachedMovieCount = movieMeta.total;
       _cachedSeriesCount = seriesMeta.total;
       _loading = false;
-      _statusText = profile == null
-          ? 'No primary IPTV profile'
-          : (visibleGroups.isNotEmpty
-              ? '${profile.name} • ${visibleGroups.length} categories'
-              : '${profile.name} • Fetching categories...');
+      _statusText = _allProvidersMode
+          ? (visibleGroups.isNotEmpty
+              ? 'All Providers • ${visibleGroups.length} categories'
+              : 'All Providers • Fetching categories...')
+          : (profile == null
+              ? 'No primary IPTV profile'
+              : (visibleGroups.isNotEmpty
+                  ? '${profile.name} • ${visibleGroups.length} categories'
+                  : '${profile.name} • Fetching categories...'));
       _rebuildAccordionEntries();
     });
 
@@ -1166,24 +1288,123 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     }
 
     // Hydrate smart HINDI / ENGLISH sub-buckets strictly from local cache (zero API calls).
-    unawaited(_hydrateSmartBucketsFromCache(seq: seq));
+    unawaited(_hydrateSmartBucketsFromCache(seq: seq, requestId: reqId));
 
     // Phase 2: Background lazy category-list refresh ONLY (BOTH get_vod_categories + get_series_categories).
     final hasAnyId = hydratedAll.any((c) => c.id.isNotEmpty);
-    if (profile != null &&
+    if (_allProvidersMode && providers.isNotEmpty) {
+      unawaited(
+        _refreshCategoriesForAllProviders(
+          providers,
+          requestId: reqId,
+          seq: seq,
+          silent: !(forceCategoryRefresh ||
+              needsCacheBust ||
+              hydratedAll.isEmpty ||
+              !hasAnyId),
+        ),
+      );
+    } else if (profile != null &&
         (forceCategoryRefresh || needsCacheBust || hydratedAll.isEmpty || !hasAnyId)) {
-      unawaited(_refreshCategoriesOnly(profile, seq: seq));
+      unawaited(_refreshCategoriesOnly(profile, requestId: reqId, seq: seq));
     } else if (profile != null) {
-      unawaited(_refreshCategoriesOnly(profile, seq: seq, silent: true));
+      unawaited(
+        _refreshCategoriesOnly(profile, requestId: reqId, seq: seq, silent: true),
+      );
     }
+  }
+
+  Future<void> _refreshCategoriesForAllProviders(
+    List<IptvPlaylistSource> providers, {
+    required int requestId,
+    required int seq,
+    bool silent = false,
+  }) async {
+    if (!mounted || seq != _loadSeq || requestId != _providerRequestId) return;
+    if (!silent) {
+      setState(() {
+        _isRefreshingCategories = true;
+        _statusText = 'Syncing ${providers.length} VOD providers...';
+      });
+    } else {
+      _isRefreshingCategories = true;
+    }
+
+    final db = FloxIptvDatabase.instance;
+    final merged = <_VodCategoryRef>[];
+    int movieCatTotal = 0;
+    int seriesCatTotal = 0;
+
+    for (final profile in providers) {
+      if (!mounted || seq != _loadSeq || requestId != _providerRequestId) return;
+      final results = await Future.wait([
+        db.refreshVodCategoriesLazy(profile, kind: 'movie'),
+        db.refreshVodCategoriesLazy(profile, kind: 'series'),
+      ]);
+      if (!mounted || seq != _loadSeq || requestId != _providerRequestId) return;
+      final movieRes = results[0];
+      final seriesRes = results[1];
+      movieCatTotal += movieRes.categories.length;
+      seriesCatTotal += seriesRes.categories.length;
+      for (final c in movieRes.categories) {
+        final key = '${profile.id}::movie::${c.name}';
+        merged.add(
+          _VodCategoryRef(
+            id: c.id,
+            name: c.name,
+            kind: 'movie',
+            count: _itemCountByKey[key] ?? c.count,
+            source: profile,
+          ),
+        );
+      }
+      for (final c in seriesRes.categories) {
+        final key = '${profile.id}::series::${c.name}';
+        merged.add(
+          _VodCategoryRef(
+            id: c.id,
+            name: c.name,
+            kind: 'series',
+            count: _itemCountByKey[key] ?? c.count,
+            source: profile,
+          ),
+        );
+      }
+    }
+
+    for (final c in merged) {
+      if (c.count > 0) _itemCountByKey[c.uniqueKey] = c.count;
+    }
+    final includeAdultLocked = !ParentalControlService.instance.isKidProfile;
+    setState(() {
+      _isRefreshingCategories = false;
+      _stalkerChallengeUrl = null;
+      if (merged.isNotEmpty) {
+        _allCategories = merged;
+        _groups = _visibleCategoriesForKind(
+          merged,
+          _kind,
+          includeAdultLocked: includeAdultLocked,
+        );
+        _rebuildAccordionEntries();
+      }
+      _statusText =
+          'All Providers • ${_groups.length} cats (M:$movieCatTotal S:$seriesCatTotal)';
+    });
+
+    if (_isCarouselMode) {
+      _primeVisibleCarouselRows(seq: seq);
+    }
+    unawaited(_hydrateSmartBucketsFromCache(seq: seq, requestId: requestId));
   }
 
   Future<void> _refreshCategoriesOnly(
     IptvPlaylistSource profile, {
+    required int requestId,
     required int seq,
     bool silent = false,
   }) async {
-    if (!mounted || seq != _loadSeq) return;
+    if (!mounted || seq != _loadSeq || requestId != _providerRequestId) return;
     if (!silent) {
       setState(() {
         _isRefreshingCategories = true;
@@ -1198,7 +1419,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       db.refreshVodCategoriesLazy(profile, kind: 'movie'),
       db.refreshVodCategoriesLazy(profile, kind: 'series'),
     ]);
-    if (!mounted || seq != _loadSeq) return;
+    if (!mounted || seq != _loadSeq || requestId != _providerRequestId) return;
 
     final movieRes = results[0];
     final seriesRes = results[1];
@@ -1208,14 +1429,20 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           id: c.id,
           name: c.name,
           kind: 'movie',
-          count: _itemCountByKey['movie::${c.name}'] ?? c.count,
+          count: _itemCountByKey['${profile.id}::movie::${c.name}'] ??
+              _itemCountByKey['movie::${c.name}'] ??
+              c.count,
+          source: profile,
         ),
       for (final c in seriesRes.categories)
         _VodCategoryRef(
           id: c.id,
           name: c.name,
           kind: 'series',
-          count: _itemCountByKey['series::${c.name}'] ?? c.count,
+          count: _itemCountByKey['${profile.id}::series::${c.name}'] ??
+              _itemCountByKey['series::${c.name}'] ??
+              c.count,
+          source: profile,
         ),
     ];
     for (final c in merged) {
@@ -1284,7 +1511,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     if (_isCarouselMode) {
       _primeVisibleCarouselRows(seq: seq);
     }
-    unawaited(_hydrateSmartBucketsFromCache(seq: seq));
+    unawaited(_hydrateSmartBucketsFromCache(seq: seq, requestId: requestId));
   }
 
   void _primeVisibleCarouselRows({required int seq}) {
@@ -1437,7 +1664,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   }
 
   String _rowCacheKey(_VodCategoryRef cat) =>
-      '${cat.kind}::${_sortBy}::${cat.name}';
+      '${cat.source?.id ?? ''}::${cat.kind}::${_sortBy}::${cat.name}';
 
   void _scheduleCarouselLoad(
     _VodCategoryRef cat, {
@@ -1483,8 +1710,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     required int seq,
     required bool force,
   }) async {
+    final reqId = _providerRequestId;
     final db = FloxIptvDatabase.instance;
-    final profile = _primeProfile;
+    final profile = cat.source ?? _primeProfile;
 
     try {
       List<FloxVodItem> items = const [];
@@ -1524,7 +1752,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         final local = await db.queryVodItems(
           kind: cat.kind,
           group: cat.name,
-          sourceName: _activeSourceName,
+          sourceName: profile?.name ?? _activeSourceName,
           filterMode: 'all',
           sortBy: _sortBy,
           limit: 60,
@@ -1534,7 +1762,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         totalCount = local.total;
       }
 
-      if (!mounted || seq != _loadSeq) return;
+      if (!mounted || seq != _loadSeq || reqId != _providerRequestId) return;
       final parentKey = _classifyLanguageGroup(cat.name);
       final smartChanged = items.isNotEmpty &&
           _ingestSmartSourceItems(parentKey, items) &&
@@ -1566,7 +1794,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         }
       });
     } catch (e) {
-      if (mounted && seq == _loadSeq) {
+      if (mounted && seq == _loadSeq && reqId == _providerRequestId) {
         setState(() {
           _carouselItemsCache[key] = const [];
           _carouselFailed.add(key);
@@ -1777,6 +2005,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
 
   Future<void> _reloadItems({bool resetOffset = true, int? seq}) async {
     final targetSeq = seq ?? ++_loadSeq;
+    final reqId = _providerRequestId;
     if (_isCarouselMode) {
       final cats = _carouselCategories;
       setState(() {
@@ -1823,7 +2052,11 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
               );
               fetched.addAll(res.items);
             }
-            if (!mounted || targetSeq != _loadSeq) return;
+            if (!mounted ||
+                targetSeq != _loadSeq ||
+                reqId != _providerRequestId) {
+              return;
+            }
             if (fetched.isNotEmpty) {
               _ingestSmartSourceItems(parentKey, fetched);
               _recomputeSmartBuckets();
@@ -1863,8 +2096,8 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       return;
     }
 
-    final profile = _primeProfile;
     final selectedCat = _findCategoryByKey(_selectedGroup);
+    final profile = selectedCat?.source ?? _primeProfile;
 
     // If viewing a single category grid and it hasn't been lazily fetched yet, trigger it now.
     if (profile != null &&
@@ -1881,14 +2114,16 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         sortBy: _sortBy,
         limit: 250,
       );
-      if (!mounted || targetSeq != _loadSeq) return;
+      if (!mounted || targetSeq != _loadSeq || reqId != _providerRequestId) {
+        return;
+      }
       if (lazy.totalCount > 0) {
         _itemCountByKey[selectedCat.uniqueKey] = lazy.totalCount;
         _rebuildAccordionEntries();
       }
     }
 
-    if (profile != null &&
+    if ((profile != null || _allProvidersMode) &&
         _selectedGroup.startsWith('__GROUP__:') &&
         _filterMode == 'all' &&
         _searchQuery.isEmpty) {
@@ -1897,9 +2132,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       if (children.isNotEmpty) {
         setState(() => _loading = true);
         for (final child in children.take(6)) {
-          if (child.id.isNotEmpty) {
+          final childProfile = child.source ?? profile;
+          if (childProfile != null && child.id.isNotEmpty) {
             await FloxIptvDatabase.instance.fetchVodCategoryItemsLazy(
-              profile,
+              childProfile,
               kind: child.kind,
               categoryId: child.id,
               categoryName: child.name,
@@ -1908,7 +2144,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
             );
           }
         }
-        if (!mounted || targetSeq != _loadSeq) return;
+        if (!mounted || targetSeq != _loadSeq || reqId != _providerRequestId) {
+          return;
+        }
       }
     }
 
@@ -1926,7 +2164,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       final res = await db.queryVodItems(
         kind: selectedCat.kind,
         group: selectedCat.name,
-        sourceName: _activeSourceName,
+        sourceName: selectedCat.source?.name ?? _activeSourceName,
         filterMode: _filterMode,
         sortBy: _sortBy,
         genre: _selectedGenre,
@@ -1990,7 +2228,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       filteredItems = res.items;
       filteredTotal = res.total;
     }
-    if (!mounted || targetSeq != _loadSeq) return;
+    if (!mounted || targetSeq != _loadSeq || reqId != _providerRequestId) {
+      return;
+    }
 
     if (_adultOnly ||
         _selectedRatingFilter == 'U / PG' ||
@@ -2048,11 +2288,12 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     final selectedCat = _findCategoryByKey(_selectedGroup);
     if (selectedCat == null && _kind == 'all') return;
     final seq = _loadSeq;
+    final reqId = _providerRequestId;
     setState(() => _loadingMore = true);
     final res = await FloxIptvDatabase.instance.queryVodItems(
       kind: selectedCat?.kind ?? _kind,
       group: selectedCat?.name ?? _selectedGroup,
-      sourceName: _activeSourceName,
+      sourceName: selectedCat?.source?.name ?? _activeSourceName,
       filterMode: _filterMode,
       sortBy: _sortBy,
       genre: _selectedGenre,
@@ -2063,7 +2304,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       limit: 120,
       offset: _items.length,
     );
-    if (!mounted || seq != _loadSeq) return;
+    if (!mounted || seq != _loadSeq || reqId != _providerRequestId) return;
     setState(() {
       _items = [..._items, ...res.items];
       _totalCount = res.total;
@@ -2115,21 +2356,146 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   }
 
   Future<void> _refreshPrimeReserveCatalog() async {
-    final profile = _primeProfile ?? FloxIptvDatabase.instance.resolvePrimeReserveVodProfile();
+    final reqId = ++_providerRequestId;
+    final seq = _loadSeq;
+    if (_allProvidersMode) {
+      final providers = _enabledVodProviders();
+      if (providers.isEmpty) {
+        setState(() => _statusText = 'No enabled VOD providers configured');
+        return;
+      }
+      await _refreshCategoriesForAllProviders(
+        providers,
+        requestId: reqId,
+        seq: seq,
+      );
+      if (!mounted || seq != _loadSeq || reqId != _providerRequestId) return;
+      final cats = _carouselCategories;
+      for (int i = 0; i < math.min(4, cats.length); i++) {
+        _scheduleCarouselLoad(cats[i], seq: seq, force: true);
+      }
+      return;
+    }
+
+    final profile =
+        _primeProfile ?? _resolveSelectedProfile(FloxIptvDatabase.instance);
     if (profile == null) {
       setState(() => _statusText = 'No primary Xtream profile configured');
       return;
     }
     _primeProfile = profile;
+    _selectedProviderId = profile.id;
     _activeSourceName = profile.name;
-    final seq = _loadSeq;
-    await _refreshCategoriesOnly(profile, seq: seq);
-    if (!mounted || seq != _loadSeq) return;
+    await _refreshCategoriesOnly(profile, requestId: reqId, seq: seq);
+    if (!mounted || seq != _loadSeq || reqId != _providerRequestId) return;
     // Force-refresh visible rows for current selection (still lazy — max 4 rows).
     final cats = _carouselCategories;
     for (int i = 0; i < math.min(4, cats.length); i++) {
       _scheduleCarouselLoad(cats[i], seq: seq, force: true);
     }
+  }
+
+  Future<void> _openVodProviderPicker() async {
+    final providers = _enabledVodProviders();
+    if (providers.isEmpty) {
+      setState(() => _statusText = 'No enabled VOD providers configured');
+      return;
+    }
+
+    final options = <FloxTvOption<String>>[];
+    if (providers.length > 1) {
+      options.add(
+        FloxTvOption<String>(
+          value: '__ALL__',
+          label: 'All Providers',
+          subtitle:
+              'Combine categories across ${providers.length} enabled VOD providers',
+        ),
+      );
+    }
+    for (final s in providers) {
+      final typeLabel = FloxIptvDatabase.isStalkerSource(s)
+          ? 'Stalker Portal'
+          : 'Xtream Portal';
+      final primaryTag = s.isPrimary ? 'Primary • ' : '';
+      final isActive = !_allProvidersMode && _primeProfile?.id == s.id;
+      options.add(
+        FloxTvOption<String>(
+          value: 'pl:${s.id}',
+          label: isActive ? '${s.name} (Active)' : s.name,
+          subtitle: '$primaryTag$typeLabel',
+        ),
+      );
+    }
+
+    final currentKey = _allProvidersMode
+        ? '__ALL__'
+        : (_primeProfile != null ? 'pl:${_primeProfile!.id}' : '__ALL__');
+
+    final chosen = await showFloxTvPickerModal<String>(
+      context: context,
+      title: 'Switch VOD Provider',
+      currentValue: currentKey,
+      returnFocusNode: _rootFocus,
+      options: options,
+    );
+    if (chosen == null || chosen == currentKey || !mounted) return;
+
+    _stopInlineTrailer(notify: false);
+    final reqId = ++_providerRequestId;
+    setState(() {
+      if (chosen == '__ALL__') {
+        _allProvidersMode = true;
+        _selectedProviderId = null;
+        _primeProfile = null;
+        _activeSourceName = '';
+      } else if (chosen.startsWith('pl:')) {
+        final targetId = chosen.substring(3);
+        final target = providers.where((s) => s.id == targetId).firstOrNull;
+        if (target != null) {
+          _allProvidersMode = false;
+          _selectedProviderId = target.id;
+          _primeProfile = target;
+          _activeSourceName = target.name;
+        }
+      }
+      _loading = true;
+      _loadingMore = false;
+      _isRefreshingCategories = false;
+      _stalkerChallengeUrl = null;
+      _allCategories = const [];
+      _groups = const [];
+      _accordionEntries = const [];
+      _expandedGroups.clear();
+      _groupChildrenMap.clear();
+      _items = const [];
+      _totalCount = 0;
+      _cachedMovieCount = 0;
+      _cachedSeriesCount = 0;
+      _selectedGroup = 'All';
+      _filterMode = 'all';
+      _expandGridView = false;
+      _selectedSidebarIndex = 0;
+      _focusedSidebarIndex = 0;
+      _focusedCarouselRow = 0;
+      _focusedCarouselCol = 0;
+      _focusedGridIndex = 0;
+      _carouselItemsCache.clear();
+      _carouselLoading.clear();
+      _carouselQueued.clear();
+      _carouselFailed.clear();
+      _carouselErrors.clear();
+      _lazyQueue.clear();
+      _itemCountByKey.clear();
+      _smartSourceItemsByGroup.clear();
+      _smartBucketsByGroup.clear();
+      _smartBucketByKey.clear();
+      _statusText = _allProvidersMode
+          ? 'All Providers • Loading categories...'
+          : '${_primeProfile?.name ?? 'Provider'} • Loading categories...';
+    });
+
+    await _loadInitial(requestId: reqId);
   }
 
   void _returnToPreviousScreen([String? result]) {
@@ -2190,7 +2556,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         });
         unawaited(_reloadItems(resetOffset: true));
         break;
-      case 3: // Recently added
+      case 3: // Provider switcher
+        await _openVodProviderPicker();
+        break;
+      case 4: // Recently added
         setState(() {
           _filterMode = 'recent';
           _selectedGroup = 'All';
@@ -2199,7 +2568,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         });
         unawaited(_reloadItems(resetOffset: true));
         break;
-      case 4: // Favorites
+      case 5: // Favorites
         setState(() {
           _filterMode = 'favorites';
           _selectedGroup = 'All';
@@ -2208,10 +2577,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         });
         unawaited(_reloadItems(resetOffset: true));
         break;
-      case 5: // Refresh
+      case 6: // Refresh
         await _refreshPrimeReserveCatalog();
         break;
-      case 6: // Language dropdown
+      case 7: // Language dropdown
         final langs = _availableLanguageOptions();
         final chosen = await showFloxTvPickerModal<String>(
           context: context,
@@ -2231,7 +2600,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           await _reloadItems(resetOffset: true);
         }
         break;
-      case 7: // Rating dropdown
+      case 8: // Rating dropdown
         final chosen = await showFloxTvPickerModal<String>(
           context: context,
           title: 'Filter by Rating',
@@ -2729,7 +3098,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           return KeyEventResult.handled;
         }
         if (isArrowDown) {
-          if (_focusedHeaderIndex <= 2) {
+          if (_focusedHeaderIndex <= 3) {
             setState(() {
               _zone = _BrowserZone.modeToggle;
               _focusedModeIndex = _modeIndexForKind(_kind);
@@ -3260,8 +3629,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                             selected: isSelected,
                             focused: isFocused,
                             isLoading: entry.isChild &&
-                                _carouselLoading.contains(
-                                  '${entry.kind}::${_sortBy}::${entry.label}',
+                                _carouselLoading.any(
+                                  (k) => k.endsWith(
+                                    '::${entry.kind}::${_sortBy}::${entry.label}',
+                                  ),
                                 ),
                             onTap: () {
                               setState(() {
@@ -3283,6 +3654,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   }
 
   Widget _buildStatusBar() {
+    final selectedCat = _findCategoryByKey(_selectedGroup);
     final activeLabel = _selectedGroup == 'All'
         ? 'All Categories'
         : (_selectedGroup.startsWith('__SMART__:')
@@ -3290,7 +3662,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                 _selectedGroup.substring('__SMART__:'.length))
             : (_selectedGroup.startsWith('__GROUP__:')
                 ? _selectedGroup.substring('__GROUP__:'.length)
-                : _selectedGroup));
+                : (selectedCat?.name ?? _selectedGroup)));
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 5, 16, 5),
       decoration: BoxDecoration(
@@ -3558,9 +3930,12 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     );
   }
 
-  /// Top VOD header bar consolidating Back, Search, All, Recent, Favorites,
-  /// Refresh, Language dropdown, and Rating dropdown as compact #00D4FF pills.
+  /// Top VOD header bar consolidating Back, Search, All, Provider, Recent,
+  /// Favorites, Refresh, Language dropdown, and Rating dropdown as compact #00D4FF pills.
   Widget _buildVodHeaderBar() {
+    final providerLabel = _allProvidersMode
+        ? 'All'
+        : (_primeProfile?.name ?? 'None');
     final headerItems = <({IconData icon, String label, bool active, bool isDropdown})>[
       (icon: Icons.arrow_back_rounded, label: 'Back', active: false, isDropdown: false),
       (
@@ -3574,6 +3949,12 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         label: 'All',
         active: _filterMode == 'all' && _selectedGroup == 'All',
         isDropdown: false,
+      ),
+      (
+        icon: Icons.dns_outlined,
+        label: 'Provider: $providerLabel',
+        active: _allProvidersMode || _primeProfile != null,
+        isDropdown: true,
       ),
       (
         icon: Icons.schedule_rounded,
@@ -3629,7 +4010,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                         icon: headerItems[i].icon,
                         label: headerItems[i].isDropdown
                             ? '${headerItems[i].label} ▾'
-                            : (i == 0 || i == 1 || i == 5
+                            : (i == 0 || i == 1 || i == 6
                                 ? ''
                                 : headerItems[i].label),
                         active: headerItems[i].active,

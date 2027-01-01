@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.18',
+      title: 'In-Screen Provider Switcher Pill in VOD Hub',
+      changes: [
+        'Added a Provider: [ActiveName] dropdown pill on the VOD Hub top bar next to the All pill with full Fire TV D-pad navigation',
+        'Added a D-pad-friendly provider picker listing All Providers and all enabled VOD-capable providers (Xtream and Stalker)',
+        'Cleared stale categories, carousel caches, and poster grids immediately on provider switch with an incrementing request ID guard',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.17',
       title: 'Multi-Provider Cascading Live Filter & Verified Channel Aggregation',
       changes: [
