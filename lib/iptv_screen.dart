@@ -343,11 +343,17 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
 
   final ScrollController _channelScroll = ScrollController();
   final TextEditingController _searchCtrl = TextEditingController();
+  final FocusScopeNode _topRowScopeNode =
+      FocusScopeNode(debugLabel: 'flox_live_top_row_scope');
+  final FocusScopeNode _filterRowScopeNode =
+      FocusScopeNode(debugLabel: 'flox_live_filter_row_scope');
   final FocusNode _menuButtonFocus = FocusNode(debugLabel: 'flox_live_menu_btn');
   final FocusNode _homeMenuBackFocus =
       FocusNode(debugLabel: 'flox_live_home_menu_btn');
   final FocusNode _searchFocusNode = FocusNode(debugLabel: 'flox_live_search');
   final FocusNode _firstChannelFocus = FocusNode(debugLabel: 'flox_live_first_ch');
+  final FocusNode _emptyActionFocus =
+      FocusNode(debugLabel: 'flox_live_empty_action');
   final FocusNode _providersChipFocus =
       FocusNode(debugLabel: 'flox_live_providers_chip');
   final FocusNode _allChannelsChipFocus =
@@ -358,6 +364,12 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       FocusNode(debugLabel: 'flox_live_verified_chip');
   final FocusNode _categoryChipFocus =
       FocusNode(debugLabel: 'flox_live_category_chip');
+  final FocusNode _countryChipFocus =
+      FocusNode(debugLabel: 'flox_live_country_chip');
+  final FocusNode _ratingsChipFocus =
+      FocusNode(debugLabel: 'flox_live_ratings_chip');
+  final FocusNode _fontSizeChipFocus =
+      FocusNode(debugLabel: 'flox_live_font_size_chip');
   final FocusNode _syncFocusNode = FocusNode(debugLabel: 'flox_live_sync');
   final FocusNode _multiviewFocusNode =
       FocusNode(debugLabel: 'flox_live_multiview');
@@ -502,10 +514,13 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     _channelScroll.removeListener(_onChannelListScroll);
     _channelScroll.dispose();
     _searchCtrl.dispose();
+    _topRowScopeNode.dispose();
+    _filterRowScopeNode.dispose();
     _menuButtonFocus.dispose();
     _homeMenuBackFocus.dispose();
     _searchFocusNode.dispose();
     _firstChannelFocus.dispose();
+    _emptyActionFocus.dispose();
     for (final node in _channelRowFocusNodes.values) {
       node.dispose();
     }
@@ -515,6 +530,9 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     _favoritesChipFocus.dispose();
     _verifiedChipFocus.dispose();
     _categoryChipFocus.dispose();
+    _countryChipFocus.dispose();
+    _ratingsChipFocus.dispose();
+    _fontSizeChipFocus.dispose();
     _syncFocusNode.dispose();
     _multiviewFocusNode.dispose();
     _omAiFocusNode.dispose();
@@ -1404,22 +1422,168 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     return false;
   }
 
+  bool _focusNodeWithScroll(FocusNode node, {double alignment = 0.5}) {
+    if (!_focusNodeSafe(node)) return false;
+    final ctx = node.context;
+    if (ctx != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (ctx.mounted) {
+          Scrollable.ensureVisible(
+            ctx,
+            alignment: alignment,
+            duration: const Duration(milliseconds: 120),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    }
+    return true;
+  }
+
+  List<FocusNode> get _topHeaderFocusNodes => [
+        _menuButtonFocus,
+        _homeMenuBackFocus,
+        _searchFocusNode,
+        _multiviewFocusNode,
+        _syncFocusNode,
+        _omAiFocusNode,
+        _avatarFocusNode,
+      ];
+
+  bool get _showCategoryChip =>
+      _buildAvailableCategoryItems(_groups).isNotEmpty ||
+      _selectedGroup != 'All';
+
+  List<FocusNode> get _filterPillFocusNodes => [
+        _providersChipFocus,
+        _allChannelsChipFocus,
+        _favoritesChipFocus,
+        _verifiedChipFocus,
+        if (_showCategoryChip) _categoryChipFocus,
+        _countryChipFocus,
+        _sportsChipFocus,
+        _ratingsChipFocus,
+        _fontSizeChipFocus,
+      ];
+
+  void _focusTopHeaderFromFilterRow() {
+    for (final node in _topHeaderFocusNodes) {
+      if (_focusNodeWithScroll(node, alignment: 0.5)) return;
+    }
+  }
+
+  void _focusFilterRowFromTopRow() {
+    for (final node in _filterPillFocusNodes) {
+      if (_focusNodeWithScroll(node, alignment: 0.5)) return;
+    }
+    _focusContentFromFilterRow();
+  }
+
+  void _focusContentFromFilterRow() {
+    if (_channels.isNotEmpty) {
+      if (_channelScroll.hasClients && _channelScroll.offset > 0) {
+        _channelScroll.jumpTo(0);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_focusNodeWithScroll(_firstChannelFocus, alignment: 0.0)) return;
+        for (final node in _channelRowFocusNodes.values) {
+          if (_focusNodeWithScroll(node, alignment: 0.0)) return;
+        }
+      });
+      return;
+    }
+    _focusNodeWithScroll(_emptyActionFocus, alignment: 0.5);
+  }
+
+  KeyEventResult _handleTopHeaderKey(
+    List<FocusNode> nodes,
+    int index,
+    KeyEvent event,
+  ) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowUp) {
+      // Clamp strictly on the top header row — never drop cursor.
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      if (index > 0) {
+        _focusNodeWithScroll(nodes[index - 1], alignment: 0.5);
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      if (index + 1 < nodes.length) {
+        _focusNodeWithScroll(nodes[index + 1], alignment: 0.5);
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      _focusFilterRowFromTopRow();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  KeyEventResult _handleFilterRowKey(
+    List<FocusNode> nodes,
+    int index,
+    KeyEvent event,
+  ) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      if (index > 0) {
+        _focusNodeWithScroll(nodes[index - 1], alignment: 0.5);
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      if (index + 1 < nodes.length) {
+        _focusNodeWithScroll(nodes[index + 1], alignment: 0.5);
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      _focusTopHeaderFromFilterRow();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      _focusContentFromFilterRow();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  KeyEventResult _handleEmptyActionKey(KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+      _focusFilterRowFromTopRow();
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowLeft ||
+        event.logicalKey == LogicalKeyboardKey.arrowRight ||
+        event.logicalKey == LogicalKeyboardKey.arrowDown) {
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   void _focusTopBarFromChannelList() {
     for (final node in [
-      _allChannelsChipFocus,
       _providersChipFocus,
+      _allChannelsChipFocus,
       _sportsChipFocus,
       _menuButtonFocus,
     ]) {
-      if (_focusNodeSafe(node)) {
-        final ctx = node.context;
-        if (ctx != null) {
-          Scrollable.ensureVisible(
-            ctx,
-            alignment: 0.5,
-            duration: const Duration(milliseconds: 120),
-          );
-        }
+      if (_focusNodeWithScroll(node, alignment: 0.5)) {
         return;
       }
     }
@@ -1433,15 +1597,20 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
             const Duration(milliseconds: 400)) {
       return true;
     }
+    if (FloxTvBackCoordinator.tryDismissActiveTextInput(context)) {
+      return true;
+    }
     return false;
   }
 
   bool _returnLiveToTopBar() {
-    if (!_menuButtonFocus.hasFocus && !_homeMenuBackFocus.hasFocus) {
-      _focusNodeSafe(_menuButtonFocus);
-      return true;
-    }
-    return false;
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null) return false;
+    final inHeaderOrFilters = _topHeaderFocusNodes.any((n) => n.hasFocus) ||
+        _filterPillFocusNodes.any((n) => n.hasFocus);
+    if (inHeaderOrFilters) return false;
+    _focusNodeWithScroll(_menuButtonFocus, alignment: 0.5);
+    return true;
   }
 
   String get _activeCategoryHeading {
@@ -1924,6 +2093,11 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
         ? 'Category: All'
         : _selectedGroup;
 
+    final topNodes = _topHeaderFocusNodes;
+    final showCategoryChip = _showCategoryChip;
+    final filterNodes = _filterPillFocusNodes;
+    int filterIdx(FocusNode node) => filterNodes.indexOf(node);
+
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
       decoration: BoxDecoration(
@@ -1935,224 +2109,344 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              FloxInnerBackHomeHeader(
-                backFocusNode: _menuButtonFocus,
-                homeFocusNode: _homeMenuBackFocus,
-                onBack: () => unawaited(_handleBackExit()),
-                onHome: () {
-                  if (widget.onBackToChannels != null) {
-                    widget.onBackToChannels!();
-                  } else {
-                    Navigator.of(context).popUntil((route) => route.isFirst);
+          FocusScope(
+            node: _topRowScopeNode,
+            child: FocusTraversalGroup(
+              policy: OrderedTraversalPolicy(),
+              child: Focus(
+                canRequestFocus: false,
+                onKeyEvent: (_, event) {
+                  if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
+                      event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                    return KeyEventResult.handled;
                   }
+                  return KeyEventResult.ignored;
                 },
-              ),
-              const SizedBox(width: 10),
-              Text(
-                'OmiaTV LIVE',
-                style: TextStyle(
-                  color: _accentCyan,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 1.4,
+                child: Row(
+                  children: [
+                    FloxInnerBackHomeHeader(
+                      backFocusNode: _menuButtonFocus,
+                      homeFocusNode: _homeMenuBackFocus,
+                      onBack: () => unawaited(_handleBackExit()),
+                      onHome: () {
+                        if (widget.onBackToChannels != null) {
+                          widget.onBackToChannels!();
+                        } else {
+                          Navigator.of(context)
+                              .popUntil((route) => route.isFirst);
+                        }
+                      },
+                      onMoveLeft: () {},
+                      onMoveRight: () =>
+                          _focusNodeWithScroll(_searchFocusNode, alignment: 0.5),
+                      onMoveDown: _focusFilterRowFromTopRow,
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      'OmiaTV LIVE',
+                      style: TextStyle(
+                        color: _accentCyan,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1.4,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        _activeCategoryHeadingLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    FloxSearchBar(
+                      width: 220,
+                      height: 36,
+                      controller: _searchCtrl,
+                      focusNode: _searchFocusNode,
+                      hintText: 'Filter live channels...',
+                      accentColor: _accentCyan,
+                      onMoveUp: () {},
+                      onMoveLeft: () => _focusNodeWithScroll(
+                        _homeMenuBackFocus,
+                        alignment: 0.5,
+                      ),
+                      onMoveRight: () => _focusNodeWithScroll(
+                        _multiviewFocusNode,
+                        alignment: 0.5,
+                      ),
+                      onMoveDown: _focusFilterRowFromTopRow,
+                      onChanged: (v) {
+                        _searchQuery = v.trim();
+                        unawaited(_reloadGroupsAndChannels(resetScroll: true));
+                      },
+                      onSubmitted: (v) {
+                        _searchQuery = v.trim();
+                        unawaited(_reloadGroupsAndChannels(resetScroll: true));
+                      },
+                      onClear: () {
+                        _searchQuery = '';
+                        unawaited(_reloadGroupsAndChannels(resetScroll: true));
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    _LiveChipPill(
+                      focusNode: _multiviewFocusNode,
+                      icon: Icons.view_column_rounded,
+                      label: 'Multiview',
+                      selected: false,
+                      accentColor: _accentCyan,
+                      onKeyEvent: (_, event) =>
+                          _handleTopHeaderKey(topNodes, 3, event),
+                      onPressed: _openMultiview,
+                    ),
+                    const SizedBox(width: 8),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: _db.isSyncing,
+                      builder: (context, syncing, _) {
+                        final activeSync = _refreshingLazyCategories ||
+                            _loadingLazyCategory ||
+                            (syncing &&
+                                !_syncBannerDismissed &&
+                                !FloxIptvIngestionStore.stopRequested &&
+                                (_userInitiatedSync ||
+                                    !_hasPopulatedLocalCache));
+                        return _LiveChipPill(
+                          focusNode: _syncFocusNode,
+                          icon: activeSync ? Icons.sync : Icons.refresh,
+                          label: activeSync ? 'Reloading…' : 'Reload Playlist',
+                          selected: activeSync,
+                          onKeyEvent: (_, event) =>
+                              _handleTopHeaderKey(topNodes, 4, event),
+                          onPressed: activeSync
+                              ? _stopActiveSync
+                              : _startManualPlaylistRefresh,
+                        );
+                      },
+                    ),
+                    const SizedBox(width: 10),
+                    OmAiOrbPillButton(
+                      focusNode: _omAiFocusNode,
+                      height: 36,
+                      onTap: _openLiveTvOmAiOverlay,
+                      onMoveUp: () {},
+                      onMoveLeft: () => _focusNodeWithScroll(
+                        _syncFocusNode,
+                        alignment: 0.5,
+                      ),
+                      onMoveRight: () => _focusNodeWithScroll(
+                        _avatarFocusNode,
+                        alignment: 0.5,
+                      ),
+                      onMoveDown: _focusFilterRowFromTopRow,
+                    ),
+                    const SizedBox(width: 8),
+                    OmAiProfileAvatarButton(
+                      focusNode: _avatarFocusNode,
+                      size: 36,
+                      onMoveUp: () {},
+                      onMoveLeft: () => _focusNodeWithScroll(
+                        _omAiFocusNode,
+                        alignment: 0.5,
+                      ),
+                      onMoveRight: () {},
+                      onMoveDown: _focusFilterRowFromTopRow,
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  _activeCategoryHeadingLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              FloxSearchBar(
-                width: 220,
-                height: 36,
-                controller: _searchCtrl,
-                focusNode: _searchFocusNode,
-                hintText: 'Filter live channels...',
-                accentColor: _accentCyan,
-                onChanged: (v) {
-                  _searchQuery = v.trim();
-                  unawaited(_reloadGroupsAndChannels(resetScroll: true));
-                },
-                onSubmitted: (v) {
-                  _searchQuery = v.trim();
-                  unawaited(_reloadGroupsAndChannels(resetScroll: true));
-                },
-                onClear: () {
-                  _searchQuery = '';
-                  unawaited(_reloadGroupsAndChannels(resetScroll: true));
-                },
-              ),
-              const SizedBox(width: 8),
-              _LiveChipPill(
-                focusNode: _multiviewFocusNode,
-                icon: Icons.view_column_rounded,
-                label: 'Multiview',
-                selected: false,
-                accentColor: _accentCyan,
-                onPressed: _openMultiview,
-              ),
-              const SizedBox(width: 8),
-              ValueListenableBuilder<bool>(
-                valueListenable: _db.isSyncing,
-                builder: (context, syncing, _) {
-                  final activeSync = _refreshingLazyCategories ||
-                      _loadingLazyCategory ||
-                      (syncing &&
-                          !_syncBannerDismissed &&
-                          !FloxIptvIngestionStore.stopRequested &&
-                          (_userInitiatedSync || !_hasPopulatedLocalCache));
-                  return _LiveChipPill(
-                    focusNode: _syncFocusNode,
-                    icon: activeSync ? Icons.sync : Icons.refresh,
-                    label: activeSync ? 'Reloading…' : 'Reload Playlist',
-                    selected: activeSync,
-                    onPressed: activeSync
-                        ? _stopActiveSync
-                        : _startManualPlaylistRefresh,
-                  );
-                },
-              ),
-              const SizedBox(width: 10),
-              OmAiOrbPillButton(
-                focusNode: _omAiFocusNode,
-                height: 36,
-                onTap: _openLiveTvOmAiOverlay,
-                onMoveRight: () => _avatarFocusNode.requestFocus(),
-              ),
-              const SizedBox(width: 8),
-              OmAiProfileAvatarButton(
-                focusNode: _avatarFocusNode,
-                size: 36,
-                onMoveLeft: () => _omAiFocusNode.requestFocus(),
-              ),
-            ],
+            ),
           ),
           const SizedBox(height: 8),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _LiveChipPill(
-                  focusNode: _providersChipFocus,
-                  icon: Icons.dns_outlined,
-                  label: providerPillLabel,
-                  selected: _selectedProvider != 'All',
-                  onPressed: _openProviderPicker,
+          FocusScope(
+            node: _filterRowScopeNode,
+            child: FocusTraversalGroup(
+              policy: OrderedTraversalPolicy(),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                clipBehavior: Clip.none,
+                child: Row(
+                  children: [
+                    _LiveChipPill(
+                      focusNode: _providersChipFocus,
+                      icon: Icons.dns_outlined,
+                      label: providerPillLabel,
+                      selected: _selectedProvider != 'All',
+                      onKeyEvent: (_, event) => _handleFilterRowKey(
+                        filterNodes,
+                        filterIdx(_providersChipFocus),
+                        event,
+                      ),
+                      onPressed: _openProviderPicker,
+                    ),
+                    const SizedBox(width: 8),
+                    _LiveChipPill(
+                      focusNode: _allChannelsChipFocus,
+                      icon: Icons.live_tv_outlined,
+                      label: 'All channels',
+                      selected: !_favoritesOnly &&
+                          !_verifiedOnly &&
+                          !_sportsOnly &&
+                          _selectedGroup == 'All',
+                      onKeyEvent: (_, event) => _handleFilterRowKey(
+                        filterNodes,
+                        filterIdx(_allChannelsChipFocus),
+                        event,
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _favoritesOnly = false;
+                          _verifiedOnly = false;
+                          _sportsOnly = false;
+                          _selectedGroup = 'All';
+                        });
+                        unawaited(_reloadGroupsAndChannels(resetScroll: true));
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    _LiveChipPill(
+                      focusNode: _favoritesChipFocus,
+                      icon: Icons.star,
+                      label: _favoriteIds.isNotEmpty
+                          ? 'Favourites (${_favoriteIds.length})'
+                          : 'Favourites',
+                      selected: _favoritesOnly,
+                      onKeyEvent: (_, event) => _handleFilterRowKey(
+                        filterNodes,
+                        filterIdx(_favoritesChipFocus),
+                        event,
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _favoritesOnly = !_favoritesOnly;
+                          if (_favoritesOnly) {
+                            _sportsOnly = false;
+                            _selectedGroup = 'Favorites';
+                          } else {
+                            _selectedGroup = 'All';
+                          }
+                        });
+                        unawaited(_reloadGroupsAndChannels(resetScroll: true));
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    _LiveChipPill(
+                      focusNode: _verifiedChipFocus,
+                      icon: Icons.verified_rounded,
+                      label: 'Verified Only',
+                      selected: _verifiedOnly,
+                      onKeyEvent: (_, event) => _handleFilterRowKey(
+                        filterNodes,
+                        filterIdx(_verifiedChipFocus),
+                        event,
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _verifiedOnly = !_verifiedOnly;
+                        });
+                        unawaited(_reloadGroupsAndChannels(resetScroll: true));
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    if (showCategoryChip) ...[
+                      _LiveChipPill(
+                        focusNode: _categoryChipFocus,
+                        icon: Icons.category_outlined,
+                        label: groupPillLabel,
+                        selected: !_favoritesOnly &&
+                            !_sportsOnly &&
+                            _selectedGroup != 'All',
+                        onKeyEvent: (_, event) => _handleFilterRowKey(
+                          filterNodes,
+                          filterIdx(_categoryChipFocus),
+                          event,
+                        ),
+                        onPressed: _openGroupPicker,
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    _LiveChipPill(
+                      focusNode: _countryChipFocus,
+                      icon: Icons.public,
+                      label: _selectedCountry == 'All Countries'
+                          ? 'Country: All'
+                          : 'Country: $_selectedCountry',
+                      selected: _selectedCountry != 'All Countries',
+                      onKeyEvent: (_, event) => _handleFilterRowKey(
+                        filterNodes,
+                        filterIdx(_countryChipFocus),
+                        event,
+                      ),
+                      onPressed: _openCountryPicker,
+                    ),
+                    const SizedBox(width: 8),
+                    _LiveChipPill(
+                      focusNode: _sportsChipFocus,
+                      icon: Icons.sports_football,
+                      label: 'Sports',
+                      selected: _sportsOnly,
+                      accentColor: _accentPink,
+                      onKeyEvent: (_, event) => _handleFilterRowKey(
+                        filterNodes,
+                        filterIdx(_sportsChipFocus),
+                        event,
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _sportsOnly = !_sportsOnly;
+                          if (_sportsOnly) {
+                            _favoritesOnly = false;
+                            _selectedGroup = 'Sports';
+                          } else {
+                            _selectedGroup = 'All';
+                          }
+                        });
+                        unawaited(_reloadGroupsAndChannels(resetScroll: true));
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    FloxRatingsFilterChip(
+                      focusNode: _ratingsChipFocus,
+                      height: 32,
+                      onMoveLeft: () {
+                        final i = filterIdx(_ratingsChipFocus);
+                        if (i > 0) {
+                          _focusNodeWithScroll(filterNodes[i - 1], alignment: 0.5);
+                        }
+                      },
+                      onMoveRight: () {
+                        final i = filterIdx(_ratingsChipFocus);
+                        if (i >= 0 && i + 1 < filterNodes.length) {
+                          _focusNodeWithScroll(filterNodes[i + 1], alignment: 0.5);
+                        }
+                      },
+                      onMoveUp: _focusTopHeaderFromFilterRow,
+                      onMoveDown: _focusContentFromFilterRow,
+                      onChanged: () =>
+                          unawaited(_reloadGroupsAndChannels(resetScroll: true)),
+                    ),
+                    const SizedBox(width: 8),
+                    FloxFontSizeFilterChip(
+                      focusNode: _fontSizeChipFocus,
+                      height: 32,
+                      onMoveLeft: () {
+                        final i = filterIdx(_fontSizeChipFocus);
+                        if (i > 0) {
+                          _focusNodeWithScroll(filterNodes[i - 1], alignment: 0.5);
+                        }
+                      },
+                      onMoveRight: () {},
+                      onMoveUp: _focusTopHeaderFromFilterRow,
+                      onMoveDown: _focusContentFromFilterRow,
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                _LiveChipPill(
-                  focusNode: _allChannelsChipFocus,
-                  icon: Icons.live_tv_outlined,
-                  label: 'All channels',
-                  selected: !_favoritesOnly &&
-                      !_verifiedOnly &&
-                      !_sportsOnly &&
-                      _selectedGroup == 'All',
-                  onPressed: () {
-                    setState(() {
-                      _favoritesOnly = false;
-                      _verifiedOnly = false;
-                      _sportsOnly = false;
-                      _selectedGroup = 'All';
-                    });
-                    unawaited(_reloadGroupsAndChannels(resetScroll: true));
-                  },
-                ),
-                const SizedBox(width: 8),
-                _LiveChipPill(
-                  focusNode: _favoritesChipFocus,
-                  icon: Icons.star,
-                  label: _favoriteIds.isNotEmpty
-                      ? 'Favourites (${_favoriteIds.length})'
-                      : 'Favourites',
-                  selected: _favoritesOnly,
-                  onPressed: () {
-                    setState(() {
-                      _favoritesOnly = !_favoritesOnly;
-                      if (_favoritesOnly) {
-                        _sportsOnly = false;
-                        _selectedGroup = 'Favorites';
-                      } else {
-                        _selectedGroup = 'All';
-                      }
-                    });
-                    unawaited(_reloadGroupsAndChannels(resetScroll: true));
-                  },
-                ),
-                const SizedBox(width: 8),
-                _LiveChipPill(
-                  focusNode: _verifiedChipFocus,
-                  icon: Icons.verified_rounded,
-                  label: 'Verified Only',
-                  selected: _verifiedOnly,
-                  onPressed: () {
-                    setState(() {
-                      _verifiedOnly = !_verifiedOnly;
-                    });
-                    unawaited(_reloadGroupsAndChannels(resetScroll: true));
-                  },
-                ),
-                const SizedBox(width: 8),
-                if (_buildAvailableCategoryItems(_groups).isNotEmpty ||
-                    _selectedGroup != 'All') ...[
-                  _LiveChipPill(
-                    focusNode: _categoryChipFocus,
-                    icon: Icons.category_outlined,
-                    label: groupPillLabel,
-                    selected: !_favoritesOnly &&
-                        !_sportsOnly &&
-                        _selectedGroup != 'All',
-                    onPressed: _openGroupPicker,
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                _LiveChipPill(
-                  icon: Icons.public,
-                  label: _selectedCountry == 'All Countries'
-                      ? 'Country: All'
-                      : 'Country: $_selectedCountry',
-                  selected: _selectedCountry != 'All Countries',
-                  onPressed: _openCountryPicker,
-                ),
-                const SizedBox(width: 8),
-                _LiveChipPill(
-                  focusNode: _sportsChipFocus,
-                  icon: Icons.sports_football,
-                  label: 'Sports',
-                  selected: _sportsOnly,
-                  accentColor: _accentPink,
-                  onPressed: () {
-                    setState(() {
-                      _sportsOnly = !_sportsOnly;
-                      if (_sportsOnly) {
-                        _favoritesOnly = false;
-                        _selectedGroup = 'Sports';
-                      } else {
-                        _selectedGroup = 'All';
-                      }
-                    });
-                    unawaited(_reloadGroupsAndChannels(resetScroll: true));
-                  },
-                ),
-                const SizedBox(width: 8),
-                FloxRatingsFilterChip(
-                  height: 32,
-                  onChanged: () =>
-                      unawaited(_reloadGroupsAndChannels(resetScroll: true)),
-                ),
-                const SizedBox(width: 8),
-                const FloxFontSizeFilterChip(height: 32),
-              ],
+              ),
             ),
           ),
           if (_sportsOnly) ...[
@@ -2396,16 +2690,22 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                               const SizedBox(height: 12),
                               if (!hasActiveFilter && _lazyCategories.isNotEmpty)
                                 _LiveChipPill(
+                                  focusNode: _emptyActionFocus,
                                   icon: Icons.category_outlined,
                                   label: 'Pick a Category',
                                   selected: true,
+                                  onKeyEvent: (_, event) =>
+                                      _handleEmptyActionKey(event),
                                   onPressed: _openGroupPicker,
                                 )
                               else if (hasActiveFilter || totalLoadedChannels > 0)
                                 _LiveChipPill(
+                                  focusNode: _emptyActionFocus,
                                   icon: Icons.filter_alt_off_rounded,
                                   label: 'Clear Filters',
                                   selected: true,
+                                  onKeyEvent: (_, event) =>
+                                      _handleEmptyActionKey(event),
                                   onPressed: () {
                                     _searchCtrl.clear();
                                     setState(() {
@@ -2427,9 +2727,12 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                                 )
                               else
                                 _LiveChipPill(
+                                  focusNode: _emptyActionFocus,
                                   icon: Icons.refresh,
                                   label: 'Reload Playlist',
                                   selected: true,
+                                  onKeyEvent: (_, event) =>
+                                      _handleEmptyActionKey(event),
                                   onPressed: _startManualPlaylistRefresh,
                                 ),
                             ],
@@ -2499,7 +2802,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                       (_previewChannel!.streamUrl.isNotEmpty &&
                           _previewChannel!.streamUrl == ch.streamUrl)),
               isFavorite: _favoriteIds.contains(ch.id),
-              onLeftArrow: () => _focusNodeSafe(_categoryChipFocus),
+              onLeftArrow: _focusTopBarFromChannelList,
               onUpArrow: idx == 0 ? _focusTopBarFromChannelList : null,
               onFocusGained: () {
                 _lastFocusedChannelId = ch.id;
@@ -3573,6 +3876,7 @@ class _LiveChipPill extends StatefulWidget {
   final bool selected;
   final bool compact;
   final Color accentColor;
+  final KeyEventResult Function(FocusNode node, KeyEvent event)? onKeyEvent;
   final VoidCallback onPressed;
 
   const _LiveChipPill({
@@ -3582,6 +3886,7 @@ class _LiveChipPill extends StatefulWidget {
     required this.selected,
     this.compact = false,
     this.accentColor = const Color(0xFF00E5FF),
+    this.onKeyEvent,
     required this.onPressed,
   });
 
@@ -3601,6 +3906,7 @@ class _LiveChipPillState extends State<_LiveChipPill> {
             : Colors.white.withValues(alpha: 0.9);
     return FloxTvFocusable(
       focusNode: widget.focusNode,
+      onKeyEvent: widget.onKeyEvent,
       onFocusChange: (f) => setState(() => _focused = f),
       onTap: widget.onPressed,
       child: AnimatedScale(
@@ -3631,7 +3937,7 @@ class _LiveChipPillState extends State<_LiveChipPill> {
                 width: _focused ? 2.0 : 1.0,
               ),
             ),
-            shadows: _focused ? const [kFloxTvFocusGlow] : null,
+            shadows: _focused ? kFloxTvDoubleRingShadows : null,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
