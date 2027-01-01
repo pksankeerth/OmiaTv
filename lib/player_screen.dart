@@ -1208,7 +1208,12 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   void _showResumePrompt(int positionMs) {
     if (_resumePromptResolved || !mounted || _exiting) return;
     _osdTimer?.cancel();
-    setState(() => _resumePromptMs = positionMs);
+    _upNextCountdownTimer?.cancel();
+    setState(() {
+      _resumePromptMs = positionMs;
+      _activeSkipSegment = null;
+      _upNextSecondsLeft = 0;
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted &&
           _resumePromptMs != null &&
@@ -4316,12 +4321,18 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                     },
                   ),
 
-                  // Resume Prompt Toast (isolated FocusScope above bottom control bar)
-                  if (_resumePromptMs != null)
+                  // Resume Prompt Toast (mutually exclusive with skip/auto-next/error overlays)
+                  if (_resumePromptMs != null && _upNextSecondsLeft <= 0)
                     Positioned(
                       left: 28,
                       bottom: _showOsd ? 168 : 36,
-                      child: FocusScope(
+                      child: ValueListenableBuilder<String?>(
+                        valueListenable: _player.errorMessage,
+                        builder: (_, err, child) =>
+                            (err != null && err.isNotEmpty)
+                                ? const SizedBox.shrink()
+                                : child!,
+                        child: FocusScope(
                         node: _resumeFocusScopeNode,
                         autofocus: true,
                         onKeyEvent: (node, event) {
@@ -4390,10 +4401,12 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                           ),
                         ),
                       ),
+                      ),
                     ),
 
-                  // Skip Recap / Skip Intro / Next Episode Segment Prompt
+                  // Skip Recap / Skip Intro / Next Episode Segment Prompt (mutually exclusive)
                   if (_activeSkipSegment != null &&
+                      _resumePromptMs == null &&
                       _upNextSecondsLeft <= 0 &&
                       (_activeSkipSegment != 'credits' || _canNextEpisode))
                     Positioned(
@@ -4401,7 +4414,13 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                       bottom: _showOsd
                           ? (MediaQuery.sizeOf(context).width < 600 ? 132 : 168)
                           : (MediaQuery.sizeOf(context).width < 600 ? 28 : 40),
-                      child: FocusScope(
+                      child: ValueListenableBuilder<String?>(
+                        valueListenable: _player.errorMessage,
+                        builder: (_, err, child) =>
+                            (err != null && err.isNotEmpty)
+                                ? const SizedBox.shrink()
+                                : child!,
+                        child: FocusScope(
                         node: _skipFocusScopeNode,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
@@ -4499,14 +4518,23 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                           ),
                         ),
                       ),
+                      ),
                     ),
 
-                  // Auto-Next Episode Countdown Banner
-                  if (_upNextSecondsLeft > 0 && _canNextEpisode)
+                  // Auto-Next Episode Countdown Banner (mutually exclusive with resume/skip/error)
+                  if (_upNextSecondsLeft > 0 &&
+                      _canNextEpisode &&
+                      _resumePromptMs == null)
                     Positioned(
                       right: 28,
                       bottom: 136,
-                      child: Container(
+                      child: ValueListenableBuilder<String?>(
+                        valueListenable: _player.errorMessage,
+                        builder: (_, err, child) =>
+                            (err != null && err.isNotEmpty)
+                                ? const SizedBox.shrink()
+                                : child!,
+                        child: Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
                           color: const Color(0xFF101828).withValues(alpha: 0.95),
@@ -4556,6 +4584,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                             ),
                           ],
                         ),
+                      ),
                       ),
                     ),
 

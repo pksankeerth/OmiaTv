@@ -7,6 +7,7 @@ import 'details_screen.dart';
 import 'flox_typography.dart';
 import 'iptv_ingestion.dart';
 import 'iptv_service.dart';
+import 'navigation/tv_back_handler.dart';
 import 'profile_storage.dart';
 import 'services/content_rating_service.dart';
 import 'services/flox_nav_shell.dart';
@@ -945,13 +946,24 @@ class _FloxWatchlistScreenState extends State<FloxWatchlistScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: _bg,
-      body: FocusScope(
-        autofocus: true,
-        child: FocusTraversalGroup(
-          policy: ReadingOrderTraversalPolicy(),
-          child: SafeArea(
+    return TvBackScope(
+      canPop: false,
+      onReturnToTopBar: () {
+        if (!_backButtonNode.hasFocus &&
+            !_watchlistTabNode.hasFocus &&
+            !_continueTabNode.hasFocus) {
+          return _tryFocus(_backButtonNode);
+        }
+        return false;
+      },
+      onPop: _exitWatchlist,
+      child: Scaffold(
+        backgroundColor: _bg,
+        body: FocusScope(
+          autofocus: true,
+          child: FocusTraversalGroup(
+            policy: ReadingOrderTraversalPolicy(),
+            child: SafeArea(
             child: ListenableBuilder(
               listenable: FloxWatchlistRepository.instance,
               builder: (context, _) {
@@ -1058,6 +1070,7 @@ class _FloxWatchlistScreenState extends State<FloxWatchlistScreen> {
           ),
         ),
       ),
+    ),
     );
   }
 
