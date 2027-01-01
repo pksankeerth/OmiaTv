@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.5',
+      title: 'Fix: Live TV Sports Filter Row D-Pad Traversal',
+      changes: [
+        'Added explicit FocusScope/OrderedTraversalPolicy wrappers and indexed FocusNode lists for the OmiaTV LIVE Region (All, US, UK, India, CA, AU, Global) and Sport (All Sports, NFL, NBA, Cricket, Tennis, Football / Soccer, Motorsport) filter rows',
+        'Wired symmetric KeyDownEvent and KeyRepeatEvent D-pad traversal: Row 1 Down → active Region pill, Region Up → active Row 1 pill / Down → active Sport pill, Sport Up → active Region pill / Down → first visible channel card, and first channel row Up → active Sport pill (or Row 1 when Sports filter is off)',
+        'Clamped Left/Right arrow stepping at the ends of the Region and Sport pill rows with Scrollable.ensureVisible',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.4',
       title: 'Fix: Global D-Pad Left / Back Traversal & Floating OM AI Pill Removal',
       changes: [

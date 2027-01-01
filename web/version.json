@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.4",
-  "build_number": "253",
-  "buildNumber": 253,
+  "version": "1.9.5",
+  "build_number": "254",
+  "buildNumber": 254,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.4+253/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.5+254/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.4+253: Fixed global arrowLeft/Back interception in TvBackScope and shared focus widgets, and removed the floating bottom-right OM AI overlay pill app-wide."
+  "notes": "v1.9.5+254: Wired explicit D-pad Down/Up/Left/Right focus traversal from Live TV Row 1 (including Sports) through the Region and Sport filter rows and into the channel list."
 }

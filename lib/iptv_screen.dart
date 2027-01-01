@@ -347,6 +347,21 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       FocusScopeNode(debugLabel: 'flox_live_top_row_scope');
   final FocusScopeNode _filterRowScopeNode =
       FocusScopeNode(debugLabel: 'flox_live_filter_row_scope');
+  final FocusScopeNode _sportsRegionScopeNode =
+      FocusScopeNode(debugLabel: 'flox_live_sports_region_scope');
+  final FocusScopeNode _sportsLeagueScopeNode =
+      FocusScopeNode(debugLabel: 'flox_live_sports_league_scope');
+  late final List<FocusNode> _sportsRegionNodes = List<FocusNode>.generate(
+    FloxIptvSportsFilter.regionOptions.length,
+    (i) => FocusNode(debugLabel: 'flox_live_sports_region_$i'),
+    growable: false,
+  );
+  late final List<FocusNode> _sportsSportNodes = List<FocusNode>.generate(
+    FloxIptvSportsFilter.sportOptions.length,
+    (i) => FocusNode(debugLabel: 'flox_live_sports_sport_$i'),
+    growable: false,
+  );
+  FocusNode? _lastFocusedRow1Node;
   final FocusNode _menuButtonFocus = FocusNode(debugLabel: 'flox_live_menu_btn');
   final FocusNode _homeMenuBackFocus =
       FocusNode(debugLabel: 'flox_live_home_menu_btn');
@@ -516,6 +531,14 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     _searchCtrl.dispose();
     _topRowScopeNode.dispose();
     _filterRowScopeNode.dispose();
+    _sportsRegionScopeNode.dispose();
+    _sportsLeagueScopeNode.dispose();
+    for (final node in _sportsRegionNodes) {
+      node.dispose();
+    }
+    for (final node in _sportsSportNodes) {
+      node.dispose();
+    }
     _menuButtonFocus.dispose();
     _homeMenuBackFocus.dispose();
     _searchFocusNode.dispose();
@@ -1466,6 +1489,51 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
         _fontSizeChipFocus,
       ];
 
+  int get _activeRegionIndex {
+    if (_selectedCountry == 'All Countries') return 0;
+    final idx = FloxIptvSportsFilter.regionOptions.indexOf(_selectedCountry);
+    return idx >= 0 ? idx : 0;
+  }
+
+  int get _activeSportIndex {
+    final idx = FloxIptvSportsFilter.sportOptions.indexOf(_sportsLeague);
+    return idx >= 0 ? idx : 0;
+  }
+
+  int get _firstFocusableChannelIndex {
+    for (var i = 0; i < _channels.length; i++) {
+      if (!isChannelSeparatorHeader(_channels[i])) return i;
+    }
+    return -1;
+  }
+
+  void _focusActiveRow1Pill() {
+    final candidates = <FocusNode>[
+      if (_lastFocusedRow1Node != null) _lastFocusedRow1Node!,
+      if (_sportsOnly) _sportsChipFocus,
+      if (_favoritesOnly) _favoritesChipFocus,
+      if (_verifiedOnly) _verifiedChipFocus,
+      _allChannelsChipFocus,
+      ..._filterPillFocusNodes,
+      ..._topHeaderFocusNodes,
+    ];
+    for (final node in candidates) {
+      if (_focusNodeWithScroll(node, alignment: 0.5)) return;
+    }
+  }
+
+  bool _focusSportsRegionRow() {
+    if (!_sportsOnly || _sportsRegionNodes.isEmpty) return false;
+    final idx = _activeRegionIndex.clamp(0, _sportsRegionNodes.length - 1);
+    return _focusNodeWithScroll(_sportsRegionNodes[idx], alignment: 0.5);
+  }
+
+  bool _focusSportsSportRow() {
+    if (!_sportsOnly || _sportsSportNodes.isEmpty) return false;
+    final idx = _activeSportIndex.clamp(0, _sportsSportNodes.length - 1);
+    return _focusNodeWithScroll(_sportsSportNodes[idx], alignment: 0.5);
+  }
+
   void _focusTopHeaderFromFilterRow() {
     for (final node in _topHeaderFocusNodes) {
       if (_focusNodeWithScroll(node, alignment: 0.5)) return;
@@ -1480,20 +1548,63 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   }
 
   void _focusContentFromFilterRow() {
+    if (_sportsOnly) {
+      if (_focusSportsRegionRow()) return;
+      if (_focusSportsSportRow()) return;
+    }
+    _focusFirstChannelCard();
+  }
+
+  void _focusFirstChannelCard() {
     if (_channels.isNotEmpty) {
+      final firstIdx = _firstFocusableChannelIndex;
+      bool tryFocusFirst() {
+        if (firstIdx == 0 &&
+            _focusNodeWithScroll(_firstChannelFocus, alignment: 0.0)) {
+          return true;
+        }
+        if (firstIdx >= 0 && firstIdx < _channels.length) {
+          final targetId = _channels[firstIdx].id;
+          final node = firstIdx == 0
+              ? _firstChannelFocus
+              : _channelRowFocusNodes[targetId];
+          if (node != null && _focusNodeWithScroll(node, alignment: 0.0)) {
+            return true;
+          }
+        }
+        if (_focusNodeWithScroll(_firstChannelFocus, alignment: 0.0)) {
+          return true;
+        }
+        for (final node in _channelRowFocusNodes.values) {
+          if (_focusNodeWithScroll(node, alignment: 0.0)) return true;
+        }
+        return false;
+      }
+
       if (_channelScroll.hasClients && _channelScroll.offset > 0) {
         _channelScroll.jumpTo(0);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          tryFocusFirst();
+        });
+        return;
       }
+      if (tryFocusFirst()) return;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        if (_focusNodeWithScroll(_firstChannelFocus, alignment: 0.0)) return;
-        for (final node in _channelRowFocusNodes.values) {
-          if (_focusNodeWithScroll(node, alignment: 0.0)) return;
-        }
+        tryFocusFirst();
       });
       return;
     }
     _focusNodeWithScroll(_emptyActionFocus, alignment: 0.5);
+  }
+
+  void _focusAboveChannelList() {
+    if (_sportsOnly) {
+      if (_focusSportsSportRow()) return;
+      if (_focusSportsRegionRow()) return;
+    }
+    _focusActiveRow1Pill();
   }
 
   KeyEventResult _handleTopHeaderKey(
@@ -1558,7 +1669,76 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown) {
+      if (index >= 0 && index < nodes.length) {
+        _lastFocusedRow1Node = nodes[index];
+      }
       _focusContentFromFilterRow();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  KeyEventResult _handleSportsRegionKey(int index, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    final nodes = _sportsRegionNodes;
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      final prev = (index - 1).clamp(0, nodes.length - 1);
+      if (prev != index) {
+        _focusNodeWithScroll(nodes[prev], alignment: 0.5);
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      final next = (index + 1).clamp(0, nodes.length - 1);
+      if (next != index) {
+        _focusNodeWithScroll(nodes[next], alignment: 0.5);
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      _focusActiveRow1Pill();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      if (!_focusSportsSportRow()) {
+        _focusFirstChannelCard();
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  KeyEventResult _handleSportsSportKey(int index, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    final nodes = _sportsSportNodes;
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      final prev = (index - 1).clamp(0, nodes.length - 1);
+      if (prev != index) {
+        _focusNodeWithScroll(nodes[prev], alignment: 0.5);
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      final next = (index + 1).clamp(0, nodes.length - 1);
+      if (next != index) {
+        _focusNodeWithScroll(nodes[next], alignment: 0.5);
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      if (!_focusSportsRegionRow()) {
+        _focusActiveRow1Pill();
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      _focusFirstChannelCard();
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -1569,7 +1749,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       return KeyEventResult.ignored;
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-      _focusFilterRowFromTopRow();
+      _focusAboveChannelList();
       return KeyEventResult.handled;
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowLeft ||
@@ -1611,7 +1791,9 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     final primary = FocusManager.instance.primaryFocus;
     if (primary == null) return false;
     final inHeaderOrFilters = _topHeaderFocusNodes.any((n) => n.hasFocus) ||
-        _filterPillFocusNodes.any((n) => n.hasFocus);
+        _filterPillFocusNodes.any((n) => n.hasFocus) ||
+        _sportsRegionNodes.any((n) => n.hasFocus) ||
+        _sportsSportNodes.any((n) => n.hasFocus);
     if (inHeaderOrFilters) return false;
     _focusNodeWithScroll(_menuButtonFocus, alignment: 0.5);
     return true;
@@ -2401,6 +2583,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                         event,
                       ),
                       onPressed: () {
+                        _lastFocusedRow1Node = _sportsChipFocus;
                         setState(() {
                           _sportsOnly = !_sportsOnly;
                           if (_sportsOnly) {
@@ -2430,7 +2613,10 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                         }
                       },
                       onMoveUp: _focusTopHeaderFromFilterRow,
-                      onMoveDown: _focusContentFromFilterRow,
+                      onMoveDown: () {
+                        _lastFocusedRow1Node = _ratingsChipFocus;
+                        _focusContentFromFilterRow();
+                      },
                       onChanged: () =>
                           unawaited(_reloadGroupsAndChannels(resetScroll: true)),
                     ),
@@ -2446,7 +2632,10 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                       },
                       onMoveRight: () {},
                       onMoveUp: _focusTopHeaderFromFilterRow,
-                      onMoveDown: _focusContentFromFilterRow,
+                      onMoveDown: () {
+                        _lastFocusedRow1Node = _fontSizeChipFocus;
+                        _focusContentFromFilterRow();
+                      },
                     ),
                   ],
                 ),
@@ -2455,50 +2644,93 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
           ),
           if (_sportsOnly) ...[
             const SizedBox(height: 6),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final reg in FloxIptvSportsFilter.regionOptions) ...[
-                    Builder(
-                      builder: (_) {
-                        final isAllChip = reg == 'All Regions';
-                        final mappedCountry = isAllChip ? 'All Countries' : reg;
-                        return _LiveChipPill(
-                          label: isAllChip ? 'All' : reg,
-                          compact: true,
-                          selected: _selectedCountry == mappedCountry,
-                          onPressed: () {
-                            setState(() => _selectedCountry = mappedCountry);
-                            unawaited(_reloadGroupsAndChannels(resetScroll: true));
+            FocusScope(
+              node: _sportsRegionScopeNode,
+              child: FocusTraversalGroup(
+                policy: OrderedTraversalPolicy(),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  clipBehavior: Clip.none,
+                  child: Row(
+                    children: [
+                      for (var i = 0;
+                          i < FloxIptvSportsFilter.regionOptions.length;
+                          i++) ...[
+                        Builder(
+                          builder: (_) {
+                            final reg = FloxIptvSportsFilter.regionOptions[i];
+                            final isAllChip = reg == 'All Regions';
+                            final mappedCountry =
+                                isAllChip ? 'All Countries' : reg;
+                            return FocusTraversalOrder(
+                              order: NumericFocusOrder(i.toDouble()),
+                              child: _LiveChipPill(
+                                focusNode: _sportsRegionNodes[i],
+                                label: isAllChip ? 'All' : reg,
+                                compact: true,
+                                selected: _selectedCountry == mappedCountry,
+                                onKeyEvent: (_, event) =>
+                                    _handleSportsRegionKey(i, event),
+                                onPressed: () {
+                                  setState(
+                                    () => _selectedCountry = mappedCountry,
+                                  );
+                                  unawaited(
+                                    _reloadGroupsAndChannels(resetScroll: true),
+                                  );
+                                },
+                              ),
+                            );
                           },
-                        );
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                ],
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                    ],
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 6),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final lg in FloxIptvSportsFilter.sportOptions) ...[
-                    _LiveChipPill(
-                      label: lg,
-                      compact: true,
-                      accentColor: _accentPink,
-                      selected: _sportsLeague == lg,
-                      onPressed: () {
-                        setState(() => _sportsLeague = lg);
-                        unawaited(_reloadGroupsAndChannels(resetScroll: true));
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                ],
+            FocusScope(
+              node: _sportsLeagueScopeNode,
+              child: FocusTraversalGroup(
+                policy: OrderedTraversalPolicy(),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  clipBehavior: Clip.none,
+                  child: Row(
+                    children: [
+                      for (var i = 0;
+                          i < FloxIptvSportsFilter.sportOptions.length;
+                          i++) ...[
+                        Builder(
+                          builder: (_) {
+                            final lg = FloxIptvSportsFilter.sportOptions[i];
+                            return FocusTraversalOrder(
+                              order: NumericFocusOrder(i.toDouble()),
+                              child: _LiveChipPill(
+                                focusNode: _sportsSportNodes[i],
+                                label: lg,
+                                compact: true,
+                                accentColor: _accentPink,
+                                selected: _sportsLeague == lg,
+                                onKeyEvent: (_, event) =>
+                                    _handleSportsSportKey(i, event),
+                                onPressed: () {
+                                  setState(() => _sportsLeague = lg);
+                                  unawaited(
+                                    _reloadGroupsAndChannels(resetScroll: true),
+                                  );
+                                },
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                    ],
+                  ),
+                ),
               ),
             ),
           ],
@@ -2755,6 +2987,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
             };
             final showProviderPill =
                 _selectedProvider == 'All' && distinctProvidersInView.length > 1;
+            final firstFocusableIdx = _firstFocusableChannelIndex;
 
             return Column(
               children: [
@@ -2807,7 +3040,8 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                           _previewChannel!.streamUrl == ch.streamUrl)),
               isFavorite: _favoriteIds.contains(ch.id),
               onLeftArrow: _focusTopBarFromChannelList,
-              onUpArrow: idx == 0 ? _focusTopBarFromChannelList : null,
+              onUpArrow:
+                  idx == firstFocusableIdx ? _focusAboveChannelList : null,
               onFocusGained: () {
                 _lastFocusedChannelId = ch.id;
                 if (_focusedChannel?.id != ch.id) {
@@ -3465,7 +3699,9 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
               }
             },
             onKeyEvent: (_, event) {
-              if (event is! KeyDownEvent) return KeyEventResult.ignored;
+              if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+                return KeyEventResult.ignored;
+              }
               if (event.logicalKey == LogicalKeyboardKey.arrowUp &&
                   widget.onUpArrow != null) {
                 widget.onUpArrow!();
@@ -3629,6 +3865,7 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
           onPlayTap: widget.onPlayArrowTap,
           onFullscreenTap: widget.onFullscreenTap,
           onArrowRightFromLast: widget.onRightArrowToPreview,
+          onArrowUp: widget.onUpArrow,
           onArrowLeftFromFirst: () {
             if (mounted &&
                 _effectiveCardFocus.context != null &&
