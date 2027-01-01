@@ -199,9 +199,14 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   String _searchQuery = '';
   bool _showSearchBar = false;
 
-  // PrimeReserve-only lazy Xtream state (merged Movies + Series)
+  // Primary VOD profile (Xtream like PrimeReserve OR unified Stalker like primeHub)
   IptvPlaylistSource? _primeProfile;
   String _activeSourceName = '';
+  bool get _isUnifiedStalker =>
+      _primeProfile != null &&
+      FloxIptvDatabase.isStalkerSource(_primeProfile!) &&
+      _cachedSeriesCount == 0 &&
+      !_allCategories.any((c) => c.kind == 'series');
   List<_VodCategoryRef> _allCategories = const [];
   final Map<String, int> _itemCountByKey = {};
   bool _isRefreshingCategories = false;
@@ -1138,7 +1143,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       _cachedSeriesCount = seriesMeta.total;
       _loading = false;
       _statusText = profile == null
-          ? 'No primary Xtream profile'
+          ? 'No primary IPTV profile'
           : (visibleGroups.isNotEmpty
               ? '${profile.name} • ${visibleGroups.length} categories'
               : '${profile.name} • Fetching categories...');
@@ -1234,13 +1239,26 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       _isRefreshingCategories = false;
       if (merged.isNotEmpty) {
         _allCategories = merged;
-        _groups = visible;
+        if (FloxIptvDatabase.isStalkerSource(profile) &&
+            seriesRes.categories.isEmpty &&
+            _kind != 'all') {
+          _kind = 'all';
+          _focusedModeIndex = 0;
+        }
+        _groups = _visibleCategoriesForKind(
+          merged,
+          _kind,
+          includeAdultLocked: includeAdultLocked,
+        );
         _rebuildAccordionEntries();
       }
       if (errText != null) {
         _statusText = usedStale
             ? '${profile.name} • Cached (${_groups.length} cats)'
             : '${profile.name} • $errText';
+      } else if (FloxIptvDatabase.isStalkerSource(profile) &&
+          seriesRes.categories.isEmpty) {
+        _statusText = '${profile.name} • ${_groups.length} VOD categories';
       } else {
         _statusText =
             '${profile.name} • ${_groups.length} cats (M:${movieRes.categories.length} S:${seriesRes.categories.length})';
@@ -3543,6 +3561,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                 kind: _kind,
                 moviesCount: _cachedMovieCount,
                 seriesCount: _cachedSeriesCount,
+                unifiedVodOnly: _isUnifiedStalker,
                 zoneFocused: !_isEditingSearch && _zone == _BrowserZone.modeToggle,
                 focusedIndex: _focusedModeIndex,
                 onSelectAll: () {
@@ -4062,6 +4081,7 @@ class _VodModeTogglePill extends StatelessWidget {
   final String kind;
   final int moviesCount;
   final int seriesCount;
+  final bool unifiedVodOnly;
   final bool zoneFocused;
   final int focusedIndex;
   final VoidCallback onSelectAll;
@@ -4072,6 +4092,7 @@ class _VodModeTogglePill extends StatelessWidget {
     required this.kind,
     required this.moviesCount,
     required this.seriesCount,
+    this.unifiedVodOnly = false,
     required this.zoneFocused,
     required this.focusedIndex,
     required this.onSelectAll,
@@ -4138,6 +4159,26 @@ class _VodModeTogglePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (unifiedVodOnly) {
+      return Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: const Color(0xFF101A2D),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: kFloxTvAccent.withValues(alpha: 0.35),
+            width: 1.1,
+          ),
+        ),
+        child: _segment(
+          label: moviesCount > 0 ? 'VOD Hub ($moviesCount)' : 'VOD Hub',
+          icon: Icons.video_library_rounded,
+          selected: true,
+          focused: zoneFocused,
+          onTap: onSelectAll,
+        ),
+      );
+    }
     final isAll = kind == 'all';
     final isMovies = kind == 'movie';
     final isSeries = kind == 'series';

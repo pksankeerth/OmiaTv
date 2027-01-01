@@ -3990,10 +3990,15 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
             final iptvVod = FloxIptvIngestionStore.effectiveVodCount;
             final iptvSeries = FloxIptvIngestionStore.effectiveSeriesCount;
             final iptvProg = FloxIptvIngestionStore.effectiveProgramCount;
+            final allUnifiedStalker = FloxIptvDatabase.areAllSourcesUnifiedStalker(
+              FloxSettingsStore.iptvSources,
+            );
             final iptvQuickSubtitle = iptvProgress.isUpdating
                 ? '${iptvProgress.phaseLabel}${iptvProgress.etaLabel.isNotEmpty ? ' • ${iptvProgress.etaLabel}' : ''}'
                 : (FloxIptvIngestionStore.hasHydratedContent
-                    ? '${FloxSettingsStore.iptvSources.length} active • Live $iptvLive • Movies $iptvVod • Series $iptvSeries • Programs $iptvProg'
+                    ? (allUnifiedStalker
+                        ? '${FloxSettingsStore.iptvSources.length} active • TV $iptvLive / VOD $iptvVod'
+                        : '${FloxSettingsStore.iptvSources.length} active • Live $iptvLive • Movies $iptvVod • Series $iptvSeries • Programs $iptvProg')
                     : '${FloxSettingsStore.iptvSources.length} active • URL, File, Xtream, Stalker, M3U8');
 
             final keyboardPanel = Column(
@@ -4979,7 +4984,10 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                   final displaySubtitle = isWebDav
                       ? davSubtitle
                       : (isIptv && FloxIptvIngestionStore.hasHydratedContent
-                          ? 'Live ${FloxIptvIngestionStore.effectiveLiveCount} • Movies ${FloxIptvIngestionStore.effectiveVodCount} • Series ${FloxIptvIngestionStore.effectiveSeriesCount} • Programs ${FloxIptvIngestionStore.effectiveProgramCount}'
+                          ? (FloxIptvDatabase.areAllSourcesUnifiedStalker(
+                                  FloxSettingsStore.iptvSources)
+                              ? 'TV ${FloxIptvIngestionStore.effectiveLiveCount} / VOD ${FloxIptvIngestionStore.effectiveVodCount}'
+                              : 'Live ${FloxIptvIngestionStore.effectiveLiveCount} • Movies ${FloxIptvIngestionStore.effectiveVodCount} • Series ${FloxIptvIngestionStore.effectiveSeriesCount} • Programs ${FloxIptvIngestionStore.effectiveProgramCount}')
                           : item.subtitle);
                   final displayStatus = isWebDav
                       ? (_webDavSyncConfig.isConfigured
@@ -6461,7 +6469,10 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
                                       !progress.isSilentBackground &&
                                       !FloxIptvIngestionStore.stopRequested
                                   ? '${progress.phaseLabel}${progress.etaLabel.isNotEmpty ? ' • ${progress.etaLabel}' : ''}'
-                                  : 'Live TV = $dispLive • Movies = $dispVod • Series = $dispSeries • TV Programs = $dispProg',
+                                  : (FloxIptvDatabase.areAllSourcesUnifiedStalker(
+                                          FloxSettingsStore.iptvSources)
+                                      ? 'TV $dispLive / VOD $dispVod'
+                                      : 'Live TV = $dispLive • Movies = $dispVod • Series = $dispSeries • TV Programs = $dispProg'),
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: FloxTypography.subtitleSize,
@@ -6681,7 +6692,9 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
                                       src.seriesCount > 0) ...[
                                     const SizedBox(height: 3),
                                     Text(
-                                      'TV ${src.tvCount} • Movies ${src.movieCount} • Series ${src.seriesCount} • Programs ${src.programCount > 0 ? src.programCount : src.tvCount * 2}',
+                                      FloxIptvDatabase.isUnifiedStalkerSource(src)
+                                          ? 'TV ${src.tvCount} / VOD ${src.movieCount}'
+                                          : 'TV ${src.tvCount} • Movies ${src.movieCount} • Series ${src.seriesCount} • Programs ${src.programCount > 0 ? src.programCount : src.tvCount * 2}',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(

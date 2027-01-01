@@ -67,8 +67,107 @@ class StalkerPortalClient {
   static const String stbXUserAgent = 'Model: MAG250; Link: WiFi';
 
   static const int _maxRedirects = 5;
+  static const Duration _handshakeCacheTtl = Duration(minutes: 10);
+  static final Map<String, ({StalkerHandshakeResult result, DateTime fetchedAt})>
+      _handshakeCache = {};
   static final RegExp _setCookieSplitRegex =
       RegExp(r",(?=\s*[A-Za-z0-9!#$%&'*+.^_`|~-]+=)");
+
+  /// Returns `true` when a Stalker `type=vod` row represents a series/folder
+  /// item rather than a single standalone movie (`is_series == 1` or non-empty
+  /// `series` field).
+  static bool isSeriesEntry(Map raw) {
+    final isSeriesFlag = raw['is_series'];
+    if (isSeriesFlag == true || isSeriesFlag == 1) return true;
+    final flagStr = (isSeriesFlag ?? '').toString().trim().toLowerCase();
+    if (flagStr == '1' || flagStr == 'true') return true;
+
+    final seriesField = raw['series'];
+    if (seriesField is List) return seriesField.isNotEmpty;
+    if (seriesField is Map) return seriesField.isNotEmpty;
+    if (seriesField is num) return seriesField > 0;
+    if (seriesField is String) {
+      final trimmed = seriesField.trim().toLowerCase();
+      if (trimmed.isNotEmpty &&
+          trimmed != '0' &&
+          trimmed != 'false' &&
+          trimmed != 'null' &&
+          trimmed != '[]' &&
+          trimmed != '{}') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Encodes a Stalker episode playback command (+ optional `series` episode
+  /// number) into a compact string safe to store on [FloxVodEpisode.streamUrl].
+  static String encodeEpisodeRef({
+    required String cmd,
+    String seriesNumber = '',
+  }) {
+    final cleanCmd = cmd.trim();
+    final cleanSeries = seriesNumber.trim();
+    if (cleanSeries.isEmpty) return cleanCmd;
+    final payload = jsonEncode({'cmd': cleanCmd, 'series': cleanSeries});
+    return 'stalker-ep://${base64Url.encode(utf8.encode(payload))}';
+  }
+
+  /// Decodes a string produced by [encodeEpisodeRef] back into its raw Stalker
+  /// `cmd` and optional `series` episode number.
+  static ({String cmd, String seriesNumber}) decodeEpisodeRef(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.startsWith('stalker-ep://')) {
+      final encoded = trimmed.substring('stalker-ep://'.length);
+      try {
+        final decoded = jsonDecode(utf8.decode(base64Url.decode(encoded)));
+        if (decoded is Map) {
+          return (
+            cmd: (decoded['cmd'] ?? '').toString().trim(),
+            seriesNumber: (decoded['series'] ?? '').toString().trim(),
+          );
+        }
+      } catch (_) {}
+    }
+    return (cmd: trimmed, seriesNumber: '');
+  }
+
+  static String _handshakeCacheKey(String rawUrl, String macAddress) =>
+      '${rawUrl.trim().toLowerCase()}::${normalizeMac(macAddress)}';
+
+  /// Returns a cached valid handshake if younger than [_handshakeCacheTtl], or
+  /// performs a fresh [connectAndHandshake] and caches it.
+  static Future<StalkerHandshakeResult> getOrRefreshHandshake({
+    required String rawUrl,
+    required String macAddress,
+    String customHeader = '',
+    bool forceRefresh = false,
+    Duration timeoutPerEndpoint = const Duration(seconds: 8),
+  }) async {
+    final key = _handshakeCacheKey(rawUrl, macAddress);
+    if (!forceRefresh) {
+      final cached = _handshakeCache[key];
+      if (cached != null &&
+          cached.result.ok &&
+          DateTime.now().difference(cached.fetchedAt) < _handshakeCacheTtl) {
+        return cached.result;
+      }
+    }
+    final fresh = await connectAndHandshake(
+      rawUrl: rawUrl,
+      macAddress: macAddress,
+      customHeader: customHeader,
+      timeoutPerEndpoint: timeoutPerEndpoint,
+    );
+    if (fresh.ok) {
+      _handshakeCache[key] = (result: fresh, fetchedAt: DateTime.now());
+      if (fresh.resolvedEndpoint.isNotEmpty) {
+        _handshakeCache[_handshakeCacheKey(fresh.resolvedEndpoint, macAddress)] =
+            (result: fresh, fetchedAt: DateTime.now());
+      }
+    }
+    return fresh;
+  }
 
   /// Normalizes a user-entered MAC address to uppercase colon-separated form.
   static String normalizeMac(String raw) {
@@ -1101,6 +1200,7 @@ class StalkerPortalClient {
         final genre = (raw['genres_str'] ?? raw['genre'] ?? categoryName)
             .toString()
             .trim();
+        final itemIsSeries = isSeries || isSeriesEntry(raw);
 
         items.add(StalkerVodItem(
           id: id,
@@ -1119,7 +1219,7 @@ class StalkerPortalClient {
           duration: (raw['time'] ?? '').toString().trim(),
           addedTs: _parseAddedTs(rawAdded),
           tmdbId: (raw['tmdb_id'] ?? '').toString().trim(),
-          isSeries: isSeries,
+          isSeries: itemIsSeries,
         ));
       }
 
@@ -1143,12 +1243,369 @@ class StalkerPortalClient {
     }
   }
 
+  /// Fetches seasons and episodes on demand for a unified Stalker `type=vod`
+  /// series/folder item via `?type=vod&action=get_ordered_list&movie_id=<id>`.
+  /// Supports single-level episode lists, two-level season -> episode lists,
+  /// and inline `series` episode-number arrays.
+  static Future<List<StalkerVodSeason>> fetchVodEpisodes({
+    required String endpoint,
+    required String macAddress,
+    required String movieId,
+    String type = 'vod',
+    String fallbackCmd = '',
+    String customHeader = '',
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final cleanMovieId = movieId.trim();
+    if (endpoint.trim().isEmpty ||
+        macAddress.trim().isEmpty ||
+        cleanMovieId.isEmpty) {
+      return const [];
+    }
+
+    for (int attempt = 0; attempt < 2; attempt++) {
+      final hs = await getOrRefreshHandshake(
+        rawUrl: endpoint,
+        macAddress: macAddress,
+        customHeader: customHeader,
+        forceRefresh: attempt > 0,
+      );
+      if (!hs.ok) continue;
+
+      final client = http.Client();
+      try {
+        final topRows = await _fetchMovieOrderedListAllPages(
+          handshake: hs,
+          type: type,
+          movieId: cleanMovieId,
+          customHeader: customHeader,
+          timeout: timeout,
+          client: client,
+        );
+        if (topRows.isEmpty) {
+          if (attempt == 0) continue;
+          return const [];
+        }
+
+        final seasonsOut = <StalkerVodSeason>[];
+        final directEpisodes = <StalkerVodEpisode>[];
+
+        for (int i = 0; i < topRows.length; i++) {
+          final row = topRows[i];
+          final rowId = (row['id'] ?? '').toString().trim();
+          final rowName =
+              (row['name'] ?? row['title'] ?? '').toString().trim();
+          final rowCmd = (row['cmd'] ?? '').toString().trim();
+          final isSeasonFlag = row['is_season'] == 1 ||
+              row['is_season'] == '1' ||
+              row['is_season'] == true;
+          final rawSeries = row['series'];
+          final seriesNums = _extractSeriesNumbers(rawSeries);
+          final seasonNum = _parseDynamicInt(
+            row['season_number'] ??
+                row['season_num'] ??
+                row['season'] ??
+                _extractTrailingNumber(rowName),
+          );
+
+          if (isSeasonFlag ||
+              (rowCmd.isEmpty && seriesNums.isEmpty && rowId.isNotEmpty)) {
+            final sNum = seasonNum > 0 ? seasonNum : (seasonsOut.length + 1);
+            final sTitle = rowName.isNotEmpty ? rowName : 'Season $sNum';
+            final epRows = await _fetchMovieOrderedListAllPages(
+              handshake: hs,
+              type: type,
+              movieId: cleanMovieId,
+              seasonId: rowId,
+              customHeader: customHeader,
+              timeout: timeout,
+              client: client,
+            );
+            final eps = <StalkerVodEpisode>[];
+            for (int j = 0; j < epRows.length; j++) {
+              final epRow = epRows[j];
+              final epCmd = (epRow['cmd'] ?? '').toString().trim();
+              final epId =
+                  (epRow['id'] ?? '${rowId}_ep_${j + 1}').toString().trim();
+              final epSeriesNums = _extractSeriesNumbers(epRow['series']);
+              final epNum = _parseDynamicInt(
+                epRow['series_number'] ??
+                    epRow['episode_num'] ??
+                    epRow['episode'] ??
+                    epRow['number'],
+              );
+              final epName = (epRow['name'] ?? epRow['title'] ?? '').toString().trim();
+              if (epSeriesNums.isNotEmpty && epCmd.isNotEmpty) {
+                for (final sn in epSeriesNums) {
+                  eps.add(StalkerVodEpisode(
+                    id: '${epId}_$sn',
+                    seasonNumber: sNum,
+                    episodeNumber: sn,
+                    title: epName.isNotEmpty ? '$epName - Ep $sn' : 'Episode $sn',
+                    cmd: epCmd,
+                    seriesNumber: '$sn',
+                    plot: (epRow['description'] ?? epRow['plot'] ?? '').toString().trim(),
+                    duration: (epRow['time'] ?? '').toString().trim(),
+                    posterUrl: (epRow['screenshot_uri'] ?? epRow['pic'] ?? '').toString().trim(),
+                  ));
+                }
+              } else if (epCmd.isNotEmpty) {
+                eps.add(StalkerVodEpisode(
+                  id: epId,
+                  seasonNumber: sNum,
+                  episodeNumber: epNum > 0 ? epNum : (j + 1),
+                  title: epName.isNotEmpty ? epName : 'Episode ${j + 1}',
+                  cmd: epCmd,
+                  plot: (epRow['description'] ?? epRow['plot'] ?? '').toString().trim(),
+                  duration: (epRow['time'] ?? '').toString().trim(),
+                  posterUrl: (epRow['screenshot_uri'] ?? epRow['pic'] ?? '').toString().trim(),
+                ));
+              }
+            }
+            if (eps.isNotEmpty) {
+              seasonsOut.add(StalkerVodSeason(
+                seasonNumber: sNum,
+                title: sTitle,
+                episodes: eps,
+              ));
+            } else if (seriesNums.isNotEmpty &&
+                (rowCmd.isNotEmpty || fallbackCmd.trim().isNotEmpty)) {
+              final useCmd = rowCmd.isNotEmpty ? rowCmd : fallbackCmd.trim();
+              seasonsOut.add(StalkerVodSeason(
+                seasonNumber: sNum,
+                title: sTitle,
+                episodes: [
+                  for (final sn in seriesNums)
+                    StalkerVodEpisode(
+                      id: '${rowId}_$sn',
+                      seasonNumber: sNum,
+                      episodeNumber: sn,
+                      title: 'Episode $sn',
+                      cmd: useCmd,
+                      seriesNumber: '$sn',
+                    ),
+                ],
+              ));
+            }
+            continue;
+          }
+
+          if (seriesNums.isNotEmpty) {
+            final useCmd = rowCmd.isNotEmpty ? rowCmd : fallbackCmd.trim();
+            if (useCmd.isNotEmpty) {
+              final sNum = seasonNum > 0 ? seasonNum : (seasonsOut.length + 1);
+              seasonsOut.add(StalkerVodSeason(
+                seasonNumber: sNum,
+                title: rowName.isNotEmpty ? rowName : 'Season $sNum',
+                episodes: [
+                  for (final sn in seriesNums)
+                    StalkerVodEpisode(
+                      id: '${rowId.isNotEmpty ? rowId : cleanMovieId}_s${sNum}_e$sn',
+                      seasonNumber: sNum,
+                      episodeNumber: sn,
+                      title: 'Episode $sn',
+                      cmd: useCmd,
+                      seriesNumber: '$sn',
+                      plot: (row['description'] ?? row['plot'] ?? '').toString().trim(),
+                      duration: (row['time'] ?? '').toString().trim(),
+                      posterUrl: (row['screenshot_uri'] ?? row['pic'] ?? '').toString().trim(),
+                    ),
+                ],
+              ));
+              continue;
+            }
+          }
+
+          if (rowCmd.isNotEmpty) {
+            final epNum = _parseDynamicInt(
+              row['series_number'] ??
+                  row['episode_num'] ??
+                  row['episode'] ??
+                  row['number'],
+            );
+            final sNum = seasonNum > 0 ? seasonNum : 1;
+            directEpisodes.add(StalkerVodEpisode(
+              id: rowId.isNotEmpty ? rowId : '${cleanMovieId}_ep_${i + 1}',
+              seasonNumber: sNum,
+              episodeNumber: epNum > 0 ? epNum : (i + 1),
+              title: rowName.isNotEmpty ? rowName : 'Episode ${i + 1}',
+              cmd: rowCmd,
+              plot: (row['description'] ?? row['plot'] ?? '').toString().trim(),
+              duration: (row['time'] ?? '').toString().trim(),
+              posterUrl: (row['screenshot_uri'] ?? row['pic'] ?? '').toString().trim(),
+            ));
+          }
+        }
+
+        if (directEpisodes.isNotEmpty) {
+          final bySeason = <int, List<StalkerVodEpisode>>{};
+          for (final ep in directEpisodes) {
+            bySeason.putIfAbsent(ep.seasonNumber, () => []).add(ep);
+          }
+          final sortedKeys = bySeason.keys.toList()..sort();
+          for (final sNum in sortedKeys) {
+            final eps = bySeason[sNum]!
+              ..sort((a, b) => a.episodeNumber.compareTo(b.episodeNumber));
+            seasonsOut.add(StalkerVodSeason(
+              seasonNumber: sNum,
+              title: 'Season $sNum',
+              episodes: eps,
+            ));
+          }
+        }
+
+        if (seasonsOut.isNotEmpty) return seasonsOut;
+      } finally {
+        client.close();
+      }
+    }
+    return const [];
+  }
+
+  static Future<List<Map<String, dynamic>>> _fetchMovieOrderedListAllPages({
+    required StalkerHandshakeResult handshake,
+    required String type,
+    required String movieId,
+    String seasonId = '',
+    String customHeader = '',
+    Duration timeout = const Duration(seconds: 20),
+    required http.Client client,
+  }) async {
+    const int maxPages = 100;
+    final cookieJar = Map<String, String>.from(handshake.cookies);
+    final headers = buildHeaders(
+      mac: handshake.normalizedMac,
+      token: handshake.token,
+      customHeader: customHeader,
+      referer: buildReferer(handshake.resolvedEndpoint),
+      cookies: cookieJar,
+    );
+    final out = <Map<String, dynamic>>[];
+    final seenIds = <String>{};
+
+    for (int page = 1; page <= maxPages; page++) {
+      final params = <String, String>{
+        'type': type,
+        'action': 'get_ordered_list',
+        'movie_id': movieId,
+        'p': '$page',
+        'sortby': 'number',
+        'JsHttpRequest': '1-xml',
+      };
+      if (seasonId.trim().isNotEmpty) {
+        params['season_id'] = seasonId.trim();
+      }
+      final uri = buildActionUri(handshake.resolvedEndpoint, params);
+      try {
+        final res = await _getWithRedirects(
+          uri,
+          headers: headers,
+          normalizedMac: handshake.normalizedMac,
+          cookieJar: cookieJar,
+          timeout: timeout,
+          client: client,
+        );
+        _logForbiddenResponse('get_ordered_list(movie_id=$movieId)', uri, res);
+        if (res.statusCode < 200 || res.statusCode >= 300) break;
+        final json = tryParseStalkerJson(res);
+        final js = json?['js'];
+        if (js is! Map) break;
+        final rawList = js['data'];
+        if (rawList is! List || rawList.isEmpty) break;
+        final totalItems = _parseDynamicInt(js['total_items']);
+        final maxPageItems = _parseDynamicInt(js['max_page_items']);
+
+        int added = 0;
+        for (final item in rawList) {
+          if (item is! Map) continue;
+          final map = Map<String, dynamic>.from(item);
+          final key = (map['id'] ?? '${map['name']}_${map['cmd']}').toString();
+          if (key.isNotEmpty && !seenIds.add(key)) continue;
+          out.add(map);
+          added++;
+        }
+        if (added == 0) break;
+        final effPageSize = maxPageItems > 0 ? maxPageItems : rawList.length;
+        if (totalItems <= 0 || (page * effPageSize) >= totalItems) break;
+      } catch (_) {
+        break;
+      }
+    }
+    return out;
+  }
+
+  static List<int> _extractSeriesNumbers(dynamic rawSeries) {
+    final nums = <int>[];
+    if (rawSeries is List) {
+      for (final entry in rawSeries) {
+        final n = _parseDynamicInt(entry);
+        if (n > 0) nums.add(n);
+      }
+    }
+    return nums;
+  }
+
+  static int _extractTrailingNumber(String text) {
+    final match = RegExp(r'(\d+)\s*$').firstMatch(text.trim());
+    if (match == null) return 0;
+    return int.tryParse(match.group(1)!) ?? 0;
+  }
+
+  /// Resolves a Stalker VOD `cmd` (and optional `seriesNumber`) using a cached
+  /// or refreshed handshake, returning both the playable URL and auth headers.
+  static Future<({String url, Map<String, String> headers})?>
+      resolvePlaybackLink({
+    required String endpoint,
+    required String macAddress,
+    required String cmd,
+    String type = 'vod',
+    String seriesNumber = '',
+    String customHeader = '',
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    final cleanCmd = cmd.trim();
+    if (endpoint.trim().isEmpty ||
+        macAddress.trim().isEmpty ||
+        cleanCmd.isEmpty) {
+      return null;
+    }
+    for (int attempt = 0; attempt < 2; attempt++) {
+      final hs = await getOrRefreshHandshake(
+        rawUrl: endpoint,
+        macAddress: macAddress,
+        customHeader: customHeader,
+        forceRefresh: attempt > 0,
+      );
+      if (!hs.ok) continue;
+      final resolved = await createLink(
+        handshake: hs,
+        cmd: cleanCmd,
+        type: type,
+        seriesNumber: seriesNumber,
+        customHeader: customHeader,
+        timeout: timeout,
+      );
+      if (resolved != null && resolved.trim().isNotEmpty) {
+        final headers = buildHeaders(
+          mac: hs.normalizedMac,
+          token: hs.token,
+          customHeader: customHeader,
+          referer: buildReferer(hs.resolvedEndpoint),
+          cookies: hs.cookies,
+        );
+        return (url: resolved.trim(), headers: headers);
+      }
+    }
+    return null;
+  }
+
   /// Resolves a Stalker VOD `cmd` into a playable stream URL via
   /// `?type=vod&action=create_link&cmd=<cmd>&JsHttpRequest=1-xml`.
   static Future<String?> createLink({
     required StalkerHandshakeResult handshake,
     required String cmd,
     String type = 'vod',
+    String seriesNumber = '',
     String customHeader = '',
     Duration timeout = const Duration(seconds: 15),
   }) async {
@@ -1167,12 +1624,16 @@ class StalkerPortalClient {
       referer: buildReferer(handshake.resolvedEndpoint),
       cookies: cookieJar,
     );
-    final uri = buildActionUri(handshake.resolvedEndpoint, {
+    final params = <String, String>{
       'type': type,
       'action': 'create_link',
       'cmd': trimmedCmd,
       'JsHttpRequest': '1-xml',
-    });
+    };
+    if (seriesNumber.trim().isNotEmpty) {
+      params['series'] = seriesNumber.trim();
+    }
+    final uri = buildActionUri(handshake.resolvedEndpoint, params);
 
     final client = http.Client();
     try {
@@ -1299,9 +1760,48 @@ class StalkerPaginatedResult {
 
   bool get hasMore {
     if (items.isEmpty) return false;
-    if (maxPageItems > 0 && totalItems > 0) {
-      return (page * maxPageItems) < totalItems;
+    if (totalItems > 0) {
+      final effectivePageSize = maxPageItems > 0 ? maxPageItems : items.length;
+      return (page * effectivePageSize) < totalItems;
     }
     return false;
   }
+}
+
+/// Episode row fetched on demand for a unified Stalker `type=vod` series item.
+class StalkerVodEpisode {
+  final String id;
+  final int seasonNumber;
+  final int episodeNumber;
+  final String title;
+  final String cmd;
+  final String seriesNumber;
+  final String plot;
+  final String duration;
+  final String posterUrl;
+
+  const StalkerVodEpisode({
+    required this.id,
+    required this.seasonNumber,
+    required this.episodeNumber,
+    required this.title,
+    required this.cmd,
+    this.seriesNumber = '',
+    this.plot = '',
+    this.duration = '',
+    this.posterUrl = '',
+  });
+}
+
+/// Season grouping returned by [StalkerPortalClient.fetchVodEpisodes].
+class StalkerVodSeason {
+  final int seasonNumber;
+  final String title;
+  final List<StalkerVodEpisode> episodes;
+
+  const StalkerVodSeason({
+    required this.seasonNumber,
+    required this.title,
+    required this.episodes,
+  });
 }

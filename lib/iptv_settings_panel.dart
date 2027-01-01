@@ -1767,8 +1767,13 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
                                           ConnectionState.waiting
                                       ? '…'
                                       : '$dispLive'));
+                          final allUnifiedStalker =
+                              FloxIptvDatabase.areAllSourcesUnifiedStalker(
+                                  enabledSources);
                           return Text(
-                            '${catPart}Live TV: $liveLabel  •  Movies: $dispVod  •  Series: $dispSeries  •  Programs: $dispProg',
+                            allUnifiedStalker
+                                ? '${catPart}TV $liveLabel / VOD $dispVod'
+                                : '${catPart}Live TV: $liveLabel  •  Movies: $dispVod  •  Series: $dispSeries  •  Programs: $dispProg',
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: FloxTypography.bodyTitleSize,
@@ -2075,7 +2080,7 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
                       ),
                     ),
                     Text(
-                      'User: ${src.username.isNotEmpty ? src.username : 'N/A'}  •  Expiration date: ${src.expirationDate}  •  TV ${src.tvCount} / Movies ${src.movieCount} / Series ${src.seriesCount}',
+                      'User: ${src.username.isNotEmpty ? src.username : 'N/A'}  •  Expiration date: ${src.expirationDate}  •  ${FloxIptvDatabase.isUnifiedStalkerSource(src) ? 'TV ${src.tvCount} / VOD ${src.movieCount}' : 'TV ${src.tvCount} / Movies ${src.movieCount} / Series ${src.seriesCount}'}',
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.58),
                         fontSize: FloxTypography.subtitleSize,
@@ -2264,7 +2269,10 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
                     res.vodCount > 0 ||
                     res.seriesCount > 0) {
                   _showSnack(
-                    'Synced ${res.liveCount} Live • ${res.vodCount} Movies • ${res.seriesCount} Series',
+                    FloxIptvDatabase.areAllSourcesUnifiedStalker(
+                            FloxSettingsStore.iptvSources)
+                        ? 'Synced TV ${res.liveCount} / VOD ${res.vodCount}'
+                        : 'Synced ${res.liveCount} Live • ${res.vodCount} Movies • ${res.seriesCount} Series',
                   );
                 } else if (res.error != null && res.error!.isNotEmpty) {
                   _showSnack(

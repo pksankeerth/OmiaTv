@@ -6,6 +6,7 @@ import 'iptv_service.dart';
 import 'player_screen.dart';
 import 'services/hybrid_source_engine.dart';
 import 'services/parental_control_service.dart';
+import 'services/stalker_portal_client.dart';
 import 'services/watchlist_repository.dart';
 import 'tv_focus.dart';
 import 'vod_screen.dart' show FloxVodPosterCard, VodMetaBadge;
@@ -393,6 +394,21 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
     );
     List<String> playSubtitles = const [];
 
+    if (widget.item.isStalker) {
+      final resolved = await StalkerPortalClient.resolvePlaybackLink(
+        endpoint: widget.item.xtreamBaseUrl,
+        macAddress: widget.item.xtreamUsername,
+        cmd: widget.item.streamUrl,
+        type: 'vod',
+        customHeader: widget.item.customHeader,
+      );
+      if (resolved != null && resolved.url.isNotEmpty) {
+        playUrl = resolved.url;
+        playHeaders = {...playHeaders, ...resolved.headers};
+      }
+      if (!mounted) return;
+    }
+
     if (FloxHybridSourceEngine.isBestQualityAuto &&
         _hybridProbe?.bestAddonCandidate != null) {
       final best = _hybridProbe!.bestAddonCandidate!;
@@ -515,12 +531,38 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
         ),
     ];
 
+    var epPlayUrl = ep.streamUrl;
+    var epHeaders = FloxPlayerService.buildPlaybackHeaders(
+      customHeader: widget.item.customHeader,
+    );
+    if (widget.item.isStalker) {
+      final ref = StalkerPortalClient.decodeEpisodeRef(ep.streamUrl);
+      final resolved = await StalkerPortalClient.resolvePlaybackLink(
+        endpoint: widget.item.xtreamBaseUrl,
+        macAddress: widget.item.xtreamUsername,
+        cmd: ref.cmd,
+        type: widget.item.isStalkerVodSeries || widget.item.kind != 'series'
+            ? 'vod'
+            : 'series',
+        seriesNumber: ref.seriesNumber,
+        customHeader: widget.item.customHeader,
+      );
+      if (resolved != null && resolved.url.isNotEmpty) {
+        epPlayUrl = resolved.url;
+        epHeaders = {...epHeaders, ...resolved.headers};
+      } else if (ref.cmd.startsWith('http://') ||
+          ref.cmd.startsWith('https://')) {
+        epPlayUrl = ref.cmd;
+      }
+      if (!mounted) return;
+    }
+
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => FloxPlayerScreen(
           title: '${widget.item.name} - ${ep.formattedCode} - ${ep.title}',
           subtitle: season.title,
-          streamUrl: ep.streamUrl,
+          streamUrl: epPlayUrl,
           isLive: false,
           historyId: epHistoryId,
           historyKind: 'vod_series',
@@ -539,9 +581,7 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
           initialPosition: resumePos,
           episodeQueue: queue,
           initialQueueIndex: currentIdx < 0 ? 0 : currentIdx,
-          customHeaders: FloxPlayerService.buildPlaybackHeaders(
-            customHeader: widget.item.customHeader,
-          ),
+          customHeaders: epHeaders,
         ),
       ),
     );

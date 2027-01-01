@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.8',
+      title: 'Fix: Unified Stalker VOD Hub Without Forced Movies/Series Split',
+      changes: [
+        'Kept Stalker type=vod (get_categories + get_ordered_list) as the single source of truth when type=series returns empty/false/0, preserving full pagination (total_items / max_page_items / p=1..N) with duplicate-page protection',
+        'Displayed TV <count> / VOD <total> for unified Stalker portals instead of misleading Series 0 while preserving TV / Movies / Series for Xtream Codes portals',
+        'Unified Movies and Series inside VOD Hub language groups for Stalker portals without forcing a Movies vs Series split, and added on-demand season/episode fetching via type=vod&action=get_ordered_list&movie_id=<id> plus create_link playback resolution',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.7',
       title: 'Fix: Remove Unused _IptvInputField Parameter for Clean Analyze',
       changes: [
