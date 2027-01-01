@@ -290,10 +290,6 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   final FocusNode _rootFocus = FocusNode();
   final FocusNode _errorVlcFocusNode = FocusNode(debugLabel: 'ErrorVlcButton');
   final FocusNode _osdPlayFocusNode = FocusNode(debugLabel: 'OsdPlayButton');
-  final FocusNode _centerSeekBackFocusNode =
-      FocusNode(debugLabel: 'CenterSeekBackButton');
-  final FocusNode _centerSeekFwdFocusNode =
-      FocusNode(debugLabel: 'CenterSeekFwdButton');
   final FocusNode _osdSeekBarFocusNode = FocusNode(debugLabel: 'OsdSeekBar');
   final FocusNode _osdPrevFocusNode = FocusNode(debugLabel: 'OsdPrevButton');
   final FocusNode _osdNextFocusNode = FocusNode(debugLabel: 'OsdNextButton');
@@ -615,8 +611,6 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     _rootFocus.dispose();
     _errorVlcFocusNode.dispose();
     _osdPlayFocusNode.dispose();
-    _centerSeekBackFocusNode.dispose();
-    _centerSeekFwdFocusNode.dispose();
     _osdSeekBarFocusNode.dispose();
     _osdPrevFocusNode.dispose();
     _osdNextFocusNode.dispose();
@@ -3932,19 +3926,19 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                   return KeyEventResult.handled;
                 }
                 if (isTvSelectKey(key)) {
-                  if (_pendingSeekTarget != null && !_showOsd) {
+                  if (_pendingSeekTarget != null &&
+                      (!_showOsd || _rootFocus.hasPrimaryFocus)) {
                     _commitPendingSeek();
                     return KeyEventResult.handled;
                   }
-                  if (!_showOsd) {
+                  if (!_showOsd || _rootFocus.hasPrimaryFocus) {
                     _togglePlayPause();
-                    return KeyEventResult.handled;
-                  } else if (_rootFocus.hasPrimaryFocus) {
-                    _revealOsd(requestControlsFocus: true);
                     return KeyEventResult.handled;
                   }
                 }
-                if (!_isLiveMode && !_isLiveWatchdogTarget && !_showOsd) {
+                if (!_isLiveMode &&
+                    !_isLiveWatchdogTarget &&
+                    (!_showOsd || _rootFocus.hasPrimaryFocus)) {
                   if (key == LogicalKeyboardKey.arrowRight) {
                     _accumulateSeek(const Duration(seconds: 10));
                     return KeyEventResult.handled;
@@ -4267,47 +4261,55 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                       ),
                     ),
 
-                  // Buffering / Reconnecting indicator
-                  ValueListenableBuilder<bool>(
-                    valueListenable: _player.isBuffering,
-                    builder: (context, buffering, _) {
-                      return ValueListenableBuilder<String?>(
-                        valueListenable: _player.reconnectingStatus,
-                        builder: (context, reconnectMsg, __) {
-                          if (!buffering && reconnectMsg == null) {
-                            return const SizedBox.shrink();
-                          }
-                          return Center(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 18, vertical: 12),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.72),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const SizedBox(
-                                    width: 22,
-                                    height: 22,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2.5,
-                                      color: _accentCyan,
-                                    ),
+                  // Buffering / Reconnecting indicator (hidden while error modal is visible)
+                  ValueListenableBuilder<String?>(
+                    valueListenable: _player.errorMessage,
+                    builder: (context, err, _) {
+                      if (err != null && err.isNotEmpty) {
+                        return const SizedBox.shrink();
+                      }
+                      return ValueListenableBuilder<bool>(
+                        valueListenable: _player.isBuffering,
+                        builder: (context, buffering, _) {
+                          return ValueListenableBuilder<String?>(
+                            valueListenable: _player.reconnectingStatus,
+                            builder: (context, reconnectMsg, __) {
+                              if (!buffering && reconnectMsg == null) {
+                                return const SizedBox.shrink();
+                              }
+                              return Center(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 18, vertical: 12),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.72),
+                                    borderRadius: BorderRadius.circular(12),
                                   ),
-                                  if (reconnectMsg != null) ...[
-                                    const SizedBox(width: 12),
-                                    Text(
-                                      reconnectMsg,
-                                      style: const TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.w700),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const SizedBox(
+                                        width: 22,
+                                        height: 22,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2.5,
+                                          color: _accentCyan,
+                                        ),
+                                      ),
+                                      if (reconnectMsg != null) ...[
+                                        const SizedBox(width: 12),
+                                        Text(
+                                          reconnectMsg,
+                                          style: const TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w700),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
                           );
                         },
                       );
@@ -4557,60 +4559,68 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                       ),
                     ),
 
-                  // Non-crashing Error Retry Banner
+                  // Non-crashing Error Retry Banner (exclusive full-screen backdrop so nothing overlaps it)
                   ValueListenableBuilder<String?>(
                     valueListenable: _player.errorMessage,
                     builder: (context, err, _) {
-                      if (err == null) return const SizedBox.shrink();
-                      return FloxStreamInterruptedModal(
-                        errorMessage: err,
-                        isLive: _isLiveMode,
-                        vlcFocusNode: _errorVlcFocusNode,
-                        onTryNextChannel: (_isLiveMode &&
-                                (widget.channelQueue.length > 1 ||
-                                    widget.onChannelZap != null))
-                            ? () {
-                                _player.errorMessage.value = null;
-                                unawaited(_zapChannel(1));
+                      if (err == null || err.isEmpty) {
+                        return const SizedBox.shrink();
+                      }
+                      return SizedBox.expand(
+                        child: ColoredBox(
+                          color: Colors.black.withValues(alpha: 0.72),
+                          child: FloxStreamInterruptedModal(
+                            errorMessage: err,
+                            isLive: _isLiveMode,
+                            vlcFocusNode: _errorVlcFocusNode,
+                            onTryNextChannel: (_isLiveMode &&
+                                    (widget.channelQueue.length > 1 ||
+                                        widget.onChannelZap != null))
+                                ? () {
+                                    _player.errorMessage.value = null;
+                                    unawaited(_zapChannel(1));
+                                  }
+                                : null,
+                            onOpenInVlc: _openInVlc,
+                            onSwitchSource: _openSourcesPicker,
+                            onRetry: () {
+                              _triedContainerCompatRetry = false;
+                              _resetWatchdogForNewStream();
+                              _player.errorMessage.value = null;
+                              _player.isBuffering.value = true;
+                              if (kIsWeb) {
+                                unawaited(() async {
+                                  await _player.stop(ifOwnerId: _ownerId);
+                                  if (!mounted) return;
+                                  WidgetsBinding.instance
+                                      .addPostFrameCallback((_) {
+                                    if (!mounted) return;
+                                    unawaited(
+                                      _stopAndOpenStream(
+                                        rawUrl: _activeUrl,
+                                        ownerId: _ownerId,
+                                        isLive: _isLiveMode,
+                                        headers: _mergedHeaders,
+                                        customHeader: widget.customHeader,
+                                      ),
+                                    );
+                                  });
+                                }());
+                                return;
                               }
-                            : null,
-                        onOpenInVlc: _openInVlc,
-                        onSwitchSource: _openSourcesPicker,
-                        onRetry: () {
-                          _triedContainerCompatRetry = false;
-                          _resetWatchdogForNewStream();
-                          _player.errorMessage.value = null;
-                          _player.isBuffering.value = true;
-                          if (kIsWeb) {
-                            unawaited(() async {
-                              await _player.stop(ifOwnerId: _ownerId);
-                              if (!mounted) return;
-                              WidgetsBinding.instance.addPostFrameCallback((_) {
-                                if (!mounted) return;
-                                unawaited(
-                                  _stopAndOpenStream(
-                                    rawUrl: _activeUrl,
-                                    ownerId: _ownerId,
-                                    isLive: _isLiveMode,
-                                    headers: _mergedHeaders,
-                                    customHeader: widget.customHeader,
-                                  ),
-                                );
-                              });
-                            }());
-                            return;
-                          }
-                          unawaited(
-                            _stopAndOpenStream(
-                              rawUrl: _activeUrl,
-                              ownerId: _ownerId,
-                              isLive: _isLiveMode,
-                              headers: _mergedHeaders,
-                              customHeader: widget.customHeader,
-                            ),
-                          );
-                        },
-                        onClose: _exitPlayer,
+                              unawaited(
+                                _stopAndOpenStream(
+                                  rawUrl: _activeUrl,
+                                  ownerId: _ownerId,
+                                  isLive: _isLiveMode,
+                                  headers: _mergedHeaders,
+                                  customHeader: widget.customHeader,
+                                ),
+                              );
+                            },
+                            onClose: _exitPlayer,
+                          ),
+                        ),
                       );
                     },
                   ),
@@ -4916,7 +4926,17 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                     ),
 
                   // D-pad OSD Controls Overlay (hidden while in floating PiP window)
-                  if (_showOsd && !_inPipMode) _buildOsdOverlay(),
+                  ValueListenableBuilder<String?>(
+                    valueListenable: _player.errorMessage,
+                    builder: (_, err, __) {
+                      if (!_showOsd ||
+                          _inPipMode ||
+                          (err != null && err.isNotEmpty)) {
+                        return const SizedBox.shrink();
+                      }
+                      return _buildOsdOverlay();
+                    },
+                  ),
                 ],
               ),
             ),
@@ -4933,7 +4953,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
       FloxVideoAspectMode.zoom => 'Zoom',
     };
 
-    return Positioned.fill(
+    return SizedBox.expand(
       child: FocusTraversalGroup(
         policy: OrderedTraversalPolicy(),
         child: Column(
@@ -5089,156 +5109,8 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
             ),
           ),
 
-          // Center Overlay Controls: [ -10s ] [ Play / Pause ] [ +10s ]
-          Center(
-            child: FocusTraversalOrder(
-              order: const NumericFocusOrder(1),
-              child: ValueListenableBuilder<bool>(
-                valueListenable: _player.isPlaying,
-                builder: (context, playing, _) {
-                  final showVodSeek =
-                      !_isLiveMode && !_isLiveWatchdogTarget;
-                  void seekBackward() {
-                    _accumulateSeek(const Duration(seconds: -10));
-                  }
-
-                  void seekForward() {
-                    _accumulateSeek(const Duration(seconds: 10));
-                  }
-
-                  void togglePlay() {
-                    if (_pendingSeekTarget != null) {
-                      _commitPendingSeek();
-                    }
-                    if (playing) {
-                      _userPaused = true;
-                      _stopStallWatchdog();
-                      _sportsVerifyTimer?.cancel();
-                      _player.pause();
-                    } else {
-                      _userPaused = false;
-                      _startStallWatchdog();
-                      _scheduleSportsAutoLearn();
-                      _player.play();
-                    }
-                    _scheduleOsdHide();
-                    FloxNavShell.instance.pulseBottomHint();
-                  }
-
-                  KeyEventResult handleCenterKey(
-                    KeyEvent event, {
-                    FocusNode? leftTarget,
-                    FocusNode? rightTarget,
-                  }) {
-                    if (event is! KeyDownEvent &&
-                        event is! KeyRepeatEvent) {
-                      return KeyEventResult.ignored;
-                    }
-                    _scheduleOsdHide();
-                    FloxNavShell.instance.pulseBottomHint();
-                    if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                      if (_topLeftBackFocus.canRequestFocus) {
-                        _topLeftBackFocus.requestFocus();
-                      }
-                      return KeyEventResult.handled;
-                    }
-                    if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-                      final target = (_showSeekBar &&
-                              _player.duration.value > Duration.zero &&
-                              _osdSeekBarFocusNode.canRequestFocus)
-                          ? _osdSeekBarFocusNode
-                          : _firstUtilityFocusNode;
-                      if (target.canRequestFocus) {
-                        target.requestFocus();
-                      }
-                      return KeyEventResult.handled;
-                    }
-                    if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
-                        leftTarget != null &&
-                        leftTarget.canRequestFocus) {
-                      leftTarget.requestFocus();
-                      return KeyEventResult.handled;
-                    }
-                    if (event.logicalKey == LogicalKeyboardKey.arrowRight &&
-                        rightTarget != null &&
-                        rightTarget.canRequestFocus) {
-                      rightTarget.requestFocus();
-                      return KeyEventResult.handled;
-                    }
-                    return KeyEventResult.ignored;
-                  }
-
-                  return Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xCC0D131F),
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(
-                        color: kFloxHairlineBorder,
-                        width: 1.0,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.55),
-                          blurRadius: 24,
-                          offset: const Offset(0, 8),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (showVodSeek) ...[
-                          _OsdChipButton(
-                            focusNode: _centerSeekBackFocusNode,
-                            icon: Icons.replay_10,
-                            label: '-10s',
-                            onKeyEvent: (_, ev) => handleCenterKey(
-                              ev,
-                              rightTarget: _osdPlayFocusNode,
-                            ),
-                            onPressed: seekBackward,
-                          ),
-                          const SizedBox(width: 14),
-                        ],
-                        _OsdChipButton(
-                          focusNode: _osdPlayFocusNode,
-                          autofocus: true,
-                          icon: playing ? Icons.pause : Icons.play_arrow,
-                          label: playing ? 'Pause' : 'Play',
-                          highlight: true,
-                          onKeyEvent: (_, ev) => handleCenterKey(
-                            ev,
-                            leftTarget:
-                                showVodSeek ? _centerSeekBackFocusNode : null,
-                            rightTarget:
-                                showVodSeek ? _centerSeekFwdFocusNode : null,
-                          ),
-                          onPressed: togglePlay,
-                        ),
-                        if (showVodSeek) ...[
-                          const SizedBox(width: 14),
-                          _OsdChipButton(
-                            focusNode: _centerSeekFwdFocusNode,
-                            icon: Icons.forward_10,
-                            label: '+10s',
-                            onKeyEvent: (_, ev) => handleCenterKey(
-                              ev,
-                              leftTarget: _osdPlayFocusNode,
-                            ),
-                            onPressed: seekForward,
-                          ),
-                        ],
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
+          // Keep video center unobstructed (no floating -10s / Play / +10s popup box).
+          const Spacer(),
 
           // Bottom Control Bar (Curved-rectangle glass container)
           Center(
@@ -5941,25 +5813,54 @@ class FloxStreamInterruptedModal extends StatelessWidget {
   }) {
     final cleaned = sanitizeFloxDisplayText(raw).trim();
     final low = cleaned.toLowerCase();
-    if (low.contains('error_code_io_unspecified') ||
-        low.contains('source error') ||
-        low.contains('error_code_io_') ||
-        (isLive && low.contains('playback error'))) {
-      return 'This live stream is currently offline or unreachable.';
-    }
-    if (low.contains('error_code_parsing_container_unsupported') ||
+    final isCodecOrContainer =
+        low.contains('error_code_parsing_container_unsupported') ||
         low.contains('parsing_container_unsupported') ||
         low.contains('container_unsupported') ||
-        low.contains('container unsupported')) {
-      return 'This video container format (e.g. MKV / Dolby Vision) is unsupported by the built-in player. Use Open in External Player or Switch Source.';
-    }
-    if (!isWeb) {
-      if (low.contains('browser playback blocked') || low.contains('cors policy')) {
-        return 'Native stream playback error: unsupported codec, expired link, or server timeout. Try Open in External Player or Switch Source.';
+        low.contains('container unsupported') ||
+        low.contains('decoder') ||
+        low.contains('codec') ||
+        low.contains('unsupported format') ||
+        low.contains('mediacodec') ||
+        low.contains('dolby vision') ||
+        low.contains('mkv');
+    final isIoOrTimeout =
+        low.contains('error_code_io_unspecified') ||
+        low.contains('error_code_io_') ||
+        low.contains('source error') ||
+        low.contains('timeout') ||
+        low.contains('timed out') ||
+        low.contains('unreachable') ||
+        low.contains('expired') ||
+        low.contains('403') ||
+        low.contains('404') ||
+        low.contains('410') ||
+        low.contains('failed to load');
+
+    if (isLive) {
+      if (isIoOrTimeout || low.contains('playback error')) {
+        return 'This live stream is currently offline or unreachable.';
+      }
+      if (isCodecOrContainer) {
+        return 'This live channel uses a codec or container unsupported by the built-in player. Try another channel or Open in External Player.';
+      }
+    } else {
+      if (isCodecOrContainer) {
+        return 'This video or audio codec/container is unsupported by the built-in player. Try Switch Source or Open in External Player.';
+      }
+      if (isIoOrTimeout) {
+        return 'The stream URL failed to load or timed out (the link may have expired or the server is unreachable). Try Retry Stream or Switch Source.';
+      }
+      if (!isWeb &&
+          (low.contains('browser playback blocked') ||
+              low.contains('cors policy'))) {
+        return 'Stream playback failed: expired link, server timeout, or unsupported codec. Try Retry Stream, Switch Source, or Open in External Player.';
       }
     }
     return cleaned.isEmpty
-        ? 'Stream playback error. Try Open in External Player or Switch Source.'
+        ? (isLive
+            ? 'This live stream is currently offline or unreachable.'
+            : 'Stream playback error. Try Retry Stream, Switch Source, or Open in External Player.')
         : cleaned;
   }
 
@@ -6026,20 +5927,20 @@ class FloxStreamInterruptedModal extends StatelessWidget {
                         _OsdChipButton(
                           focusNode: vlcFocusNode,
                           autofocus: true,
-                          icon: Icons.open_in_new_rounded,
-                          label: 'Open in External Player',
-                          highlight: true,
-                          onPressed: onOpenInVlc,
-                        ),
-                        _OsdChipButton(
                           icon: Icons.refresh_rounded,
                           label: 'Retry Stream',
+                          highlight: true,
                           onPressed: onRetry,
                         ),
                         _OsdChipButton(
                           icon: Icons.swap_horiz_rounded,
                           label: 'Switch Source',
                           onPressed: onSwitchSource,
+                        ),
+                        _OsdChipButton(
+                          icon: Icons.open_in_new_rounded,
+                          label: 'Open in External Player',
+                          onPressed: onOpenInVlc,
                         ),
                         _OsdChipButton(
                           icon: Icons.close_rounded,
