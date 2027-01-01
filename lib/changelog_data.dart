@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.12',
+      title: 'Fix: Home Hero Banner Trailer Scaling & Fire TV Green Surface Prevention',
+      changes: [
+        'Rendered Home hero banner trailer previews into TextureView with ClipRRect, dark black backing, and BoxFit.cover scaling so Fire TV trailers fill the banner cleanly',
+        'Kept the hero backdrop visible until the trailer is initialized, playing, and past its first rendered frame so uninitialized YUV green frames never show through',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.11',
       title: 'Fix: Stalker MAG250 Headers, Auto-Refresh on 403 & VOD Hub Cache Fallback',
       changes: [

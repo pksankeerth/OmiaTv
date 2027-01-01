@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.11",
-  "build_number": "260",
-  "buildNumber": 260,
+  "version": "1.9.12",
+  "build_number": "261",
+  "buildNumber": 261,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.11+260/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.12+261/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.11+260: Stalker MAG250 headers (timezone=GMT), auto-refresh handshake token on 403/401/HTML, and VOD Hub cache fallback."
+  "notes": "v1.9.12+261: Prevent green video surface and scale Home hero banner trailer preview to BoxFit.cover on Fire TV."
 }

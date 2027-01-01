@@ -337,6 +337,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   String? _sharedTrailerTargetKey;
   bool _sharedTrailerMuted = true;
   bool _sharedTrailerReady = false;
+  bool _sharedTrailerFirstFrameRendered = false;
   final ValueNotifier<_InlineTrailerViewState> _inlineTrailerNotifier =
       ValueNotifier<_InlineTrailerViewState>(_InlineTrailerViewState.empty);
   List<_HomeLiveChannelItem> _homeLiveChannels = [];
@@ -535,10 +536,19 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
       _stopSharedInlineTrailer();
       return;
     }
-    final isReady = val.isInitialized &&
+    if (val.isInitialized &&
+        val.isPlaying &&
+        val.position >= const Duration(milliseconds: 120) &&
         val.size.width > 0 &&
-        val.size.height > 0 &&
-        (val.isPlaying || val.position > Duration.zero);
+        val.size.height > 0) {
+      _sharedTrailerFirstFrameRendered = true;
+    }
+    final isReady = val.isInitialized &&
+        !val.hasError &&
+        val.isPlaying &&
+        _sharedTrailerFirstFrameRendered &&
+        val.size.width > 0 &&
+        val.size.height > 0;
     if (isReady != _sharedTrailerReady) {
       _sharedTrailerReady = isReady;
       if (isReady &&
@@ -567,6 +577,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     _sharedTrailerController = null;
     _sharedTrailerTargetKey = null;
     _sharedTrailerReady = false;
+    _sharedTrailerFirstFrameRendered = false;
     _heroTrailerStartedAt = null;
     if (old != null) {
       old.removeListener(_onSharedTrailerValueChanged);
@@ -657,6 +668,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
         }
         vc = VideoPlayerController.networkUrl(
           uri,
+          viewType: VideoViewType.textureView,
           httpHeaders: const {
             'User-Agent':
                 'Mozilla/5.0 (Linux; Android 11; AFTMM) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
@@ -679,6 +691,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
         }
         _sharedTrailerController = vc;
         _sharedTrailerReady = false;
+        _sharedTrailerFirstFrameRendered = false;
         vc.addListener(_onSharedTrailerValueChanged);
         await vc.play();
         if (token != _trailerRequestToken || !_canPlayInlineTrailerNow()) {
@@ -4702,6 +4715,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                         duration: kFloxFocusDuration,
                         curve: Curves.easeOut,
                         decoration: BoxDecoration(
+                          color: Colors.black,
                           borderRadius: BorderRadius.circular(22),
                           border: Border.all(
                             color: _heroBannerFocused
@@ -4781,38 +4795,61 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                                   final isThisHero = trailerState.targetKey ==
                                       'hero:${currentHero.id}';
                                   final vc = trailerState.controller;
-                                  final show = isThisHero &&
+                                  final canAttach = isThisHero &&
                                       vc != null &&
-                                      trailerState.ready &&
-                                      vc.value.isInitialized &&
-                                      !vc.value.hasError &&
-                                      vc.value.size.width > 0 &&
-                                      vc.value.size.height > 0;
+                                      trailerState.ready;
+                                  if (!canAttach) {
+                                    return const SizedBox.shrink();
+                                  }
                                   return IgnorePointer(
-                                    child: AnimatedSwitcher(
-                                      duration:
-                                          const Duration(milliseconds: 350),
-                                      switchInCurve: Curves.easeOut,
-                                      switchOutCurve: Curves.easeIn,
-                                      child: show
-                                          ? SizedBox.expand(
-                                              key: ValueKey<String>(
-                                                'hero_vid_${currentHero.id}',
-                                              ),
-                                              child: FittedBox(
-                                                fit: BoxFit.cover,
-                                                clipBehavior: Clip.hardEdge,
-                                                child: SizedBox(
-                                                  width: vc.value.size.width,
-                                                  height: vc.value.size.height,
-                                                  child: VideoPlayer(vc),
+                                    child: ValueListenableBuilder<
+                                        VideoPlayerValue>(
+                                      valueListenable: vc,
+                                      builder: (_, val, _) {
+                                        final videoWidth = val.size.width;
+                                        final videoHeight = val.size.height;
+                                        final show = val.isInitialized &&
+                                            !val.hasError &&
+                                            val.isPlaying &&
+                                            videoWidth > 0 &&
+                                            videoHeight > 0;
+                                        return AnimatedSwitcher(
+                                          duration: const Duration(
+                                            milliseconds: 350,
+                                          ),
+                                          switchInCurve: Curves.easeOut,
+                                          switchOutCurve: Curves.easeIn,
+                                          child: show
+                                              ? ClipRRect(
+                                                  key: ValueKey<String>(
+                                                    'hero_vid_${currentHero.id}',
+                                                  ),
+                                                  borderRadius:
+                                                      BorderRadius.circular(21),
+                                                  child: ColoredBox(
+                                                    color: Colors.black,
+                                                    child: SizedBox.expand(
+                                                      child: FittedBox(
+                                                        fit: BoxFit.cover,
+                                                        clipBehavior:
+                                                            Clip.hardEdge,
+                                                        child: SizedBox(
+                                                          width: videoWidth,
+                                                          height: videoHeight,
+                                                          child:
+                                                              VideoPlayer(vc),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                )
+                                              : const SizedBox.shrink(
+                                                  key: ValueKey<String>(
+                                                    'hero_vid_empty',
+                                                  ),
                                                 ),
-                                              ),
-                                            )
-                                          : const SizedBox.shrink(
-                                              key: ValueKey<String>(
-                                                  'hero_vid_empty'),
-                                            ),
+                                        );
+                                      },
                                     ),
                                   );
                                 },
