@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show ValueNotifier, VoidCallback, compute, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show ValueNotifier, VoidCallback, compute, debugPrint, kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'flox_platform_io.dart' as flox_io;
 import 'flox_qr_import.dart';
 import 'profile_storage.dart';
 import 'services/parental_control_service.dart';
+import 'services/stalker_portal_client.dart';
 import 'settings_screen.dart';
 import 'settings_theme_store.dart';
 import 'widgets/flox_poster_artwork.dart';
@@ -4628,6 +4630,38 @@ class FloxIptvIngestionService {
     for (final src in sources) {
       final sw = Stopwatch()..start();
       try {
+        if (src.loginType == IptvSourceLoginType.stalkerLogin) {
+          final hs = await StalkerPortalClient.connectAndHandshake(
+            rawUrl: src.serverOrUrl,
+            macAddress: src.macAddress,
+            customHeader: src.customHeader,
+            timeoutPerEndpoint: const Duration(seconds: 10),
+          );
+          sw.stop();
+          final latency = hs.latencyMs > 0 ? hs.latencyMs : sw.elapsedMilliseconds;
+          src.lastLatencyMs = latency;
+          final serverHost =
+              Uri.tryParse(hs.ok ? hs.resolvedEndpoint : src.serverOrUrl.trim())
+                      ?.host ??
+                  src.serverOrUrl.trim();
+          final authLabel = hs.ok
+              ? 'Active'
+              : (hs.returnedHtml
+                  ? 'Blocked (HTML)'
+                  : (hs.macRejected ? 'HTTP 403' : 'Failed'));
+          final statusMsg = hs.ok ? 'Online' : hs.errorMessage;
+          src.serverStatus = hs.ok ? 'Online' : 'Error: $statusMsg';
+          results.add((
+            name: src.name,
+            server: serverHost.isEmpty ? src.name : serverHost,
+            auth: authLabel,
+            latencyMs: latency,
+            connections: '—',
+            ok: hs.ok,
+            status: statusMsg,
+          ));
+          continue;
+        }
         final sanitized = sanitizeXtreamInputs(
           serverUrl: src.serverOrUrl,
           username: src.username,
@@ -4658,6 +4692,16 @@ class FloxIptvIngestionService {
         );
         sw.stop();
         src.lastLatencyMs = sw.elapsedMilliseconds;
+
+        if (res.statusCode == 403) {
+          final body = utf8.decode(res.bodyBytes, allowMalformed: true);
+          final snippet = body.length > 200 ? body.substring(0, 200) : body;
+          final singleLine = snippet.replaceAll(RegExp(r'\s+'), ' ').trim();
+          debugPrint(
+            '[FloxIptvIngestionService] diagnostics HTTP ${res.statusCode} '
+            '($serverHost) body[0..200]: $singleLine',
+          );
+        }
 
         String authLabel = res.statusCode >= 200 && res.statusCode < 300
             ? 'OK'

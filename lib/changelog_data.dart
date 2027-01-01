@@ -13,6 +13,16 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.2',
+      title: 'Fix: Stalker MAG Headers, Cookie Persistence & HTTP 403 Diagnostics',
+      changes: [
+        'Added canonical MAG STB Referer (<base>/c/) and Accept: */* headers alongside User-Agent and X-User-Agent: Model: MAG250; Link: WiFi in StalkerPortalClient',
+        'Parsed and persisted Set-Cookie headers across Stalker handshake, redirect hops, profile check, Live TV, VOD/Series, and create_link requests',
+        'Logged HTTP 403 status code and first 200 characters of the response body in StalkerPortalClient and IPTV Connection Diagnostics to distinguish WAF/HTML challenge pages from invalid portal paths',
+        'Routed Stalker sources through StalkerPortalClient.connectAndHandshake in IPTV Connection Diagnostics',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.1',
       title: 'Fix: Web TTS Conditional Import & Analyzer Errors',
       changes: [

@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.1",
-  "build_number": "250",
-  "buildNumber": 250,
+  "version": "1.9.2",
+  "build_number": "251",
+  "buildNumber": 251,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.1+250/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.2+251/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.1+250: Guarded flutter_tts for Web via conditional import and fixed analyzer/compile errors."
+  "notes": "v1.9.2+251: Added standard Stalker MAG headers (Accept: */*, Referer), handshake Set-Cookie persistence, and HTTP 403 body snippet logging."
 }

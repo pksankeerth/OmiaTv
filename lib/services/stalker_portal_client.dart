@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
 import '../iptv_service.dart'
     show computeSportsClassification, isDummySeparatorChannelName;
@@ -16,6 +17,7 @@ class StalkerHandshakeResult {
   final bool macRejected;
   final bool timedOut;
   final Map<String, dynamic>? profile;
+  final Map<String, String> cookies;
 
   const StalkerHandshakeResult({
     required this.ok,
@@ -28,6 +30,7 @@ class StalkerHandshakeResult {
     this.macRejected = false,
     this.timedOut = false,
     this.profile,
+    this.cookies = const {},
   });
 
   factory StalkerHandshakeResult.failure(
@@ -64,6 +67,8 @@ class StalkerPortalClient {
   static const String stbXUserAgent = 'Model: MAG250; Link: WiFi';
 
   static const int _maxRedirects = 5;
+  static final RegExp _setCookieSplitRegex =
+      RegExp(r",(?=\s*[A-Za-z0-9!#$%&'*+.^_`|~-]+=)");
 
   /// Normalizes a user-entered MAC address to uppercase colon-separated form.
   static String normalizeMac(String raw) {
@@ -71,22 +76,95 @@ class StalkerPortalClient {
     return trimmed;
   }
 
+  /// Parses `Set-Cookie` headers from [res] into [jar] without splitting on
+  /// commas inside `Expires=...` attributes.
+  static void _mergeSetCookies(
+    http.BaseResponse res,
+    Map<String, String> jar,
+  ) {
+    String? rawHeader;
+    for (final entry in res.headers.entries) {
+      if (entry.key.toLowerCase() == 'set-cookie') {
+        rawHeader = entry.value;
+        break;
+      }
+    }
+    if (rawHeader == null || rawHeader.trim().isEmpty) return;
+    for (final part in rawHeader.split(_setCookieSplitRegex)) {
+      final firstSegment = part.split(';').first.trim();
+      final eqIdx = firstSegment.indexOf('=');
+      if (eqIdx <= 0) continue;
+      final name = firstSegment.substring(0, eqIdx).trim();
+      final value = firstSegment.substring(eqIdx + 1).trim();
+      if (name.isNotEmpty && value.isNotEmpty) {
+        jar[name] = value;
+      }
+    }
+  }
+
+  /// Builds the `Cookie` header combining default Stalker STB cookies with any
+  /// persisted session/WAF cookies returned during `handshake` or redirects.
+  static String _buildCookieHeader({
+    required String normalizedMac,
+    Map<String, String> cookies = const {},
+  }) {
+    final encodedMac = Uri.encodeComponent(normalizedMac);
+    final merged = <String, String>{
+      'mac': encodedMac,
+      'stb_lang': 'en',
+      'timezone': 'UTC',
+    };
+    for (final entry in cookies.entries) {
+      final key = entry.key.trim();
+      final val = entry.value.trim();
+      if (key.isNotEmpty && val.isNotEmpty) {
+        merged[key] = val;
+      }
+    }
+    return merged.entries.map((e) => '${e.key}=${e.value}').join('; ');
+  }
+
+  /// Logs the HTTP 403 status code and first 200 characters of the response
+  /// body so diagnostics can distinguish a WAF/HTML challenge from a bad path.
+  static void _logForbiddenResponse(
+    String stage,
+    Uri uri,
+    http.Response res,
+  ) {
+    if (res.statusCode != 403) return;
+    final body = utf8.decode(res.bodyBytes, allowMalformed: true);
+    final snippet = body.length > 200 ? body.substring(0, 200) : body;
+    final singleLine = snippet.replaceAll(RegExp(r'\s+'), ' ').trim();
+    debugPrint(
+      '[StalkerPortalClient] $stage HTTP ${res.statusCode} '
+      '(${uri.host}${uri.path}) body[0..200]: $singleLine',
+    );
+  }
+
   /// Builds required Stalker STB headers including URL-encoded uppercase MAC
-  /// cookie and optional `Authorization: Bearer <token>`.
+  /// cookie, persisted session cookies, `Referer`, and optional `Bearer` token.
   static Map<String, String> buildHeaders({
     required String mac,
     String token = '',
     String customHeader = '',
+    String referer = '',
+    Map<String, String> cookies = const {},
   }) {
     final normMac = normalizeMac(mac);
-    final encodedMac = Uri.encodeComponent(normMac);
     final headers = <String, String>{
       'User-Agent': stbUserAgent,
       'X-User-Agent': stbXUserAgent,
-      'Cookie': 'mac=$encodedMac; stb_lang=en; timezone=UTC',
-      'Accept': 'application/json, text/javascript, */*; q=0.01',
+      'Cookie': _buildCookieHeader(
+        normalizedMac: normMac,
+        cookies: cookies,
+      ),
+      'Accept': '*/*',
       'Connection': 'keep-alive',
     };
+    final cleanReferer = referer.trim();
+    if (cleanReferer.isNotEmpty) {
+      headers['Referer'] = cleanReferer;
+    }
     final cleanToken = token.trim();
     if (cleanToken.isNotEmpty) {
       headers['Authorization'] = 'Bearer $cleanToken';
@@ -134,22 +212,15 @@ class StalkerPortalClient {
     return lines.join('\n');
   }
 
-  /// Strips trailing slashes and any `/c` or `/c/` suffix, then produces the
-  /// ordered, deduplicated list of candidate PHP endpoints to probe:
-  /// 1) `<entered_url>` (if it already ends with `.php`)
-  /// 2) `<base>/portal.php`
-  /// 3) `<base>/server/load.php`
-  /// 4) `<base>/stalker_portal/server/load.php`
-  /// 5) `<host>/portal.php`
-  /// 6) `<host>/stalker_portal/server/load.php`
-  static List<String> buildCandidateEndpoints(String rawUrl) {
+  static ({String host, String basePath, String cleanPath, bool isPhpPath})?
+      _parsePortalBase(String rawUrl) {
     var input = rawUrl.trim();
-    if (input.isEmpty) return const [];
+    if (input.isEmpty) return null;
     if (!input.contains('://')) {
       input = 'http://$input';
     }
     final parsed = Uri.tryParse(input);
-    if (parsed == null || parsed.host.isEmpty) return const [];
+    if (parsed == null || parsed.host.isEmpty) return null;
 
     final host = '${parsed.scheme}://${parsed.authority}';
     var cleanPath = parsed.path;
@@ -178,7 +249,35 @@ class StalkerPortalClient {
       basePath = basePath.substring(0, basePath.length - 1);
     }
 
-    final base = '$host$basePath';
+    return (
+      host: host,
+      basePath: basePath,
+      cleanPath: cleanPath,
+      isPhpPath: isPhpPath,
+    );
+  }
+
+  /// Builds the canonical MAG STB `Referer` header (`<base>/c/`) for [rawUrl].
+  static String buildReferer(String rawUrl) {
+    final info = _parsePortalBase(rawUrl);
+    if (info == null) return '';
+    return '${info.host}${info.basePath}/c/';
+  }
+
+  /// Strips trailing slashes and any `/c` or `/c/` suffix, then produces the
+  /// ordered, deduplicated list of candidate PHP endpoints to probe:
+  /// 1) `<entered_url>` (if it already ends with `.php`)
+  /// 2) `<base>/portal.php`
+  /// 3) `<base>/server/load.php`
+  /// 4) `<base>/stalker_portal/server/load.php`
+  /// 5) `<host>/portal.php`
+  /// 6) `<host>/stalker_portal/server/load.php`
+  static List<String> buildCandidateEndpoints(String rawUrl) {
+    final info = _parsePortalBase(rawUrl);
+    if (info == null) return const [];
+
+    final host = info.host;
+    final base = '$host${info.basePath}';
     final candidates = <String>[];
     final seen = <String>{};
 
@@ -189,8 +288,8 @@ class StalkerPortalClient {
       }
     }
 
-    if (isPhpPath) {
-      addCandidate('$host$cleanPath');
+    if (info.isPhpPath) {
+      addCandidate('$host${info.cleanPath}');
     }
     addCandidate('$base/portal.php');
     addCandidate('$base/server/load.php');
@@ -259,6 +358,8 @@ class StalkerPortalClient {
   static Future<http.Response> _getWithRedirects(
     Uri initialUri, {
     required Map<String, String> headers,
+    String normalizedMac = '',
+    Map<String, String>? cookieJar,
     Duration timeout = const Duration(seconds: 10),
     http.Client? client,
   }) async {
@@ -266,12 +367,24 @@ class StalkerPortalClient {
     final httpClient = client ?? http.Client();
     try {
       var currentUri = initialUri;
+      final currentHeaders = Map<String, String>.from(headers);
       for (int hop = 0; hop <= _maxRedirects; hop++) {
+        if (cookieJar != null &&
+            cookieJar.isNotEmpty &&
+            normalizedMac.isNotEmpty) {
+          currentHeaders['Cookie'] = _buildCookieHeader(
+            normalizedMac: normalizedMac,
+            cookies: cookieJar,
+          );
+        }
         final req = http.Request('GET', currentUri)
           ..followRedirects = false
-          ..headers.addAll(headers);
+          ..headers.addAll(currentHeaders);
         final streamed = await httpClient.send(req).timeout(timeout);
         final res = await http.Response.fromStream(streamed).timeout(timeout);
+        if (cookieJar != null) {
+          _mergeSetCookies(res, cookieJar);
+        }
         final code = res.statusCode;
         final isRedirect = code == 301 ||
             code == 302 ||
@@ -350,12 +463,9 @@ class StalkerPortalClient {
     }
 
     final sw = Stopwatch()..start();
-    final baseHeaders = buildHeaders(
-      mac: normMac,
-      customHeader: customHeader,
-    );
 
     bool sawHtml = false;
+    bool sawForbiddenHtml = false;
     bool sawUnauthorized = false;
     bool sawTimeout = false;
     bool sawEmpty = false;
@@ -365,6 +475,14 @@ class StalkerPortalClient {
     final client = http.Client();
     try {
       for (final endpoint in candidates) {
+        final cookieJar = <String, String>{};
+        final referer = buildReferer(endpoint);
+        final baseHeaders = buildHeaders(
+          mac: normMac,
+          customHeader: customHeader,
+          referer: referer,
+          cookies: cookieJar,
+        );
         final handshakeUri = buildActionUri(endpoint, const {
           'type': 'stb',
           'action': 'handshake',
@@ -377,6 +495,8 @@ class StalkerPortalClient {
           res = await _getWithRedirects(
             handshakeUri,
             headers: baseHeaders,
+            normalizedMac: normMac,
+            cookieJar: cookieJar,
             timeout: timeoutPerEndpoint,
             client: client,
           );
@@ -389,6 +509,10 @@ class StalkerPortalClient {
         }
 
         if (res.statusCode == 401 || res.statusCode == 403) {
+          _logForbiddenResponse('handshake', handshakeUri, res);
+          if (res.statusCode == 403 && isHtmlResponse(res)) {
+            sawForbiddenHtml = true;
+          }
           sawUnauthorized = true;
           lastStatusCode = res.statusCode;
           continue;
@@ -418,6 +542,8 @@ class StalkerPortalClient {
           mac: normMac,
           token: token,
           customHeader: customHeader,
+          referer: referer,
+          cookies: cookieJar,
         );
 
         Map<String, dynamic>? profileData;
@@ -433,11 +559,21 @@ class StalkerPortalClient {
           final profRes = await _getWithRedirects(
             profileUri,
             headers: authedHeaders,
+            normalizedMac: normMac,
+            cookieJar: cookieJar,
             timeout: timeoutPerEndpoint,
             client: client,
           );
           if (profRes.statusCode == 401 || profRes.statusCode == 403) {
+            _logForbiddenResponse('get_profile', profileUri, profRes);
             sw.stop();
+            if (profRes.statusCode == 403 && isHtmlResponse(profRes)) {
+              return StalkerHandshakeResult.failure(
+                'HTTP 403 (provider returned HTML/challenge page)',
+                returnedHtml: true,
+                latencyMs: sw.elapsedMilliseconds,
+              );
+            }
             return StalkerHandshakeResult.failure(
               'MAC rejected / unauthorized (HTTP ${profRes.statusCode})',
               macRejected: true,
@@ -469,6 +605,7 @@ class StalkerPortalClient {
           normalizedMac: normMac,
           latencyMs: sw.elapsedMilliseconds,
           profile: profileData,
+          cookies: Map<String, String>.unmodifiable(cookieJar),
         );
       }
     } finally {
@@ -476,6 +613,13 @@ class StalkerPortalClient {
     }
 
     sw.stop();
+    if (sawForbiddenHtml) {
+      return StalkerHandshakeResult.failure(
+        'HTTP 403 (provider returned HTML/challenge page)',
+        returnedHtml: true,
+        latencyMs: sw.elapsedMilliseconds,
+      );
+    }
     if (sawUnauthorized) {
       return StalkerHandshakeResult.failure(
         'MAC rejected / unauthorized (HTTP ${lastStatusCode > 0 ? lastStatusCode : 403})',
@@ -549,10 +693,13 @@ class StalkerPortalClient {
       );
     }
 
+    final cookieJar = Map<String, String>.from(handshake.cookies);
     final headers = buildHeaders(
       mac: handshake.normalizedMac,
       token: handshake.token,
       customHeader: customHeader,
+      referer: buildReferer(handshake.resolvedEndpoint),
+      cookies: cookieJar,
     );
     final playbackHeader = buildPlaybackHeaderString(
       mac: handshake.normalizedMac,
@@ -572,9 +719,12 @@ class StalkerPortalClient {
         final gRes = await _getWithRedirects(
           genreUri,
           headers: headers,
+          normalizedMac: handshake.normalizedMac,
+          cookieJar: cookieJar,
           timeout: const Duration(seconds: 12),
           client: client,
         );
+        _logForbiddenResponse('get_genres', genreUri, gRes);
         final gJson = tryParseStalkerJson(gRes);
         final rawGenres = gJson?['js'];
         if (rawGenres is List) {
@@ -600,10 +750,19 @@ class StalkerPortalClient {
       final res = await _getWithRedirects(
         allUri,
         headers: headers,
+        normalizedMac: handshake.normalizedMac,
+        cookieJar: cookieJar,
         timeout: timeout,
         client: client,
       );
       if (res.statusCode == 401 || res.statusCode == 403) {
+        _logForbiddenResponse('get_all_channels', allUri, res);
+        if (res.statusCode == 403 && isHtmlResponse(res)) {
+          return (
+            rows: const <Map<String, Object?>>[],
+            error: 'HTTP 403 (provider returned HTML/challenge page)',
+          );
+        }
         return (
           rows: const <Map<String, Object?>>[],
           error: 'MAC rejected / unauthorized (HTTP ${res.statusCode})',
@@ -737,10 +896,13 @@ class StalkerPortalClient {
     if (!handshake.ok || handshake.resolvedEndpoint.isEmpty) {
       return const [];
     }
+    final cookieJar = Map<String, String>.from(handshake.cookies);
     final headers = buildHeaders(
       mac: handshake.normalizedMac,
       token: handshake.token,
       customHeader: customHeader,
+      referer: buildReferer(handshake.resolvedEndpoint),
+      cookies: cookieJar,
     );
     final uri = buildActionUri(handshake.resolvedEndpoint, {
       'type': type,
@@ -753,9 +915,12 @@ class StalkerPortalClient {
       final res = await _getWithRedirects(
         uri,
         headers: headers,
+        normalizedMac: handshake.normalizedMac,
+        cookieJar: cookieJar,
         timeout: timeout,
         client: client,
       );
+      _logForbiddenResponse('get_categories($type)', uri, res);
       if (res.statusCode < 200 || res.statusCode >= 300) return const [];
       final json = tryParseStalkerJson(res);
       final js = json?['js'];
@@ -843,10 +1008,13 @@ class StalkerPortalClient {
       );
     }
 
+    final cookieJar = Map<String, String>.from(handshake.cookies);
     final headers = buildHeaders(
       mac: handshake.normalizedMac,
       token: handshake.token,
       customHeader: customHeader,
+      referer: buildReferer(handshake.resolvedEndpoint),
+      cookies: cookieJar,
     );
     final uri = buildActionUri(handshake.resolvedEndpoint, {
       'type': type,
@@ -869,6 +1037,8 @@ class StalkerPortalClient {
         res = await _getWithRedirects(
           uri,
           headers: headers,
+          normalizedMac: handshake.normalizedMac,
+          cookieJar: cookieJar,
           timeout: timeout,
           client: client,
         );
@@ -877,6 +1047,9 @@ class StalkerPortalClient {
           continue;
         }
         break;
+      }
+      if (res != null) {
+        _logForbiddenResponse('get_ordered_list($type)', uri, res);
       }
       if (res == null || res.statusCode < 200 || res.statusCode >= 300) {
         return StalkerPaginatedResult(
@@ -986,10 +1159,13 @@ class StalkerPortalClient {
       return null;
     }
 
+    final cookieJar = Map<String, String>.from(handshake.cookies);
     final headers = buildHeaders(
       mac: handshake.normalizedMac,
       token: handshake.token,
       customHeader: customHeader,
+      referer: buildReferer(handshake.resolvedEndpoint),
+      cookies: cookieJar,
     );
     final uri = buildActionUri(handshake.resolvedEndpoint, {
       'type': type,
@@ -1003,9 +1179,12 @@ class StalkerPortalClient {
       final res = await _getWithRedirects(
         uri,
         headers: headers,
+        normalizedMac: handshake.normalizedMac,
+        cookieJar: cookieJar,
         timeout: timeout,
         client: client,
       );
+      _logForbiddenResponse('create_link($type)', uri, res);
       if (res.statusCode < 200 || res.statusCode >= 300) return null;
       final json = tryParseStalkerJson(res);
       final js = json?['js'];
