@@ -403,15 +403,16 @@ class StalkerPortalClient {
       addCandidate('$host${info.cleanPath}');
     }
     addCandidate('$base/portal.php');
-    addCandidate('$base/server/load.php');
     addCandidate('$base/stalker_portal/server/load.php');
+    addCandidate('$base/server/load.php');
     addCandidate('$host/portal.php');
     addCandidate('$host/stalker_portal/server/load.php');
 
     return candidates;
   }
 
-  /// Appends query parameters cleanly onto a resolved PHP endpoint URL.
+  /// Appends query parameters cleanly onto a resolved PHP endpoint URL,
+  /// preserving explicit `key=` for empty values (e.g. `&token=`).
   static Uri buildActionUri(
     String endpoint,
     Map<String, String> queryParams,
@@ -421,7 +422,13 @@ class StalkerPortalClient {
       ...base.queryParameters,
       ...queryParams,
     };
-    return base.replace(queryParameters: merged);
+    final query = merged.entries
+        .map(
+          (e) =>
+              '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}',
+        )
+        .join('&');
+    return base.replace(query: query);
   }
 
   /// Returns `true` when [res] appears to be an HTML document rather than API JSON.

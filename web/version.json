@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.15",
-  "build_number": "264",
-  "buildNumber": 264,
+  "version": "1.9.16",
+  "build_number": "265",
+  "buildNumber": 265,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.15+264/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.16+265/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.15+264: Add 403 diagnostic logging, on-screen VOD Hub snippet, and visible WebView verification prompt."
+  "notes": "v1.9.16+265: Fix Stalker handshake &token= query format and prioritize /stalker_portal/server/load.php fallback on 403."
 }

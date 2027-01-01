@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.16',
+      title: 'Fix: Stalker Handshake Token Query Format & load.php Fallback',
+      changes: [
+        'Fixed StalkerPortalClient.buildActionUri to preserve explicit empty query values (e.g. &token= instead of bare &token) on handshake requests',
+        'Prioritized /stalker_portal/server/load.php immediately after /portal.php when probing Stalker endpoints on HTTP 403',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.15',
       title: 'Fix: 403 Diagnostic Logging & Visible WebView Verification Prompt in VOD Hub',
       changes: [
