@@ -6,6 +6,9 @@ import 'iptv_ingestion.dart';
 import 'iptv_screen.dart';
 import 'iptv_service.dart';
 import 'player_screen.dart';
+import 'profile_storage.dart';
+import 'services/om_ai_global_controller.dart';
+import 'services/om_ai_profile_memory.dart';
 import 'services/sports_channel_matcher.dart';
 import 'services/sports_service.dart';
 import 'services/sports_stream_verifier.dart';
@@ -13,6 +16,8 @@ import 'tv_focus.dart';
 import 'widgets/flox_channel_action_row.dart';
 import 'widgets/flox_slanted_ui.dart';
 import 'widgets/live_clock_widget.dart';
+import 'widgets/om_ai_orb_button.dart';
+import 'widgets/om_ai_overlay.dart';
 import 'widgets/team_logo_widget.dart';
 
 class SportsMatchDetailScreen extends StatefulWidget {
@@ -59,8 +64,11 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
   Timer? _countdownTimer;
   DateTime _now = DateTime.now();
 
+  final FocusScopeNode _topHeaderScopeNode =
+      FocusScopeNode(debugLabel: 'match_detail_top_header_scope');
   final FocusNode _backFocus = FocusNode(debugLabel: 'match_detail_back');
   final FocusNode _menuFocus = FocusNode(debugLabel: 'match_detail_menu');
+  final FocusNode _omAiFocus = FocusNode(debugLabel: 'match_detail_om_ai');
   final FocusNode _recheckFocus = FocusNode(debugLabel: 'match_detail_recheck');
   final FocusNode _searchLiveFocus =
       FocusNode(debugLabel: 'match_detail_search_live');
@@ -83,6 +91,7 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
   @override
   void initState() {
     super.initState();
+    OmAiGlobalController.instance.enterSportsSurface();
     WidgetsBinding.instance.addObserver(this);
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
@@ -123,6 +132,7 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
 
   @override
   void dispose() {
+    OmAiGlobalController.instance.leaveSportsSurface();
     WidgetsBinding.instance.removeObserver(this);
     FloxIptvDatabase.instance.revision.removeListener(_onDbRevision);
     _player.videoSize.removeListener(_onPreviewVideoSizeChanged);
@@ -131,8 +141,10 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
     if (!_launchingFullscreen && _player.isSessionActive) {
       unawaited(_player.safeStopAndRelease(ifOwnerId: _previewOwnerId));
     }
+    _topHeaderScopeNode.dispose();
     _backFocus.dispose();
     _menuFocus.dispose();
+    _omAiFocus.dispose();
     _recheckFocus.dispose();
     _searchLiveFocus.dispose();
     _firstChannelFocus.dispose();
@@ -514,6 +526,36 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
     return 'SD';
   }
 
+  void _openMatchOmAiOverlay(SportsFixture f) {
+    final networks = <String>{
+      ...f.broadcastNetworks,
+      ...?_detail?.broadcastNetworks,
+    }.toList();
+    final netTag = networks.isNotEmpty ? ' • ${networks.join(', ')}' : '';
+    unawaited(
+      showOmAiOverlay(
+        context: context,
+        currentScreenContext: OmAiScreenContext.sportsHub,
+        routeLabel:
+            'Match: ${f.awayTeam} vs ${f.homeTeam} (${f.league})$netTag',
+        activeProfileId: FloxProfileStorage.activeProfileId,
+        returnFocusNode: _omAiFocus,
+        onAction: (action) {
+          if (!mounted) return;
+          if (action.kind == OmAiAction.kindBestStream) {
+            final topLive = _verifiedChannels.cast<VerifiedIptvChannel?>().firstWhere(
+                  (v) => v != null && v.isVerifiedLiveTier,
+                  orElse: () => null,
+                );
+            if (topLive != null) {
+              unawaited(_startPreview(topLive));
+            }
+          }
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final f = widget.fixture;
@@ -542,6 +584,11 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
         onKeyEvent: (_, event) {
           if (event is KeyDownEvent && isTvBackKey(event.logicalKey)) {
             unawaited(_handleExit());
+            return KeyEventResult.handled;
+          }
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.contextMenu) {
+            _openMatchOmAiOverlay(f);
             return KeyEventResult.handled;
           }
           return KeyEventResult.ignored;
@@ -618,51 +665,87 @@ class _SportsMatchDetailScreenState extends State<SportsMatchDetailScreen>
   Widget _buildTopHeader(SportsFixture f) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-      child: Row(
-        children: [
-          FloxInnerBackHomeHeader(
-            backFocusNode: _backFocus,
-            homeFocusNode: _menuFocus,
-            onBack: () => unawaited(_handleExit()),
-            onMoveDown: _focusFirstChannelOrRecheck,
-            onMoveRight: () {
-              if (_activePreviewChannel != null &&
-                  _fullscreenFocus.canRequestFocus) {
-                _fullscreenFocus.requestFocus();
+      child: FocusScope(
+        node: _topHeaderScopeNode,
+        child: FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
+          child: Focus(
+            canRequestFocus: false,
+            onKeyEvent: (_, event) {
+              if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
+                  event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                // Clamp strictly on top header bar — never lose cursor.
+                return KeyEventResult.handled;
               }
+              return KeyEventResult.ignored;
             },
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Row(
               children: [
-                Text(
-                  '${f.awayTeam} vs ${f.homeTeam}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16.5,
-                    fontWeight: FontWeight.w900,
+                FloxInnerBackHomeHeader(
+                  backFocusNode: _backFocus,
+                  homeFocusNode: _menuFocus,
+                  onBack: () => unawaited(_handleExit()),
+                  onMoveLeft: () {},
+                  onMoveDown: _focusFirstChannelOrRecheck,
+                  onMoveRight: () {
+                    if (_omAiFocus.context != null &&
+                        _omAiFocus.canRequestFocus) {
+                      _omAiFocus.requestFocus();
+                    }
+                  },
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${f.awayTeam} vs ${f.homeTeam}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      Text(
+                        '${f.sport}  •  ${f.league}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: _accentCyan.withValues(alpha: 0.85),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                Text(
-                  '${f.sport}  •  ${f.league}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: _accentCyan.withValues(alpha: 0.85),
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                  ),
+                const SizedBox(width: 12),
+                OmAiOrbPillButton(
+                  focusNode: _omAiFocus,
+                  height: 34,
+                  onTap: () => _openMatchOmAiOverlay(f),
+                  onMoveUp: () {},
+                  onMoveLeft: () {
+                    if (_menuFocus.context != null &&
+                        _menuFocus.canRequestFocus) {
+                      _menuFocus.requestFocus();
+                    } else if (_backFocus.context != null &&
+                        _backFocus.canRequestFocus) {
+                      _backFocus.requestFocus();
+                    }
+                  },
+                  onMoveRight: () {},
+                  onMoveDown: _focusFirstChannelOrRecheck,
                 ),
+                const SizedBox(width: 10),
+                const LiveClockWidget(compact: true),
               ],
             ),
           ),
-          const SizedBox(width: 12),
-          const LiveClockWidget(compact: true),
-        ],
+        ),
       ),
     );
   }

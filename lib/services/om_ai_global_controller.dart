@@ -21,27 +21,45 @@ class OmAiGlobalController extends ChangeNotifier {
   final ValueNotifier<bool> isOverlayOpen = ValueNotifier<bool>(false);
 
   String _rawRouteName = '';
+  int _sportsSurfaceDepth = 0;
+
+  void enterSportsSurface() {
+    _sportsSurfaceDepth++;
+    WidgetsBinding.instance.addPostFrameCallback((_) => refreshVisibility());
+  }
+
+  void leaveSportsSurface() {
+    if (_sportsSurfaceDepth > 0) {
+      _sportsSurfaceDepth--;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => refreshVisibility());
+  }
+
+  bool _shouldHideGlobalOrb() {
+    final lower = _rawRouteName.toLowerCase();
+    final isHiddenRoute = lower.contains('splash') ||
+        lower.contains('profileselection') ||
+        lower.contains('sports') ||
+        lower.contains('matchdetail');
+    final shell = FloxNavShell.instance;
+    final inSportsTab = shell.selectedMenuIndex == 4;
+    return isHiddenRoute ||
+        inSportsTab ||
+        _sportsSurfaceDepth > 0 ||
+        shell.isFullScreenVideo;
+  }
 
   void updateFromRoute(Route<dynamic>? route) {
     final name = route?.settings.name ?? route?.runtimeType.toString() ?? '';
     _rawRouteName = name;
-    final lower = name.toLowerCase();
-
-    final isHiddenRoute =
-        lower.contains('splash') || lower.contains('profileselection');
-    final shell = FloxNavShell.instance;
-    isGlobalOrbVisible.value = !isHiddenRoute && !shell.isFullScreenVideo;
+    isGlobalOrbVisible.value = !_shouldHideGlobalOrb();
 
     currentRouteLabel.value = _humanizeRoute(name);
     notifyListeners();
   }
 
   void refreshVisibility() {
-    final lower = _rawRouteName.toLowerCase();
-    final isHiddenRoute =
-        lower.contains('splash') || lower.contains('profileselection');
-    isGlobalOrbVisible.value =
-        !isHiddenRoute && !FloxNavShell.instance.isFullScreenVideo;
+    isGlobalOrbVisible.value = !_shouldHideGlobalOrb();
   }
 
   String _humanizeRoute(String raw) {

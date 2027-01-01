@@ -1841,7 +1841,9 @@ class FloxSportsService {
     final payload = <String, Object?>{
       'homeTeam': fixture.homeTeam,
       'awayTeam': fixture.awayTeam,
+      'sport': fixture.sport,
       'league': fixture.league,
+      'leagueKey': fixture.leagueKey,
       'directChannelId': directId,
       'primaryNetworks': primaryNetworks,
       'fallbackNetworks': fallbackNetworks,

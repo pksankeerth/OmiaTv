@@ -104,10 +104,15 @@ class SportsChannelMatcher {
     'nfl network': ['nfl network', 'nfl net', 'nfl'],
     'redzone': ['redzone', 'red zone', 'nfl redzone'],
     'nba tv': ['nba tv', 'nbatv'],
+    'nba league pass': ['nba league pass', 'league pass', 'nba lp', 'nba'],
+    'nbcs california': ['nbcs california', 'nbcs ca', 'nbc sports california', 'csn california'],
+    'nbcs bay area': ['nbcs bay area', 'nbc sports bay area', 'csn bay area'],
+    'nbcs': ['nbcs', 'nbc sports'],
     'mlb network': ['mlb network', 'mlbn'],
     'nhl network': ['nhl network', 'nhln'],
     'msg': ['msg', 'msg sportsnet', 'msg2'],
-    'yes': ['yes network'],
+    'yes': ['yes network', 'yes net'],
+    'yes network': ['yes network', 'yes net'],
     'nesn': ['nesn'],
     'prime video': ['prime video', 'amazon prime', 'tnf'],
     'apple tv': ['apple tv', 'mls season pass'],
@@ -494,6 +499,173 @@ class SportsChannelMatcher {
     return trimmed;
   }
 
+  static bool isExcludedForSport({
+    required String sport,
+    required String league,
+    required String normName,
+    required String normGroup,
+    required String normEpg,
+  }) {
+    final s = '$sport $league'.toLowerCase();
+    final hay = ' $normName $normGroup $normEpg ';
+
+    bool hasAny(List<String> terms) {
+      for (final term in terms) {
+        if (containsTokenPhrase(hay, term)) return true;
+      }
+      return false;
+    }
+
+    final isNba = s.contains('nba') && !s.contains('wnba') && !s.contains('g league');
+    final isWnba = s.contains('wnba');
+    final isNfl = s.contains('nfl') || (s.contains('american football') && !s.contains('ncaa'));
+    final isNhl = s.contains('nhl') || s.contains('hockey');
+    final isMlb = s.contains('mlb') || s.contains('baseball');
+    final isCricket = s.contains('cricket') || s.contains('ipl') || s.contains('t20') || s.contains('icc') || s.contains('odi');
+    final isSoccer = s.contains('soccer') ||
+        s.contains('premier league') ||
+        s.contains('la liga') ||
+        s.contains('serie a') ||
+        s.contains('bundesliga') ||
+        s.contains('champions league') ||
+        s.contains('mls') ||
+        s.contains('a league') ||
+        s.contains('ligue 1') ||
+        s.contains('fifa') ||
+        s.contains('uefa') ||
+        (s.contains('football') && !s.contains('american') && !s.contains('nfl') && !s.contains('ncaa'));
+
+    // Reject minor-league/G-League/affiliate feeds when matching a major senior league.
+    if (isNba || isNfl || isNhl || isMlb) {
+      if (hasAny(const [
+        'g league',
+        'gleague',
+        'long island nets',
+        'stockton kings',
+        'south bay lakers',
+        'texas legends',
+        'santa cruz warriors',
+        'maine celtics',
+        'westchester knicks',
+        'wisconsin herd',
+        'capital city go go',
+        'college park skyhawks',
+        'iowa wolves',
+        'memphis hustle',
+        'motor city cruise',
+        'osceola magic',
+        'raptors 905',
+        'rip city remix',
+        'salt lake city stars',
+        'sioux falls skyforce',
+        'valley suns',
+        'windy city bulls',
+        'delaware blue coats',
+        'grand rapids gold',
+        'indiana mad ants',
+        'cleveland charge',
+        'greensboro swarm',
+        'birmingham squadron',
+        'austin spurs',
+        'oklahoma city blue',
+        'mexico city capitanes',
+        'san diego clippers',
+        'women',
+        'womens',
+        'wnba',
+        'u19',
+        'u21',
+        'u23',
+        'reserves',
+        'academy',
+        'youth',
+        'junior',
+      ])) {
+        return true;
+      }
+    }
+
+    if (isNba) {
+      return hasAny(const [
+        'cricket',
+        't20',
+        'ipl',
+        'odi',
+        'test match',
+        'bbl',
+        'psl',
+        'cpl',
+        'soccer',
+        'a league',
+        'aleague',
+        'premier league',
+        'epl',
+        'la liga',
+        'serie a',
+        'bundesliga',
+        'ligue 1',
+        'uefa',
+        'champions league',
+        'mls',
+        'nfl',
+        'nhl',
+        'mlb',
+        'ncaa',
+        'ncaab',
+        'ncaam',
+        'ncaaw',
+        'college basketball',
+        'euroleague',
+        'nbl',
+        'rugby',
+        'tennis',
+        'formula 1',
+        'f1',
+        'ufc',
+        'boxing',
+      ]);
+    }
+    if (isWnba) {
+      return hasAny(const [
+        'cricket', 't20', 'soccer', 'a league', 'nfl', 'nhl', 'mlb', 'g league', 'rugby', 'tennis', 'f1', 'ufc',
+      ]);
+    }
+    if (isNfl) {
+      return hasAny(const [
+        'cricket', 't20', 'ipl', 'soccer', 'a league', 'premier league', 'la liga', 'nba', 'wnba', 'g league', 'nhl', 'mlb', 'rugby', 'tennis', 'f1', 'ufc',
+      ]);
+    }
+    if (isNhl) {
+      return hasAny(const [
+        'cricket', 't20', 'ipl', 'soccer', 'a league', 'premier league', 'nba', 'wnba', 'g league', 'nfl', 'mlb', 'rugby', 'tennis', 'f1', 'ufc',
+      ]);
+    }
+    if (isMlb) {
+      return hasAny(const [
+        'cricket', 't20', 'ipl', 'soccer', 'a league', 'premier league', 'nba', 'wnba', 'g league', 'nfl', 'nhl', 'rugby', 'tennis', 'f1', 'ufc',
+      ]);
+    }
+    if (isCricket) {
+      return hasAny(const [
+        'nba', 'wnba', 'g league', 'nfl', 'nhl', 'mlb', 'a league', 'soccer', 'premier league', 'la liga', 'serie a', 'bundesliga', 'mls', 'rugby', 'ufc',
+      ]);
+    }
+    if (isSoccer) {
+      return hasAny(const [
+        'cricket', 't20', 'ipl', 'odi', 'nba', 'wnba', 'g league', 'nfl', 'nhl', 'mlb', 'ncaa basketball', 'ufc', 'boxing', 'f1', 'formula 1',
+      ]);
+    }
+    return false;
+  }
+
+  static final RegExp _matchupIndicatorRe = RegExp(
+    r'\b(?:vs\.?|v\.?|at|@)\b',
+    caseSensitive: false,
+  );
+
+  static bool hasMatchupIndicator(String text) =>
+      _matchupIndicatorRe.hasMatch(text);
+
   /// Extracts distinctive SQLite LIKE keywords for fast pre-filtering across
   /// all active IPTV providers.
   static List<String> buildSearchKeywords({
@@ -543,7 +715,9 @@ List<Map<String, Object?>> matchAndRankSportsChannels(
 ) {
   final homeTeam = (payload['homeTeam'] ?? '').toString();
   final awayTeam = (payload['awayTeam'] ?? '').toString();
+  final sport = (payload['sport'] ?? '').toString();
   final league = (payload['league'] ?? '').toString();
+  final leagueKey = (payload['leagueKey'] ?? '').toString();
   final directChannelId = (payload['directChannelId'] ?? '').toString().trim();
   final primaryNetworks = (payload['primaryNetworks'] as List? ?? const [])
       .map((e) => e.toString())
@@ -633,6 +807,17 @@ List<Map<String, Object?>> matchAndRankSportsChannels(
         ? ''
         : SportsChannelMatcher.normalize('$rawEpgTitle $rawEpgDesc');
 
+    // Strict sport/league & minor-league exclusion (skip Cricket/Soccer/NFL/NHL/G League/WNBA/NCAA for NBA, etc.)
+    if (SportsChannelMatcher.isExcludedForSport(
+      sport: sport,
+      league: '$league $leagueKey',
+      normName: normName,
+      normGroup: normGroup,
+      normEpg: normEpg,
+    )) {
+      continue;
+    }
+
     final reachable = streamUrl.isNotEmpty &&
         (streamUrl.startsWith('http://') || streamUrl.startsWith('https://'));
 
@@ -704,6 +889,20 @@ List<Map<String, Object?>> matchAndRankSportsChannels(
 
     final anyTeamInEpg = homeInEpg || awayInEpg;
     final anyTeamInTitle = homeInTitle || awayInTitle;
+
+    // Exclude wrong-opponent matchups (e.g., "Kings vs 76ers" when looking for "Nets vs Kings").
+    final titleLooksLikeMatchup =
+        SportsChannelMatcher.hasMatchupIndicator(name) ||
+        SportsChannelMatcher.hasMatchupIndicator(normName);
+    final epgLooksLikeMatchup = !epgIsStale &&
+        (SportsChannelMatcher.hasMatchupIndicator(rawEpgTitle) ||
+            SportsChannelMatcher.hasMatchupIndicator(normEpg));
+    if (titleLooksLikeMatchup && anyTeamInTitle && !fullEventInTitle) {
+      continue;
+    }
+    if (epgLooksLikeMatchup && anyTeamInEpg && !fullEventInEpg) {
+      continue;
+    }
 
     // Check league alias in active EPG (Layer 1 secondary signal)
     bool leagueInEpg = false;
@@ -797,28 +996,17 @@ List<Map<String, Object?>> matchAndRankSportsChannels(
       badgeTag = 'Verified';
       reason = 'Verified match for ${verifiedBroadcasterKey.toUpperCase()}';
       subScore = 120;
-    } else if (isDirectId ||
-        fullEventInEpg ||
-        fullEventInTitle ||
-        anyTeamInEpg ||
-        anyTeamInTitle) {
+    } else if (isDirectId || fullEventInEpg || fullEventInTitle) {
+      // Strict Tier 1: BOTH teams (or direct EPG ID) must match.
       tier = 1;
       if (fullEventInEpg || isDirectId) {
         badgeTag = 'EPG Match';
         reason = isDirectId ? 'Direct EPG channel match' : 'Active EPG event match';
         subScore = 100;
-      } else if (fullEventInTitle) {
+      } else {
         badgeTag = 'Event Match';
         reason = 'Exact event in channel title';
         subScore = 90;
-      } else if (anyTeamInEpg) {
-        badgeTag = 'EPG Match';
-        reason = 'Team matched in active EPG';
-        subScore = 75;
-      } else {
-        badgeTag = 'Event Match';
-        reason = 'Team matched in channel title';
-        subScore = 65;
       }
       if (isPriorityGroup) subScore += 8;
       if (matchedPrimaryNet.isNotEmpty) subScore += 6;
@@ -833,6 +1021,16 @@ List<Map<String, Object?>> matchAndRankSportsChannels(
         reason = 'Broadcaster ($matchedFallbackNet) in priority group';
         subScore = 40;
       }
+    } else if (anyTeamInEpg || anyTeamInTitle) {
+      // Non-conflicting single-team feed (e.g. team RSN without wrong opponent) ranks in Tier 2 below both-team & primary broadcaster matches.
+      tier = 2;
+      badgeTag = anyTeamInEpg ? 'EPG Match' : 'Event Match';
+      reason = anyTeamInEpg
+          ? 'Team feed matched in active EPG'
+          : 'Team feed matched in channel title';
+      subScore = anyTeamInEpg ? 50 : 45;
+      if (isPriorityGroup) subScore += 6;
+      if (matchedPrimaryNet.isNotEmpty) subScore += 6;
     } else if (leagueInEpg && isPriorityGroup) {
       tier = 2;
       badgeTag = 'EPG Match';

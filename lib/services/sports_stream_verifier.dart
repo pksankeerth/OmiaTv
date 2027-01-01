@@ -415,7 +415,14 @@ class SportsStreamVerifier {
             );
           } catch (_) {}
           if (statusCode == 200 || statusCode == 206) {
-            headWorked = true;
+            final isNonMediaType = contentType.contains('text/html') ||
+                contentType.contains('text/plain') ||
+                contentType.contains('application/json') ||
+                contentType.contains('image/');
+            headWorked = !isNonMediaType &&
+                (contentType.contains('video/') ||
+                    contentType.contains('mpegurl') ||
+                    contentType.contains('octet-stream'));
           }
         } catch (_) {
           headWorked = false;
@@ -478,22 +485,81 @@ class SportsStreamVerifier {
       if (bodyBytes.isNotEmpty) {
         textBody = utf8.decode(bodyBytes, allowMalformed: true);
       }
+      final lowerBody = textBody.toLowerCase();
+      final looksOfflineSlateText =
+          lowerBody.contains('not on air') ||
+          lowerBody.contains('off air') ||
+          lowerBody.contains('off-air') ||
+          lowerBody.contains('no signal') ||
+          lowerBody.contains('stream unavailable') ||
+          lowerBody.contains('temporarily unavailable') ||
+          lowerBody.contains('channel closed') ||
+          lowerBody.contains('channel is offline') ||
+          lowerBody.contains('not available right now') ||
+          lowerBody.contains('<html') ||
+          lowerBody.contains('<!doctype');
 
       final isHls = textBody.contains('#EXTM3U') ||
           contentType.contains('mpegurl') ||
           contentType.contains('m3u8');
+      bool hasUsableHlsEntries = true;
+      bool hasOfflineSlateUrl = false;
+      if (isHls && textBody.isNotEmpty) {
+        final hlsLines = const LineSplitter().convert(textBody);
+        int entryLines = 0;
+        for (final raw in hlsLines) {
+          final t = raw.trim();
+          if (t.isEmpty) continue;
+          final tl = t.toLowerCase();
+          if (tl.startsWith('#ext-x-stream-inf')) {
+            entryLines++;
+            continue;
+          }
+          if (t.startsWith('#')) continue;
+          if (tl.contains('not_on_air') ||
+              tl.contains('not-on-air') ||
+              tl.contains('offair') ||
+              tl.contains('off_air') ||
+              tl.contains('nosignal') ||
+              tl.contains('no_signal') ||
+              tl.contains('offline') ||
+              tl.contains('placeholder') ||
+              tl.contains('slate')) {
+            hasOfflineSlateUrl = true;
+          }
+          if (tl.contains('.ts') ||
+              tl.contains('.m4s') ||
+              tl.contains('.m3u8') ||
+              tl.contains('.aac') ||
+              tl.contains('.mp4') ||
+              tl.startsWith('http://') ||
+              tl.startsWith('https://') ||
+              tl.startsWith('/')) {
+            entryLines++;
+          }
+        }
+        hasUsableHlsEntries = entryLines > 0;
+      }
+
       final isTsSync =
           bodyBytes.isNotEmpty &&
           (bodyBytes[0] == 0x47 ||
               (bodyBytes.length > 188 && bodyBytes[188] == 0x47));
+      final isTextErrorContent = contentType.contains('text/html') ||
+          contentType.contains('application/json') ||
+          contentType.contains('text/plain') ||
+          contentType.contains('image/');
       final isMpegTsOrStream =
-          contentType.contains('video/mp2t') ||
-          contentType.contains('application/octet-stream') ||
-          contentType.contains('video/') ||
-          isTsSync ||
-          (headWorked && statusCode == 200);
+          !isTextErrorContent &&
+          (contentType.contains('video/mp2t') ||
+              contentType.contains('application/octet-stream') ||
+              contentType.contains('video/') ||
+              isTsSync ||
+              (headWorked && statusCode == 200));
 
-      final isLive = isHls || isMpegTsOrStream;
+      final isLive = !looksOfflineSlateText &&
+          !hasOfflineSlateUrl &&
+          ((isHls && hasUsableHlsEntries) || (!isHls && isMpegTsOrStream));
 
       int resRank = hintRes.rank;
       String resLabel = hintRes.label;
