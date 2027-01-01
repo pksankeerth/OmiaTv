@@ -1,6 +1,8 @@
 package com.flox.app.flox
 
 import android.app.Activity
+import android.util.Log
+import android.webkit.CookieManager
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.net.HttpURLConnection
@@ -73,6 +75,18 @@ object StalkerHttpBridge {
         val cookieMap = parseCookieHeader(currentHeaders["Cookie"] ?: currentHeaders["cookie"])
 
         for (hop in 0..MAX_REDIRECTS) {
+            try {
+                val webCookies = CookieManager.getInstance().getCookie(currentUri.toString())
+                if (!webCookies.isNullOrBlank()) {
+                    for ((k, v) in parseCookieHeader(webCookies)) {
+                        if (!cookieMap.containsKey(k)) {
+                            cookieMap[k] = v
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Ignore CookieManager errors on devices without WebView provider
+            }
             if (cookieMap.isNotEmpty()) {
                 currentHeaders["Cookie"] = cookieMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
             }
@@ -128,9 +142,19 @@ object StalkerHttpBridge {
 
                 val stream = if (statusCode >= 400) conn.errorStream else conn.inputStream
                 val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+                val bodyStr = String(bytes, Charsets.UTF_8)
+                val finalUrl = conn.url?.toString() ?: currentUri.toString()
+                if (statusCode == 403) {
+                    val snippet = bodyStr.replace(Regex("\\s+"), " ").trim().take(200)
+                    Log.w(
+                        "StalkerHttpBridge",
+                        "HTTP $statusCode finalUrl=$finalUrl body[0..200]=$snippet",
+                    )
+                }
                 return mapOf(
                     "statusCode" to statusCode,
-                    "body" to String(bytes, Charsets.UTF_8),
+                    "finalUrl" to finalUrl,
+                    "body" to bodyStr,
                     "headers" to respHeaders,
                 )
             } finally {

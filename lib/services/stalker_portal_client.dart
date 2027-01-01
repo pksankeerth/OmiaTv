@@ -142,6 +142,11 @@ class StalkerPortalClient {
   static String _handshakeCacheKey(String rawUrl, String macAddress) =>
       '${rawUrl.trim().toLowerCase()}::${normalizeMac(macAddress)}';
 
+  /// Clears all cached Stalker handshakes (e.g. after user WebView verification).
+  static void clearHandshakeCache() {
+    _handshakeCache.clear();
+  }
+
   /// Returns a cached valid handshake if younger than [_handshakeCacheTtl], or
   /// performs a fresh [connectAndHandshake] and caches it.
   static Future<StalkerHandshakeResult> getOrRefreshHandshake({
@@ -447,18 +452,41 @@ class StalkerPortalClient {
         isHtmlResponse(res);
   }
 
+  /// Extracts a compact single-line diagnostic snippet (up to 200 chars) from [res].
+  static String extractDiagnosticSnippet(http.Response res) {
+    final raw = utf8.decode(res.bodyBytes, allowMalformed: true);
+    final singleLine = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (singleLine.isEmpty) return '(empty body)';
+    final titleMatch = RegExp(
+      r'<title[^>]*>(.*?)</title>',
+      caseSensitive: false,
+    ).firstMatch(singleLine);
+    final title = titleMatch?.group(1)?.trim() ?? '';
+    final snippet =
+        singleLine.length > 200 ? singleLine.substring(0, 200) : singleLine;
+    if (title.isNotEmpty && !snippet.toLowerCase().contains(title.toLowerCase())) {
+      final combined = '[$title] $snippet';
+      return combined.length > 220 ? combined.substring(0, 220) : combined;
+    }
+    return snippet;
+  }
+
   /// Formats a diagnostic message for a failed Stalker HTTP response.
   static String describeHttpFailure(http.Response res) {
-    if (res.statusCode == 403 && isHtmlResponse(res)) {
-      return 'HTTP 403 (provider returned HTML/challenge page)';
+    final finalUrl = res.request?.url.toString() ?? '';
+    final urlPart = finalUrl.isNotEmpty ? ' ($finalUrl)' : '';
+    if (res.statusCode == 403) {
+      final snippet = extractDiagnosticSnippet(res);
+      return 'HTTP 403$urlPart — $snippet';
     }
-    if (res.statusCode == 401 || res.statusCode == 403) {
-      return 'MAC rejected / unauthorized (HTTP ${res.statusCode})';
+    if (res.statusCode == 401) {
+      return 'MAC rejected / unauthorized (HTTP 401)$urlPart';
     }
     if (isHtmlResponse(res)) {
-      return 'Server returned HTML instead of Stalker API JSON';
+      final snippet = extractDiagnosticSnippet(res);
+      return 'Server returned HTML instead of Stalker API JSON$urlPart — $snippet';
     }
-    return 'Stalker API returned HTTP ${res.statusCode}';
+    return 'Stalker API returned HTTP ${res.statusCode}$urlPart';
   }
 
   /// Parses [res] as JSON only if it is not HTML and contains `js` or `token`.
@@ -509,6 +537,9 @@ class StalkerPortalClient {
       final statusCode = (raw['statusCode'] as num?)?.toInt() ?? 0;
       if (statusCode <= 0) return null;
       final body = (raw['body'] ?? '').toString();
+      final finalUrlStr = (raw['finalUrl'] ?? '').toString().trim();
+      final finalUri =
+          finalUrlStr.isNotEmpty ? (Uri.tryParse(finalUrlStr) ?? initialUri) : initialUri;
       final respHeaders = <String, String>{};
       final rawHeaders = raw['headers'];
       if (rawHeaders is Map) {
@@ -524,7 +555,7 @@ class StalkerPortalClient {
         body,
         statusCode,
         headers: respHeaders,
-        request: http.Request('GET', initialUri),
+        request: http.Request('GET', finalUri),
       );
       if (cookieJar != null) {
         _mergeSetCookies(res, cookieJar);
@@ -683,6 +714,7 @@ class StalkerPortalClient {
 
     bool sawHtml = false;
     bool sawForbiddenHtml = false;
+    String lastForbiddenDetail = '';
     bool sawUnauthorized = false;
     bool sawTimeout = false;
     bool sawEmpty = false;
@@ -727,8 +759,11 @@ class StalkerPortalClient {
 
         if (res.statusCode == 401 || res.statusCode == 403) {
           _logForbiddenResponse('handshake', handshakeUri, res);
-          if (res.statusCode == 403 && isHtmlResponse(res)) {
-            sawForbiddenHtml = true;
+          if (res.statusCode == 403) {
+            lastForbiddenDetail = describeHttpFailure(res);
+            if (isHtmlResponse(res)) {
+              sawForbiddenHtml = true;
+            }
           }
           sawUnauthorized = true;
           lastStatusCode = res.statusCode;
@@ -786,7 +821,7 @@ class StalkerPortalClient {
             sw.stop();
             if (profRes.statusCode == 403 && isHtmlResponse(profRes)) {
               return StalkerHandshakeResult.failure(
-                'HTTP 403 (provider returned HTML/challenge page)',
+                describeHttpFailure(profRes),
                 returnedHtml: true,
                 latencyMs: sw.elapsedMilliseconds,
               );
@@ -832,7 +867,9 @@ class StalkerPortalClient {
     sw.stop();
     if (sawForbiddenHtml) {
       return StalkerHandshakeResult.failure(
-        'HTTP 403 (provider returned HTML/challenge page)',
+        lastForbiddenDetail.isNotEmpty
+            ? lastForbiddenDetail
+            : 'HTTP 403 (provider returned HTML/challenge page)',
         returnedHtml: true,
         latencyMs: sw.elapsedMilliseconds,
       );

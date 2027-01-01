@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.15',
+      title: 'Fix: 403 Diagnostic Logging & Visible WebView Verification Prompt in VOD Hub',
+      changes: [
+        'Logged exact HTTP statusCode, final resolved URL, and first 200 characters of the 403 response body in StalkerHttpBridge and StalkerPortalClient',
+        'Surfaced the 403 diagnostic snippet directly in the VOD Hub status bar on Fire TV without needing adb/logcat',
+        'Added a visible "Verify in Browser" WebView dialog in VOD Hub when Stalker portals return HTTP 403 on Android, syncing CookieManager cookies on retry',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.14',
       title: 'OM AI: Periodic Background Update Checks & Non-Intrusive Notifications',
       changes: [

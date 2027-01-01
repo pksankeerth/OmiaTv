@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 import 'flox_typography.dart';
 import 'iptv_service.dart';
 import 'navigation/tv_back_handler.dart';
@@ -13,6 +15,7 @@ import 'services/content_rating_service.dart';
 import 'services/media_taxonomy.dart';
 import 'services/om_ai_profile_memory.dart';
 import 'services/parental_control_service.dart';
+import 'services/stalker_portal_client.dart';
 import 'services/trailer_service.dart';
 import 'settings_screen.dart';
 import 'settings_theme_store.dart';
@@ -212,6 +215,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   final Map<String, int> _itemCountByKey = {};
   bool _isRefreshingCategories = false;
   String _statusText = 'Loading cache...';
+  String? _stalkerChallengeUrl;
+  final FocusNode _verifyBrowserFocusNode =
+      FocusNode(debugLabel: 'vod_verify_browser');
 
   // Lazy per-category fetch queue (max 3 concurrent so single-connection IPTV stays happy)
   int _activeLazyFetches = 0;
@@ -989,6 +995,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     _omAiFocusNode.dispose();
     _avatarFocusNode.dispose();
     _searchFocusNode.dispose();
+    _verifyBrowserFocusNode.dispose();
     super.dispose();
   }
 
@@ -1253,13 +1260,22 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         _rebuildAccordionEntries();
       }
       if (errText != null) {
+        final isStalker403 = errText.contains('403') &&
+            FloxIptvDatabase.isStalkerSource(profile) &&
+            !kIsWeb &&
+            defaultTargetPlatform == TargetPlatform.android;
+        _stalkerChallengeUrl = isStalker403
+            ? StalkerPortalClient.buildReferer(profile.serverOrUrl)
+            : null;
         _statusText = _groups.isNotEmpty
-            ? '${profile.name} • Cached (${_groups.length} cats)'
+            ? '${profile.name} • Cached (${_groups.length} cats) • $errText'
             : '${profile.name} • $errText';
       } else if (FloxIptvDatabase.isStalkerSource(profile) &&
           seriesRes.categories.isEmpty) {
+        _stalkerChallengeUrl = null;
         _statusText = '${profile.name} • ${_groups.length} VOD categories';
       } else {
+        _stalkerChallengeUrl = null;
         _statusText =
             '${profile.name} • ${_groups.length} cats (M:${movieRes.categories.length} S:${seriesRes.categories.length})';
       }
@@ -3296,18 +3312,188 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           Expanded(
             child: Text(
               '$_statusText  •  $activeLabel',
-              maxLines: 1,
+              maxLines: _statusText.contains('403') ? 3 : 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.65),
+                color: _statusText.contains('403')
+                    ? const Color(0xFFFFB74D)
+                    : Colors.white.withValues(alpha: 0.65),
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
               ),
             ),
           ),
+          if (_stalkerChallengeUrl != null &&
+              _stalkerChallengeUrl!.isNotEmpty) ...[
+            const SizedBox(width: 10),
+            Focus(
+              focusNode: _verifyBrowserFocusNode,
+              onKeyEvent: (_, event) {
+                if (event is KeyDownEvent &&
+                    (event.logicalKey == LogicalKeyboardKey.select ||
+                        event.logicalKey == LogicalKeyboardKey.enter)) {
+                  unawaited(
+                    _openVisibleStalkerWebViewPrompt(_stalkerChallengeUrl!),
+                  );
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
+              child: Builder(
+                builder: (ctx) {
+                  final focused = Focus.of(ctx).hasFocus;
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => unawaited(
+                      _openVisibleStalkerWebViewPrompt(_stalkerChallengeUrl!),
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: focused
+                            ? kFloxTvFocusFill
+                            : kFloxTvFocusFill.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: kFloxTvFocusFill,
+                          width: focused ? 2 : 1,
+                        ),
+                      ),
+                      child: Text(
+                        'Verify in Browser',
+                        style: TextStyle(
+                          color: focused ? kFloxTvInvertedText : _accentCyan,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
         ],
       ),
     );
+  }
+
+  Future<void> _openVisibleStalkerWebViewPrompt(String url) async {
+    final controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..loadRequest(Uri.parse(url));
+
+    final retry = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogCtx) {
+        final doneFocus = FocusNode(debugLabel: 'stalker_wv_done');
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (doneFocus.canRequestFocus) doneFocus.requestFocus();
+        });
+        return Dialog(
+          backgroundColor: const Color(0xFF0A1220),
+          insetPadding: const EdgeInsets.all(24),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: _accentCyan.withValues(alpha: 0.45)),
+          ),
+          child: FocusTraversalGroup(
+            policy: OrderedTraversalPolicy(),
+            child: SizedBox(
+              width: 900,
+              height: 560,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.verified_user_rounded,
+                          color: _accentCyan,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Complete Verification & Retry VOD',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        FocusTraversalOrder(
+                          order: const NumericFocusOrder(1),
+                          child: Focus(
+                            focusNode: doneFocus,
+                            onKeyEvent: (_, ev) {
+                              if (ev is KeyDownEvent &&
+                                  (ev.logicalKey == LogicalKeyboardKey.select ||
+                                      ev.logicalKey ==
+                                          LogicalKeyboardKey.enter)) {
+                                Navigator.of(dialogCtx).pop(true);
+                                return KeyEventResult.handled;
+                              }
+                              return KeyEventResult.ignored;
+                            },
+                            child: Builder(
+                              builder: (c) {
+                                final f = Focus.of(c).hasFocus;
+                                return FilledButton(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: f
+                                        ? kFloxTvFocusFill
+                                        : _accentCyan.withValues(alpha: 0.2),
+                                    foregroundColor:
+                                        f ? kFloxTvInvertedText : _accentCyan,
+                                  ),
+                                  onPressed: () =>
+                                      Navigator.of(dialogCtx).pop(true),
+                                  child: const Text('Done — Retry VOD'),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FocusTraversalOrder(
+                          order: const NumericFocusOrder(2),
+                          child: TextButton(
+                            onPressed: () => Navigator.of(dialogCtx).pop(false),
+                            child: const Text(
+                              'Close',
+                              style: TextStyle(color: Colors.white70),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: const BorderRadius.vertical(
+                        bottom: Radius.circular(14),
+                      ),
+                      child: WebViewWidget(controller: controller),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    if (retry == true && mounted) {
+      StalkerPortalClient.clearHandshakeCache();
+      await _loadInitial(forceCategoryRefresh: true);
+    }
   }
 
   void _openVodOmAiOverlay() {
