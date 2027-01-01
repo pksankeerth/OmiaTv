@@ -23,6 +23,7 @@ Future<void> showOmAiOverlay({
   FocusNode? returnFocusNode,
   ValueChanged<OmAiDestination>? onNavigate,
   ValueChanged<OmAiAction>? onAction,
+  ValueChanged<OmAiToolCall>? onToolCall,
   bool startAtStep2 = false,
 }) async {
   if (OmAiGlobalController.instance.isOverlayOpen.value) return;
@@ -48,6 +49,7 @@ Future<void> showOmAiOverlay({
             currentScreenContext != OmAiScreenContext.home,
         onNavigate: onNavigate,
         onAction: onAction,
+        onToolCall: onToolCall,
       ),
       transitionBuilder: (_, animation, _, child) {
         final curved = CurvedAnimation(
@@ -78,6 +80,7 @@ class _OmAiOverlayPanel extends StatefulWidget {
   final bool startAtStep2;
   final ValueChanged<OmAiDestination>? onNavigate;
   final ValueChanged<OmAiAction>? onAction;
+  final ValueChanged<OmAiToolCall>? onToolCall;
 
   const _OmAiOverlayPanel({
     required this.screenContext,
@@ -86,6 +89,7 @@ class _OmAiOverlayPanel extends StatefulWidget {
     required this.startAtStep2,
     this.onNavigate,
     this.onAction,
+    this.onToolCall,
   });
 
   @override
@@ -233,6 +237,10 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
         return;
       }
       _close();
+      if (widget.onToolCall != null && tool.name == 'search_all_sources') {
+        widget.onToolCall!(tool);
+        return;
+      }
       await OmAiGlobalController.instance.executeToolCall(tool);
     }
   }

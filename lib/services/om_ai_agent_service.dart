@@ -183,6 +183,7 @@ Configured IPTV playlists: ${iptvNames.isEmpty ? 'none' : iptvNames}.
 Enabled debrid/media services: ${enabledServices.isEmpty ? 'none' : enabledServices}.
 
 Always choose the single best tool call when the user wants to navigate, search/open content, manage/reorder providers or playlists, or get help with a setting.
+Use `search_all_sources` whenever the user searches for movies, series, soaps, reality shows, actors, actresses, directors, live TV, IPTV VOD, or add-ons — especially when filters like genre, OTT platform, language, year, or rating are mentioned.
 Keep spoken/text responses very concise (under 18 words) and natural.
 ''';
 
@@ -229,6 +230,57 @@ Keep spoken/text responses very concise (under 18 words) and natural.
                   },
                 },
                 'required': ['screen'],
+              },
+            },
+            {
+              'name': 'search_all_sources',
+              'description':
+                  'Run a parallel multi-source search across Movies, Series, Soaps, Reality Shows, People (actors/actresses/directors), Live TV, IPTV VOD, and Debrid/Stremio Add-ons with optional filters.',
+              'parameters': {
+                'type': 'OBJECT',
+                'properties': {
+                  'query': {
+                    'type': 'STRING',
+                    'description':
+                        'Title, actor, actress, director, genre, or keyword to search.',
+                  },
+                  'category': {
+                    'type': 'STRING',
+                    'enum': [
+                      'all',
+                      'movies',
+                      'series',
+                      'soap',
+                      'shows',
+                      'reality',
+                      'people',
+                      'live_tv',
+                      'iptv_vod',
+                      'addons',
+                    ],
+                  },
+                  'genre': {
+                    'type': 'STRING',
+                    'description': 'Optional genre name (e.g. Thriller, Action, Comedy, Drama, Sci-Fi).',
+                  },
+                  'ott': {
+                    'type': 'STRING',
+                    'description': 'Optional streaming service (e.g. Netflix, Prime Video, Hotstar, Max).',
+                  },
+                  'lang': {
+                    'type': 'STRING',
+                    'description': 'Optional language (e.g. Hindi, English, Telugu, Tamil, Korean).',
+                  },
+                  'year': {
+                    'type': 'STRING',
+                    'description': 'Optional release year (e.g. 2024, 2025, 2026).',
+                  },
+                  'rating': {
+                    'type': 'STRING',
+                    'description': 'Optional minimum score (e.g. 7+, 8+, 6+).',
+                  },
+                },
+                'required': ['query'],
               },
             },
             {
@@ -549,6 +601,12 @@ Keep spoken/text responses very concise (under 18 words) and natural.
       case 'navigate_to':
         final screen = (call.args['screen'] ?? 'home').toString().replaceAll('_', ' ');
         return 'Opening $screen.';
+      case 'search_all_sources':
+        final query = (call.args['query'] ?? '').toString().trim();
+        final cat = (call.args['category'] ?? 'all').toString().replaceAll('_', ' ');
+        return query.isNotEmpty
+            ? 'Searching $cat for $query.'
+            : 'Updating search filters.';
       case 'search_and_open':
         final query = (call.args['query'] ?? '').toString().trim();
         final cat = (call.args['category'] ?? 'all').toString().replaceAll('_', ' ');

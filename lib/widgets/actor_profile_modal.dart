@@ -4,9 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../details_screen.dart'
     show CastCreditEntry, TmdbActorProfile, TmdbPersonCreditItem;
+import '../profile_storage.dart';
+import '../services/om_ai_profile_memory.dart';
 import '../settings_screen.dart';
 import '../tv_focus.dart';
 import 'flox_poster_artwork.dart';
+import 'om_ai_orb_button.dart';
+import 'om_ai_overlay.dart';
 
 class FloxActorProfileModal extends StatefulWidget {
   final CastCreditEntry person;
@@ -25,7 +29,25 @@ class FloxActorProfileModal extends StatefulWidget {
 
 class _FloxActorProfileModalState extends State<FloxActorProfileModal> {
   static const Color _accent = Color(0xFF00D4FF);
+  final FocusNode _omAiFocus = FocusNode(debugLabel: 'actor_modal_om_ai');
   bool _bioExpanded = false;
+
+  @override
+  void dispose() {
+    _omAiFocus.dispose();
+    super.dispose();
+  }
+
+  void _openPersonOmAi(String displayName, String department) {
+    final dept = department.isNotEmpty ? ' ($department)' : '';
+    showOmAiOverlay(
+      context: context,
+      currentScreenContext: OmAiScreenContext.home,
+      routeLabel: 'Person: $displayName$dept',
+      activeProfileId: FloxProfileStorage.activeProfileId,
+      returnFocusNode: _omAiFocus,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -158,7 +180,17 @@ class _FloxActorProfileModalState extends State<FloxActorProfileModal> {
                                             ),
                                           ),
                                         ),
-                                        const SizedBox(width: 12),
+                                        const SizedBox(width: 10),
+                                        OmAiOrbPillButton(
+                                          focusNode: _omAiFocus,
+                                          height: 34,
+                                          onTap: () => _openPersonOmAi(
+                                            displayName,
+                                            profile?.knownForDepartment ??
+                                                widget.person.roleLabel,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
                                         FloxTvFocusable(
                                           autofocus: true,
                                           borderRadius:
@@ -233,7 +265,11 @@ class _FloxActorProfileModalState extends State<FloxActorProfileModal> {
                                             ),
                                           ),
                                           child: Text(
-                                            widget.person.roleLabel,
+                                            profile?.knownForDepartment
+                                                        .isNotEmpty ==
+                                                    true
+                                                ? profile!.knownForDepartment
+                                                : widget.person.roleLabel,
                                             style: const TextStyle(
                                               color: _accent,
                                               fontSize: 12,
@@ -366,6 +402,22 @@ class _FloxActorProfileModalState extends State<FloxActorProfileModal> {
                               _buildCreditRail(
                                 heading: 'Series (${profile.series.length})',
                                 items: profile.series,
+                              ),
+                            ],
+                            if (profile.shows.isNotEmpty) ...[
+                              const SizedBox(height: 20),
+                              _buildCreditRail(
+                                heading:
+                                    'Soaps & Shows (${profile.shows.length})',
+                                items: profile.shows,
+                              ),
+                            ],
+                            if (profile.directed.isNotEmpty) ...[
+                              const SizedBox(height: 20),
+                              _buildCreditRail(
+                                heading:
+                                    'Directed Credits (${profile.directed.length})',
+                                items: profile.directed,
                               ),
                             ],
                           ],

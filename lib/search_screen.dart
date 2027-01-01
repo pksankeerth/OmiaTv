@@ -13,19 +13,27 @@ import 'iptv_service.dart';
 import 'media_server_service.dart';
 import 'playback_provider_service.dart';
 import 'player_screen.dart';
+import 'profile_storage.dart';
 import 'services/content_rating_service.dart';
 import 'services/flox_nav_shell.dart';
 import 'services/media_taxonomy.dart';
+import 'services/om_ai_agent_service.dart';
+import 'services/om_ai_global_controller.dart';
+import 'services/om_ai_profile_memory.dart';
 import 'services/parental_control_service.dart';
 import 'services/watchlist_repository.dart';
 import 'settings_screen.dart';
 import 'tv_focus.dart';
 import 'vod_screen.dart';
+import 'widgets/actor_profile_modal.dart';
 import 'widgets/flox_filter_box_dialog.dart';
 import 'widgets/flox_poster_action_menu.dart';
+import 'widgets/flox_poster_artwork.dart';
 import 'widgets/flox_quick_filter_chips.dart';
 import 'widgets/flox_search_bar.dart';
 import 'widgets/flox_slanted_ui.dart';
+import 'widgets/om_ai_orb_button.dart';
+import 'widgets/om_ai_overlay.dart';
 
 enum FloxSearchBucket {
   all,
@@ -33,6 +41,8 @@ enum FloxSearchBucket {
   series,
   soap,
   shows,
+  reality,
+  people,
   liveTv,
   iptvVod,
   addons,
@@ -50,10 +60,11 @@ class FloxFederatedSearchItem {
   final String backdropUrl;
   final String sourceBadge;
   final FloxSearchBucket bucket;
-  final String mediaType; // 'movie' or 'series'
+  final String mediaType; // 'movie', 'series', or 'person'
   final FloxVodItem? vodItem;
   final IptvChannelEntry? liveChannel;
   final FloxMediaServerItemRecord? mediaServerRecord;
+  final CastCreditEntry? personEntry;
 
   const FloxFederatedSearchItem({
     required this.id,
@@ -71,6 +82,7 @@ class FloxFederatedSearchItem {
     this.vodItem,
     this.liveChannel,
     this.mediaServerRecord,
+    this.personEntry,
   });
 
   String get dedupeKey {
@@ -187,6 +199,8 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     (bucket: FloxSearchBucket.series, label: 'Series'),
     (bucket: FloxSearchBucket.soap, label: 'Soap'),
     (bucket: FloxSearchBucket.shows, label: 'Shows'),
+    (bucket: FloxSearchBucket.reality, label: 'Reality'),
+    (bucket: FloxSearchBucket.people, label: 'People'),
     (bucket: FloxSearchBucket.liveTv, label: 'Live TV'),
     (bucket: FloxSearchBucket.iptvVod, label: 'IPTV VOD'),
     (bucket: FloxSearchBucket.addons, label: 'Add-ons'),
@@ -271,6 +285,8 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     FloxSearchBucket.series: [],
     FloxSearchBucket.soap: [],
     FloxSearchBucket.shows: [],
+    FloxSearchBucket.reality: [],
+    FloxSearchBucket.people: [],
     FloxSearchBucket.liveTv: [],
     FloxSearchBucket.iptvVod: [],
     FloxSearchBucket.addons: [],
@@ -286,6 +302,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
   final TextEditingController _searchController = TextEditingController();
   late final FocusNode _searchBarFocus = widget.externalEntryFocusNode ??
       FocusNode(debugLabel: 'search_bar_pill');
+  final FocusNode _omAiBtnFocus = FocusNode(debugLabel: 'search_top_om_ai');
   final FocusNode _backPillFocus = FocusNode(debugLabel: 'search_back_pill');
   final FocusNode _homePillFocus = FocusNode(debugLabel: 'search_home_pill');
   final FocusNode _clearBtnFocus = FocusNode(debugLabel: 'search_top_clear');
@@ -338,6 +355,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
   @override
   void initState() {
     super.initState();
+    OmAiGlobalController.instance.enterSearchSurface();
     _scopedProviderName = widget.initialProviderName;
     _scopedProviderIds = widget.initialProviderIds ?? const [];
     final rawRegion = (widget.initialProviderRegion ?? '').trim().toUpperCase();
@@ -436,6 +454,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
   void dispose() {
     _isDisposed = true;
     _searchSeq++;
+    OmAiGlobalController.instance.leaveSearchSurface();
     if (_subscribedRoute != null) {
       floxRouteObserver.unsubscribe(this);
       _subscribedRoute = null;
@@ -448,6 +467,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     if (widget.externalEntryFocusNode == null) {
       _searchBarFocus.dispose();
     }
+    _omAiBtnFocus.dispose();
     _clearBtnFocus.dispose();
     _searchGoBtnFocus.dispose();
     _actionSpaceFocus.dispose();
@@ -562,7 +582,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
 
   void _focusSearchRightTarget() {
     _safeFocusFirst(
-      [_clearBtnFocus, _searchGoBtnFocus, _sourceTabNodes.first],
+      [_omAiBtnFocus, _clearBtnFocus, _searchGoBtnFocus, _sourceTabNodes.first],
       fallback: _searchBarFocus,
     );
   }
@@ -1270,6 +1290,168 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     });
   }
 
+  void _openSearchOmAiOverlay() {
+    final stateSummary = [
+      if (_query.trim().isNotEmpty) 'query="${_query.trim()}"',
+      'category=${_selectedBucket.name}',
+      if (!_selectedGenre.isAll) 'genre=${_selectedGenre.label}',
+      if (_selectedProvider != null) 'ott=${_selectedProvider!.name}',
+      if (!_selectedLanguage.isAll) 'lang=${_selectedLanguage.label}',
+      if (!_selectedYear.isAll) 'year=${_selectedYear.label}',
+      if (!_selectedMinScore.isAll) 'rating=${_selectedMinScore.label}',
+    ].join(', ');
+    showOmAiOverlay(
+      context: context,
+      currentScreenContext: OmAiScreenContext.home,
+      routeLabel: 'Search ($stateSummary)',
+      activeProfileId: FloxProfileStorage.activeProfileId,
+      returnFocusNode: _omAiBtnFocus,
+      onToolCall: _applyOmAiSearchTool,
+    );
+  }
+
+  void _applyOmAiSearchTool(OmAiToolCall tool) {
+    if (_isDisposed || !mounted) return;
+    final args = tool.args;
+    final q = (args['query'] ?? '').toString().trim();
+    final catRaw = (args['category'] ?? '').toString().toLowerCase().trim();
+    final genreRaw = (args['genre'] ?? '').toString().toLowerCase().trim();
+    final ottRaw = (args['ott'] ?? '').toString().toLowerCase().trim();
+    final langRaw = (args['lang'] ?? '').toString().toLowerCase().trim();
+    final yearRaw = (args['year'] ?? '').toString().trim();
+    final ratingRaw = (args['rating'] ?? '').toString().toLowerCase().trim();
+
+    setState(() {
+      if (q.isNotEmpty) {
+        _query = q;
+        _searchController.text = q;
+      }
+      if (catRaw.isNotEmpty) {
+        _selectedBucket = switch (catRaw) {
+          'movies' => FloxSearchBucket.movies,
+          'series' => FloxSearchBucket.series,
+          'soap' => FloxSearchBucket.soap,
+          'shows' => FloxSearchBucket.shows,
+          'reality' => FloxSearchBucket.reality,
+          'people' || 'actors' || 'directors' => FloxSearchBucket.people,
+          'live_tv' || 'live_sports' => FloxSearchBucket.liveTv,
+          'iptv_vod' => FloxSearchBucket.iptvVod,
+          'addons' => FloxSearchBucket.addons,
+          _ => FloxSearchBucket.all,
+        };
+      }
+      if (genreRaw.isNotEmpty) {
+        final visibleGenres = FloxGenres.visibleForProfile(
+          isAdultUnlocked: ParentalControlService.instance.isAdultUnlocked,
+        );
+        final match = visibleGenres.where((g) =>
+            g.id.toLowerCase() == genreRaw ||
+            g.label.toLowerCase() == genreRaw ||
+            g.label.toLowerCase().contains(genreRaw));
+        if (match.isNotEmpty) _selectedGenre = match.first;
+      }
+      if (ottRaw.isNotEmpty) {
+        final match = _ottProviders.where((p) =>
+            p.id.toLowerCase() == ottRaw ||
+            p.name.toLowerCase().contains(ottRaw));
+        if (match.isNotEmpty) _selectedProvider = match.first;
+      }
+      if (langRaw.isNotEmpty) {
+        final match = FloxDiscoverFilters.languages.where((l) =>
+            l.code.toLowerCase() == langRaw ||
+            l.label.toLowerCase().contains(langRaw));
+        if (match.isNotEmpty) _selectedLanguage = match.first;
+      }
+      if (yearRaw.isNotEmpty) {
+        final match = FloxDiscoverFilters.years.where((y) =>
+            y.label.toLowerCase().contains(yearRaw.toLowerCase()) ||
+            '${y.exactYear ?? ''}' == yearRaw);
+        if (match.isNotEmpty) _selectedYear = match.first;
+      }
+      if (ratingRaw.isNotEmpty) {
+        final numDigit = RegExp(r'\d+').firstMatch(ratingRaw)?.group(0) ?? '';
+        final match = FloxDiscoverFilters.ratings.where((r) =>
+            r.label.toLowerCase().contains(ratingRaw) ||
+            (numDigit.isNotEmpty && r.label.contains(numDigit)));
+        if (match.isNotEmpty) _selectedMinScore = match.first;
+      }
+      _hasActiveBrowseMode = _hasNonDefaultFilters;
+    });
+
+    if (_query.trim().isNotEmpty) {
+      _triggerFederatedSearch(_query.trim());
+    } else if (_hasActiveBrowseMode) {
+      _triggerDiscoverBrowse();
+    }
+  }
+
+  Future<List<FloxFederatedSearchItem>> _fetchTmdbPersonSearch({
+    required String apiKey,
+    required String query,
+  }) async {
+    if (apiKey.isEmpty || query.trim().isEmpty) return const [];
+    try {
+      final res = await FloxIptvIngestionService.getTmdb(
+        '/3/search/person',
+        apiKeyOrToken: apiKey,
+        queryParameters: {
+          'query': query.trim(),
+          'page': '1',
+          'include_adult':
+              ParentalControlService.instance.isAdultUnlocked.toString(),
+        },
+        timeout: const Duration(seconds: 7),
+      );
+      if (res.statusCode != 200) return const [];
+      final dec = jsonDecode(res.body);
+      final results = (dec is Map ? dec['results'] : null) as List? ?? const [];
+      final adultUnlocked = ParentalControlService.instance.isAdultUnlocked;
+      final out = <FloxFederatedSearchItem>[];
+      for (final raw in results.take(18)) {
+        if (raw is! Map) continue;
+        if (!adultUnlocked && raw['adult'] == true) continue;
+        final pid = (raw['id'] as num?)?.toInt();
+        final name = (raw['name'] ?? '').toString().trim();
+        if (pid == null || pid <= 0 || name.isEmpty) continue;
+        final dept = (raw['known_for_department'] ?? 'Actor').toString().trim();
+        final profilePath = (raw['profile_path'] ?? '').toString().trim();
+        final avatarUrl = profilePath.isNotEmpty
+            ? FloxPosterArtwork.normalizeImageUrl(profilePath, isAvatar: true)
+            : '';
+        final knownForRaw = (raw['known_for'] as List?) ?? const [];
+        final knownTitles = knownForRaw
+            .whereType<Map>()
+            .map((e) => (e['title'] ?? e['name'] ?? '').toString().trim())
+            .where((t) => t.isNotEmpty)
+            .take(3)
+            .join(', ');
+        final entry = CastCreditEntry(
+          name: name,
+          roleLabel: dept,
+          avatarUrl: avatarUrl.isNotEmpty ? avatarUrl : null,
+          tmdbPersonId: pid,
+        );
+        out.add(
+          FloxFederatedSearchItem(
+            id: 'person:$pid',
+            title: name,
+            meta: knownTitles.isNotEmpty ? '$dept • $knownTitles' : dept,
+            synopsis: knownTitles.isNotEmpty ? 'Known for: $knownTitles' : dept,
+            posterUrl: avatarUrl,
+            backdropUrl: avatarUrl,
+            sourceBadge: dept,
+            bucket: FloxSearchBucket.people,
+            mediaType: 'person',
+            personEntry: entry,
+          ),
+        );
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<void> _runFederatedNetworkSearch(String query, int seq) async {
     final apiKey = FloxSettingsStore.tmdbApiKey.trim();
     final variants = FloxMediaTaxonomy.expandSearchQueryVariants(query);
@@ -1278,6 +1460,8 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     final seriesMap = <String, FloxFederatedSearchItem>{};
     final soapMap = <String, FloxFederatedSearchItem>{};
     final showsMap = <String, FloxFederatedSearchItem>{};
+    final realityMap = <String, FloxFederatedSearchItem>{};
+    final peopleMap = <String, FloxFederatedSearchItem>{};
     final addonsMap = <String, FloxFederatedSearchItem>{};
 
     void addDeduped(
@@ -1297,6 +1481,9 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
       switch (item.bucket) {
         case FloxSearchBucket.soap:
           addDeduped(soapMap, item);
+          break;
+        case FloxSearchBucket.reality:
+          addDeduped(realityMap, item);
           break;
         case FloxSearchBucket.shows:
           addDeduped(showsMap, item);
@@ -1360,6 +1547,18 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
       }
       _movieTmdbPageLoaded = isScoped ? 2 : 3;
       _seriesTmdbPageLoaded = isScoped ? 2 : 3;
+
+      // Also search Actors / Actresses / Directors in parallel via TMDB /3/search/person
+      tasks.add(
+        _fetchTmdbPersonSearch(
+          apiKey: apiKey,
+          query: variants.first,
+        ).then((people) {
+          for (final p in people) {
+            peopleMap.putIfAbsent(p.id, () => p);
+          }
+        }),
+      );
     }
 
     // 2. All Installed Stremio Catalog Addons declaring "search"
@@ -1465,6 +1664,8 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     var seriesList = seriesMap.values.toList();
     var soapList = soapMap.values.toList();
     var showsList = showsMap.values.toList();
+    final realityList = realityMap.values.toList();
+    final peopleList = peopleMap.values.toList();
     var addonsList = addonsMap.values.toList();
 
     // Proactively resolve missing/metahub posters across all platforms so zero cards render blank
@@ -1484,6 +1685,8 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
       _resultsByBucket[FloxSearchBucket.series] = seriesList;
       _resultsByBucket[FloxSearchBucket.soap] = soapList;
       _resultsByBucket[FloxSearchBucket.shows] = showsList;
+      _resultsByBucket[FloxSearchBucket.reality] = realityList;
+      _resultsByBucket[FloxSearchBucket.people] = peopleList;
       _resultsByBucket[FloxSearchBucket.addons] = addonsList;
       _isSearchingNetwork = false;
     });
@@ -1627,7 +1830,10 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
             : FloxMediaCategory.movies;
         final bucket = switch (cat) {
           FloxMediaCategory.soap => FloxSearchBucket.soap,
-          FloxMediaCategory.shows => FloxSearchBucket.shows,
+          FloxMediaCategory.shows => rawGenreIds
+                  .any((g) => (g as num?)?.toInt() == 10764)
+              ? FloxSearchBucket.reality
+              : FloxSearchBucket.shows,
           FloxMediaCategory.series => FloxSearchBucket.series,
           _ => FloxSearchBucket.movies,
         };
@@ -1729,7 +1935,10 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
             : FloxMediaCategory.movies;
         final bucket = switch (cat) {
           FloxMediaCategory.soap => FloxSearchBucket.soap,
-          FloxMediaCategory.shows => FloxSearchBucket.shows,
+          FloxMediaCategory.shows => rawGenreIds
+                  .any((g) => (g as num?)?.toInt() == 10764)
+              ? FloxSearchBucket.reality
+              : FloxSearchBucket.shows,
           FloxMediaCategory.series => FloxSearchBucket.series,
           _ => FloxSearchBucket.movies,
         };
@@ -1868,6 +2077,35 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
 
   void _openItem(FloxFederatedSearchItem item) {
     unawaited(_recordRecentSearch(_query));
+
+    final person = item.personEntry;
+    if (item.bucket == FloxSearchBucket.people && person != null) {
+      showDialog<void>(
+        context: context,
+        barrierColor: Colors.black.withValues(alpha: 0.78),
+        builder: (ctx) => FloxActorProfileModal(
+          person: person,
+          profileFuture: fetchFloxActorProfile(person),
+          onOpenTitle: (credit) {
+            Navigator.of(ctx).pop();
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => FloxDetailsScreen(
+                  mediaId: 'tmdb:${credit.tmdbId}',
+                  mediaType: credit.mediaType,
+                  initialTitle: credit.title,
+                  initialMeta: credit.releaseYear,
+                  initialSynopsis: credit.overview,
+                  initialBackdropUrl: credit.backdropUrl,
+                  initialRating: credit.rating,
+                ),
+              ),
+            );
+          },
+        ),
+      );
+      return;
+    }
 
     final ch = item.liveChannel;
     if (item.bucket == FloxSearchBucket.liveTv && ch != null) {
@@ -2296,6 +2534,11 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
             Navigator.of(context).maybePop();
             return KeyEventResult.handled;
           }
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.contextMenu) {
+            _openSearchOmAiOverlay();
+            return KeyEventResult.handled;
+          }
           return _handlePhysicalKeyboardEvent(node, event);
         },
         child: Scaffold(
@@ -2353,25 +2596,56 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          // Full-width On-Demand Search Bar
-                          FloxSearchBar(
-                            controller: _searchController,
-                            focusNode: _searchBarFocus,
-                            width: double.infinity,
-                            hintText: 'Search movies, series, IPTV...',
-                            showLoading: _isSearchingNetwork,
-                            accentColor: _accentCyan,
-                            fillColor: const Color(0xFF141B2B),
-                            onChanged: _setQuery,
-                            onSubmitted: _setQuery,
-                            onClear: _clearQuery,
-                            onMoveUp: widget.onMoveUpToExploreTab ??
-                                () => _safeFocus(_backPillFocus),
-                            onMoveDown: () => _safeFocusFirst(
-                              [_actionSpaceFocus, _keyboardAnchorFocus],
-                              fallback: _searchBarFocus,
-                            ),
-                            onMoveRight: _focusSearchRightTarget,
+                          // Top Row: On-Demand Search Bar + Single Inline OM AI Button
+                          Row(
+                            children: [
+                              Expanded(
+                                child: FloxSearchBar(
+                                  controller: _searchController,
+                                  focusNode: _searchBarFocus,
+                                  width: double.infinity,
+                                  hintText: 'Search movies, series, people, IPTV...',
+                                  showLoading: _isSearchingNetwork,
+                                  accentColor: _accentCyan,
+                                  fillColor: const Color(0xFF141B2B),
+                                  onChanged: _setQuery,
+                                  onSubmitted: _setQuery,
+                                  onClear: _clearQuery,
+                                  onMoveUp: widget.onMoveUpToExploreTab ??
+                                      () {
+                                        if (!widget.embeddedInExplore) {
+                                          _safeFocus(_backPillFocus);
+                                        }
+                                      },
+                                  onMoveDown: () => _safeFocusFirst(
+                                    [_actionSpaceFocus, _keyboardAnchorFocus],
+                                    fallback: _searchBarFocus,
+                                  ),
+                                  onMoveRight: _focusSearchRightTarget,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              OmAiOrbPillButton(
+                                focusNode: _omAiBtnFocus,
+                                height: 38,
+                                onTap: _openSearchOmAiOverlay,
+                                onMoveUp: widget.onMoveUpToExploreTab ??
+                                    () {
+                                      if (!widget.embeddedInExplore) {
+                                        _safeFocus(_backPillFocus);
+                                      }
+                                    },
+                                onMoveLeft: () => _safeFocus(_searchBarFocus),
+                                onMoveRight: () => _safeFocusFirst(
+                                  [_sourceTabNodes.first, _filterGenreFocus],
+                                  fallback: _omAiBtnFocus,
+                                ),
+                                onMoveDown: () => _safeFocusFirst(
+                                  [_actionModeFocus, _actionClearFocus],
+                                  fallback: _omAiBtnFocus,
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 10),
 
@@ -2673,6 +2947,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                                 height: 36,
                                 child: ListView.separated(
                                   scrollDirection: Axis.horizontal,
+                                  padding: const EdgeInsets.only(right: 28),
                                   itemCount: _sourceTabs.length,
                                   separatorBuilder: (_, _) =>
                                       const SizedBox(width: 8),
@@ -2727,11 +3002,12 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                                 ),
                               ),
                               const SizedBox(height: 8),
-                              // Row 2: Complete Standardized Discover Filter Bar
+                              // Row 2: Complete Standardized Discover Filter Bar (trailing padding prevents right-edge clipping)
                               SizedBox(
                                 height: 36,
                                 child: ListView(
                                   scrollDirection: Axis.horizontal,
+                                  padding: const EdgeInsets.only(right: 28),
                                   children: [
                                     _SearchPillButton(
                                       focusNode: _filterGenreFocus,

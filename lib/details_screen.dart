@@ -278,21 +278,27 @@ class TmdbActorProfile {
   final int personId;
   final String name;
   final String biography;
+  final String knownForDepartment;
   final String? birthday;
   final String? placeOfBirth;
   final String? profileUrl;
   final List<TmdbPersonCreditItem> movies;
   final List<TmdbPersonCreditItem> series;
+  final List<TmdbPersonCreditItem> shows;
+  final List<TmdbPersonCreditItem> directed;
 
   const TmdbActorProfile({
     required this.personId,
     required this.name,
     required this.biography,
+    this.knownForDepartment = '',
     this.birthday,
     this.placeOfBirth,
     this.profileUrl,
     this.movies = const [],
     this.series = const [],
+    this.shows = const [],
+    this.directed = const [],
   });
 }
 
@@ -385,6 +391,10 @@ class FloxDetailsScreen extends StatefulWidget {
   @override
   State<FloxDetailsScreen> createState() => _FloxDetailsScreenState();
 }
+
+/// Public cached TMDB person fetcher shared by Details & Search People profiles.
+Future<TmdbActorProfile?> fetchFloxActorProfile(CastCreditEntry person) =>
+    _FloxDetailsScreenState.fetchActorProfile(person);
 
 class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
   static const Color _tvAccent = Color(0xFF00D4FF);
@@ -3340,7 +3350,9 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
 
   static final Map<String, TmdbActorProfile> _actorProfileCache = {};
 
-  Future<TmdbActorProfile?> _fetchActorProfile(CastCreditEntry person) async {
+  static Future<TmdbActorProfile?> fetchActorProfile(
+    CastCreditEntry person,
+  ) async {
     final idKey = person.tmdbPersonId != null && person.tmdbPersonId! > 0
         ? 'id:${person.tmdbPersonId}'
         : null;
@@ -3400,33 +3412,41 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
       final bio = (data['biography'] ?? '').toString().trim();
       final birthday = (data['birthday'] ?? '').toString().trim();
       final birthPlace = (data['place_of_birth'] ?? '').toString().trim();
+      final knownForDept =
+          (data['known_for_department'] ?? '').toString().trim();
       final adultUnlocked = ParentalControlService.instance.isAdultUnlocked;
 
       final combinedCredits =
           (data['combined_credits'] as Map?) ?? const <String, dynamic>{};
       final rawCast = (combinedCredits['cast'] as List?) ?? const [];
+      final rawCrew = (combinedCredits['crew'] as List?) ?? const [];
 
       final seenKeys = <String>{};
       final movies = <TmdbPersonCreditItem>[];
       final series = <TmdbPersonCreditItem>[];
+      final shows = <TmdbPersonCreditItem>[];
+      final directed = <TmdbPersonCreditItem>[];
+      final seenDirected = <String>{};
 
-      for (final raw in rawCast) {
-        if (raw is! Map) continue;
-        if (!adultUnlocked && raw['adult'] == true) continue;
-        final rawType = (raw['media_type'] ?? '').toString().trim().toLowerCase();
-        if (rawType != 'movie' && rawType != 'tv') continue;
+      TmdbPersonCreditItem? parseCredit(
+        dynamic raw, {
+        required String roleText,
+      }) {
+        if (raw is! Map) return null;
+        if (!adultUnlocked && raw['adult'] == true) return null;
+        final rawType =
+            (raw['media_type'] ?? '').toString().trim().toLowerCase();
+        if (rawType != 'movie' && rawType != 'tv') return null;
         final tmdbId = (raw['id'] as num?)?.toInt();
-        if (tmdbId == null || tmdbId <= 0) continue;
-        final dedupKey = '${rawType}_$tmdbId';
-        if (!seenKeys.add(dedupKey)) continue;
+        if (tmdbId == null || tmdbId <= 0) return null;
 
         final itemTitle =
             (raw['title'] ?? raw['name'] ?? '').toString().trim();
-        if (itemTitle.isEmpty) continue;
+        if (itemTitle.isEmpty) return null;
 
         final posterPath = (raw['poster_path'] ?? '').toString().trim();
         final backdropPath = (raw['backdrop_path'] ?? '').toString().trim();
-        if (posterPath.isEmpty) continue;
+        if (posterPath.isEmpty) return null;
 
         final rawDate =
             (raw['release_date'] ?? raw['first_air_date'] ?? '').toString();
@@ -3443,11 +3463,11 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
           backdropPath,
           isBackdrop: true,
         );
-        final item = TmdbPersonCreditItem(
+        return TmdbPersonCreditItem(
           tmdbId: tmdbId,
           mediaType: rawType == 'tv' ? 'series' : 'movie',
           title: itemTitle,
-          character: (raw['character'] ?? '').toString().trim(),
+          character: roleText,
           releaseYear: year,
           rating: voteAvg > 0 ? voteAvg.toStringAsFixed(1) : '',
           overview: (raw['overview'] ?? '').toString().trim(),
@@ -3456,10 +3476,55 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
           popularity: popularity,
           voteCount: voteCount,
         );
+      }
+
+      for (final raw in rawCast) {
+        if (raw is! Map) continue;
+        final rawType =
+            (raw['media_type'] ?? '').toString().trim().toLowerCase();
+        final tmdbId = (raw['id'] as num?)?.toInt();
+        if (tmdbId == null || tmdbId <= 0) continue;
+        final dedupKey = '${rawType}_$tmdbId';
+        if (!seenKeys.add(dedupKey)) continue;
+        final item = parseCredit(
+          raw,
+          roleText: (raw['character'] ?? '').toString().trim(),
+        );
+        if (item == null) continue;
         if (rawType == 'tv') {
-          series.add(item);
+          final rawGenreIds = (raw['genre_ids'] as List?) ?? const [];
+          final genreSet = rawGenreIds
+              .map((g) => (g as num?)?.toInt() ?? -1)
+              .toSet();
+          final isSoapOrShow = genreSet.contains(10766) ||
+              genreSet.contains(10764) ||
+              genreSet.contains(10767);
+          if (isSoapOrShow) {
+            shows.add(item);
+          } else {
+            series.add(item);
+          }
         } else {
           movies.add(item);
+        }
+      }
+
+      for (final raw in rawCrew) {
+        if (raw is! Map) continue;
+        final job = (raw['job'] ?? '').toString().trim().toLowerCase();
+        if (job != 'director' && job != 'series director') continue;
+        final rawType =
+            (raw['media_type'] ?? '').toString().trim().toLowerCase();
+        final tmdbId = (raw['id'] as num?)?.toInt();
+        if (tmdbId == null || tmdbId <= 0) continue;
+        final dedupKey = '${rawType}_$tmdbId';
+        if (!seenDirected.add(dedupKey)) continue;
+        final item = parseCredit(
+          raw,
+          roleText: (raw['job'] ?? 'Director').toString().trim(),
+        );
+        if (item != null) {
+          directed.add(item);
         }
       }
 
@@ -3471,11 +3536,14 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
 
       movies.sort(creditComparator);
       series.sort(creditComparator);
+      shows.sort(creditComparator);
+      directed.sort(creditComparator);
 
       final profile = TmdbActorProfile(
         personId: personId,
         name: (data['name'] ?? person.name).toString().trim(),
         biography: bio,
+        knownForDepartment: knownForDept,
         birthday: birthday.isNotEmpty ? birthday : null,
         placeOfBirth: birthPlace.isNotEmpty ? birthPlace : null,
         profileUrl: pPath.isNotEmpty
@@ -3483,6 +3551,8 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
             : person.avatarUrl,
         movies: movies.take(24).toList(),
         series: series.take(24).toList(),
+        shows: shows.take(24).toList(),
+        directed: directed.take(24).toList(),
       );
 
       _actorProfileCache['id:$personId'] = profile;
@@ -3492,6 +3562,9 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
       return null;
     }
   }
+
+  Future<TmdbActorProfile?> _fetchActorProfile(CastCreditEntry person) =>
+      fetchActorProfile(person);
 
   void _showCreditSummaryDialog(CastCreditEntry person) {
     showDialog<void>(

@@ -22,6 +22,7 @@ class OmAiGlobalController extends ChangeNotifier {
 
   String _rawRouteName = '';
   int _sportsSurfaceDepth = 0;
+  int _searchSurfaceDepth = 0;
 
   void enterSportsSurface() {
     _sportsSurfaceDepth++;
@@ -35,17 +36,31 @@ class OmAiGlobalController extends ChangeNotifier {
     WidgetsBinding.instance.addPostFrameCallback((_) => refreshVisibility());
   }
 
+  void enterSearchSurface() {
+    _searchSurfaceDepth++;
+    WidgetsBinding.instance.addPostFrameCallback((_) => refreshVisibility());
+  }
+
+  void leaveSearchSurface() {
+    if (_searchSurfaceDepth > 0) {
+      _searchSurfaceDepth--;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => refreshVisibility());
+  }
+
   bool _shouldHideGlobalOrb() {
     final lower = _rawRouteName.toLowerCase();
     final isHiddenRoute = lower.contains('splash') ||
         lower.contains('profileselection') ||
         lower.contains('sports') ||
-        lower.contains('matchdetail');
+        lower.contains('matchdetail') ||
+        lower.contains('search');
     final shell = FloxNavShell.instance;
     final inSportsTab = shell.selectedMenuIndex == 4;
     return isHiddenRoute ||
         inSportsTab ||
         _sportsSurfaceDepth > 0 ||
+        _searchSurfaceDepth > 0 ||
         shell.isFullScreenVideo;
   }
 
@@ -179,6 +194,34 @@ class OmAiGlobalController extends ChangeNotifier {
           default:
             shell.onSelectMenuIndex?.call(1);
         }
+
+      case 'search_all_sources':
+        final query = (call.args['query'] ?? '').toString().trim();
+        final category =
+            (call.args['category'] ?? 'all').toString().toLowerCase().trim();
+        final genre = (call.args['genre'] ?? '').toString().trim();
+        final bucket = switch (category) {
+          'movies' => FloxSearchBucket.movies,
+          'series' => FloxSearchBucket.series,
+          'soap' => FloxSearchBucket.soap,
+          'shows' => FloxSearchBucket.shows,
+          'reality' => FloxSearchBucket.reality,
+          'people' || 'actors' || 'directors' => FloxSearchBucket.people,
+          'live_tv' || 'live_sports' => FloxSearchBucket.liveTv,
+          'iptv_vod' => FloxSearchBucket.iptvVod,
+          'addons' => FloxSearchBucket.addons,
+          _ => FloxSearchBucket.all,
+        };
+        nav?.push(
+          MaterialPageRoute(
+            settings: const RouteSettings(name: 'Search'),
+            builder: (_) => FloxSearchScreen(
+              initialQuery: query,
+              initialBucket: bucket,
+              initialGenreId: genre.isNotEmpty ? genre : null,
+            ),
+          ),
+        );
 
       case 'search_and_open':
         final query = (call.args['query'] ?? '').toString().trim();
