@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.6',
+      title: 'Fix: IPTV / Stalker Form Click-to-Edit & Smooth D-Pad Navigation',
+      changes: [
+        'Upgraded _IptvInputField to a strict click-to-edit pattern separating outer D-pad focus containers from keyboard-locked inner TextFields (readOnly: true, canRequestFocus: false, skipTraversal: true) so focusing a field on Fire TV never pops the keyboard',
+        'Opening the Fire OS keyboard now happens only on explicit OK / Select / Enter (or tap), and pressing Done, Enter, Back, or single-line Up/Down immediately hides the keyboard and restores D-pad focus',
+        'Wired OrderedTraversalPolicy, NumericFocusOrder, and explicit arrowUp / arrowDown / arrowLeft / arrowRight handlers across both the IPTV Playlists form and Quick Add Playlist dialog (mode tabs → Playlist Name → URL → mode fields → EPG URL → Add/Save/Cancel buttons)',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.5',
       title: 'Fix: Live TV Sports Filter Row D-Pad Traversal',
       changes: [

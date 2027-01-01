@@ -838,15 +838,19 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     final headerCtrl = TextEditingController();
     final epgCtrl = TextEditingController();
 
-    final nameFocus = FocusNode();
-    final primaryFocus = FocusNode();
-    final userFocus = FocusNode();
-    final passFocus = FocusNode();
-    final macFocus = FocusNode();
-    final headerFocus = FocusNode();
-    final epgFocus = FocusNode();
-    final cancelFocus = FocusNode();
-    final saveFocus = FocusNode();
+    final nameFocus = FocusNode(debugLabel: 'quick_add_name');
+    final primaryFocus = FocusNode(debugLabel: 'quick_add_url');
+    final userFocus = FocusNode(debugLabel: 'quick_add_user');
+    final passFocus = FocusNode(debugLabel: 'quick_add_pass');
+    final macFocus = FocusNode(debugLabel: 'quick_add_mac');
+    final headerFocus = FocusNode(debugLabel: 'quick_add_header');
+    final epgFocus = FocusNode(debugLabel: 'quick_add_epg');
+    final cancelFocus = FocusNode(debugLabel: 'quick_add_cancel');
+    final saveFocus = FocusNode(debugLabel: 'quick_add_save');
+    final modeFocusNodes = List<FocusNode>.generate(
+      5,
+      (i) => FocusNode(debugLabel: 'quick_add_mode_$i'),
+    );
     String? stalkerError;
     bool stalkerConnecting = false;
 
@@ -854,13 +858,8 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
       context: context,
       builder: (ctx) => TvBackScope(
         canPop: true,
-        onDismissOverlay: () {
-          if (FloxTvBackCoordinator.tryDismissActiveTextInput(ctx)) {
-            if (saveFocus.canRequestFocus) saveFocus.requestFocus();
-            return true;
-          }
-          return false;
-        },
+        onDismissOverlay: () =>
+            FloxTvBackCoordinator.tryDismissActiveTextInput(ctx),
         child: StatefulBuilder(
             builder: (context, setDlgState) {
               String primaryLabel = 'M3U Playlist URL';
@@ -879,6 +878,7 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                 primaryHint = 'https://stream.example.com/live/index.m3u8';
               }
 
+              final activeModeFocus = modeFocusNodes[selectedType.index];
               final primaryNext = selectedType == IptvSourceLoginType.xtreamLogin
                   ? userFocus
                   : (selectedType == IptvSourceLoginType.stalkerLogin
@@ -886,6 +886,40 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                       : (selectedType == IptvSourceLoginType.m3u8Login
                           ? headerFocus
                           : epgFocus));
+              final epgPrev = selectedType == IptvSourceLoginType.xtreamLogin
+                  ? passFocus
+                  : (selectedType == IptvSourceLoginType.stalkerLogin
+                      ? macFocus
+                      : (selectedType == IptvSourceLoginType.m3u8Login
+                          ? headerFocus
+                          : primaryFocus));
+              const modeEntries = [
+                (
+                  IptvSourceLoginType.fromUrl,
+                  'From URL',
+                  Icons.link_rounded,
+                ),
+                (
+                  IptvSourceLoginType.fromFile,
+                  'From File',
+                  Icons.insert_drive_file_outlined,
+                ),
+                (
+                  IptvSourceLoginType.xtreamLogin,
+                  'Xtream Codes',
+                  Icons.dns_rounded,
+                ),
+                (
+                  IptvSourceLoginType.stalkerLogin,
+                  'Stalker Portal',
+                  Icons.router_rounded,
+                ),
+                (
+                  IptvSourceLoginType.m3u8Login,
+                  'Direct M3U8',
+                  Icons.live_tv_rounded,
+                ),
+              ];
 
               return AlertDialog(
                 backgroundColor: const Color(0xFF131824),
@@ -904,246 +938,354 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                 content: SizedBox(
                   width: 480,
                   child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            for (final entry in const [
-                              (
-                                IptvSourceLoginType.fromUrl,
-                                'From URL',
-                                Icons.link_rounded,
-                              ),
-                              (
-                                IptvSourceLoginType.fromFile,
-                                'From File',
-                                Icons.insert_drive_file_outlined,
-                              ),
-                              (
-                                IptvSourceLoginType.xtreamLogin,
-                                'Xtream Codes',
-                                Icons.dns_rounded,
-                              ),
-                              (
-                                IptvSourceLoginType.stalkerLogin,
-                                'Stalker Portal',
-                                Icons.router_rounded,
-                              ),
-                              (
-                                IptvSourceLoginType.m3u8Login,
-                                'Direct M3U8',
-                                Icons.live_tv_rounded,
-                              ),
-                            ])
-                              FloxTvFocusable(
-                                autofocus:
-                                    entry.$1 == IptvSourceLoginType.fromUrl,
-                                borderRadius: BorderRadius.circular(10),
-                                onTap: () => setDlgState(() {
-                                  selectedType = entry.$1;
-                                  stalkerError = null;
-                                }),
-                                builder: (_, focused) {
-                                  final isSel = selectedType == entry.$1;
-                                  return Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 11,
-                                      vertical: 7,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: isSel
-                                          ? _tvAccent
-                                          : (focused
-                                              ? _tvFocusFill
-                                              : const Color(0xFF0E131F)),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: focused
-                                            ? Colors.white
-                                            : (isSel
-                                                ? _tvAccent
-                                                : Colors.white24),
-                                        width: focused ? 2.2 : 1.1,
-                                      ),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          entry.$3,
-                                          size: 14,
-                                          color: isSel
-                                              ? const Color(0xFF0A111F)
-                                              : Colors.white70,
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          entry.$2,
-                                          style: TextStyle(
-                                            color: isSel
-                                                ? const Color(0xFF0A111F)
-                                                : Colors.white70,
-                                            fontSize:
-                                                FloxTypography.subtitleSize,
-                                            fontWeight: FontWeight.w800,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                },
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        FloxTvDialogTextField(
-                          controller: nameCtrl,
-                          focusNode: nameFocus,
-                          nextFocusNode: primaryFocus,
-                          labelText: 'Playlist Name',
-                          hintText: 'Live TV / Sports',
-                        ),
-                        const SizedBox(height: 10),
-                        FloxTvDialogTextField(
-                          controller: primaryCtrl,
-                          focusNode: primaryFocus,
-                          prevFocusNode: nameFocus,
-                          nextFocusNode: primaryNext,
-                          maxLines:
-                              selectedType == IptvSourceLoginType.fromFile ? 3 : 1,
-                          labelText: primaryLabel,
-                          hintText: primaryHint,
-                        ),
-                        if (selectedType == IptvSourceLoginType.xtreamLogin) ...[
-                          const SizedBox(height: 10),
-                          Row(
+                    child: FocusTraversalGroup(
+                      policy: OrderedTraversalPolicy(),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
                             children: [
-                              Expanded(
-                                child: FloxTvDialogTextField(
-                                  controller: userCtrl,
-                                  focusNode: userFocus,
-                                  prevFocusNode: primaryFocus,
-                                  nextFocusNode: passFocus,
-                                  labelText: 'Username',
+                              for (int i = 0; i < modeEntries.length; i++)
+                                FocusTraversalOrder(
+                                  order: NumericFocusOrder(1.0 + i * 0.1),
+                                  child: FloxTvFocusable(
+                                    focusNode: modeFocusNodes[i],
+                                    autofocus: modeEntries[i].$1 ==
+                                        IptvSourceLoginType.fromUrl,
+                                    borderRadius: BorderRadius.circular(10),
+                                    onKeyEvent: (_, event) {
+                                      if (event is! KeyDownEvent &&
+                                          event is! KeyRepeatEvent) {
+                                        return KeyEventResult.ignored;
+                                      }
+                                      final key = event.logicalKey;
+                                      if (key == LogicalKeyboardKey.arrowDown) {
+                                        safeRequestFocus(nameFocus);
+                                        return KeyEventResult.handled;
+                                      }
+                                      if (key == LogicalKeyboardKey.arrowUp) {
+                                        return KeyEventResult.handled;
+                                      }
+                                      if (key == LogicalKeyboardKey.arrowLeft) {
+                                        if (i > 0) {
+                                          safeRequestFocus(
+                                            modeFocusNodes[i - 1],
+                                          );
+                                        }
+                                        return KeyEventResult.handled;
+                                      }
+                                      if (key ==
+                                          LogicalKeyboardKey.arrowRight) {
+                                        if (i < modeEntries.length - 1) {
+                                          safeRequestFocus(
+                                            modeFocusNodes[i + 1],
+                                          );
+                                        }
+                                        return KeyEventResult.handled;
+                                      }
+                                      return KeyEventResult.ignored;
+                                    },
+                                    onTap: () => setDlgState(() {
+                                      selectedType = modeEntries[i].$1;
+                                      stalkerError = null;
+                                    }),
+                                    builder: (_, focused) {
+                                      final isSel =
+                                          selectedType == modeEntries[i].$1;
+                                      final fgColor = focused
+                                          ? kFloxTvInvertedText
+                                          : (isSel
+                                              ? kFloxTvAccent
+                                              : Colors.white70);
+                                      return Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 11,
+                                          vertical: 7,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: focused
+                                              ? kFloxTvFocusFill
+                                              : (isSel
+                                                  ? const Color(0xFF13293D)
+                                                  : const Color(0xFF0E131F)),
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                          border: Border.all(
+                                            color: focused
+                                                ? kFloxTvAccent
+                                                : (isSel
+                                                    ? kFloxTvAccent
+                                                    : Colors.white24),
+                                            width: focused
+                                                ? 2.0
+                                                : (isSel ? 1.5 : 1.1),
+                                          ),
+                                          boxShadow: focused
+                                              ? kFloxTvDoubleRingShadows
+                                              : null,
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              modeEntries[i].$3,
+                                              size: 14,
+                                              color: fgColor,
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              modeEntries[i].$2,
+                                              style: TextStyle(
+                                                color: fgColor,
+                                                fontSize:
+                                                    FloxTypography.subtitleSize,
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          FocusTraversalOrder(
+                            order: const NumericFocusOrder(2.0),
+                            child: _IptvInputField(
+                              controller: nameCtrl,
+                              focusNode: nameFocus,
+                              prevFocusNode: activeModeFocus,
+                              nextFocusNode: primaryFocus,
+                              label: 'Playlist Name',
+                              hint: 'Live TV / Sports',
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          FocusTraversalOrder(
+                            order: const NumericFocusOrder(3.0),
+                            child: _IptvInputField(
+                              controller: primaryCtrl,
+                              focusNode: primaryFocus,
+                              prevFocusNode: nameFocus,
+                              nextFocusNode: primaryNext,
+                              maxLines:
+                                  selectedType == IptvSourceLoginType.fromFile
+                                      ? 3
+                                      : 1,
+                              label: primaryLabel,
+                              hint: primaryHint,
+                            ),
+                          ),
+                          if (selectedType ==
+                              IptvSourceLoginType.xtreamLogin) ...[
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: FocusTraversalOrder(
+                                    order: const NumericFocusOrder(4.0),
+                                    child: _IptvInputField(
+                                      controller: userCtrl,
+                                      focusNode: userFocus,
+                                      prevFocusNode: primaryFocus,
+                                      nextFocusNode: epgFocus,
+                                      rightFocusNode: passFocus,
+                                      label: 'Username',
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: FocusTraversalOrder(
+                                    order: const NumericFocusOrder(4.1),
+                                    child: _IptvInputField(
+                                      controller: passCtrl,
+                                      focusNode: passFocus,
+                                      prevFocusNode: primaryFocus,
+                                      nextFocusNode: epgFocus,
+                                      leftFocusNode: userFocus,
+                                      obscureText: true,
+                                      label: 'Password',
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                          if (selectedType ==
+                              IptvSourceLoginType.stalkerLogin) ...[
+                            const SizedBox(height: 10),
+                            FocusTraversalOrder(
+                              order: const NumericFocusOrder(4.0),
+                              child: _IptvInputField(
+                                controller: macCtrl,
+                                focusNode: macFocus,
+                                prevFocusNode: primaryFocus,
+                                nextFocusNode: epgFocus,
+                                label: 'MAC Address',
+                                hint: '00:1A:79:XX:XX:XX',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: FloxTypography.bodyTitleSize,
+                                  fontFamily: 'monospace',
                                 ),
                               ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: FloxTvDialogTextField(
-                                  controller: passCtrl,
-                                  focusNode: passFocus,
-                                  prevFocusNode: userFocus,
-                                  nextFocusNode: epgFocus,
-                                  obscureText: true,
-                                  labelText: 'Password',
+                            ),
+                            if (stalkerError != null &&
+                                stalkerError!.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF3B1520),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: const Color(0xFFF87171)
+                                        .withValues(alpha: 0.65),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.error_outline_rounded,
+                                      color: Color(0xFFFCA5A5),
+                                      size: 16,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        stalkerError!,
+                                        style: const TextStyle(
+                                          color: Color(0xFFFECACA),
+                                          fontSize: FloxTypography.subtitleSize,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
-                          ),
-                        ],
-                        if (selectedType ==
-                            IptvSourceLoginType.stalkerLogin) ...[
-                          const SizedBox(height: 10),
-                          FloxTvDialogTextField(
-                            controller: macCtrl,
-                            focusNode: macFocus,
-                            prevFocusNode: primaryFocus,
-                            nextFocusNode: epgFocus,
-                            labelText: 'MAC Address',
-                            hintText: '00:1A:79:XX:XX:XX',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: FloxTypography.bodyTitleSize,
-                              fontFamily: 'monospace',
-                            ),
-                          ),
-                          if (stalkerError != null &&
-                              stalkerError!.isNotEmpty) ...[
-                            const SizedBox(height: 8),
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF3B1520),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: const Color(0xFFF87171)
-                                      .withValues(alpha: 0.65),
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  const Icon(
-                                    Icons.error_outline_rounded,
-                                    color: Color(0xFFFCA5A5),
-                                    size: 16,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      stalkerError!,
-                                      style: const TextStyle(
-                                        color: Color(0xFFFECACA),
-                                        fontSize: FloxTypography.subtitleSize,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                          ],
+                          if (selectedType ==
+                              IptvSourceLoginType.m3u8Login) ...[
+                            const SizedBox(height: 10),
+                            FocusTraversalOrder(
+                              order: const NumericFocusOrder(4.0),
+                              child: _IptvInputField(
+                                controller: headerCtrl,
+                                focusNode: headerFocus,
+                                prevFocusNode: primaryFocus,
+                                nextFocusNode: epgFocus,
+                                label: 'Custom User-Agent / Referer (optional)',
+                                hint: 'User-Agent=OmiaTV/1.0',
                               ),
                             ),
                           ],
-                        ],
-                        if (selectedType == IptvSourceLoginType.m3u8Login) ...[
                           const SizedBox(height: 10),
-                          FloxTvDialogTextField(
-                            controller: headerCtrl,
-                            focusNode: headerFocus,
-                            prevFocusNode: primaryFocus,
-                            nextFocusNode: epgFocus,
-                            labelText: 'Custom User-Agent / Referer (optional)',
-                            hintText: 'User-Agent=OmiaTV/1.0',
+                          FocusTraversalOrder(
+                            order: const NumericFocusOrder(5.0),
+                            child: _IptvInputField(
+                              controller: epgCtrl,
+                              focusNode: epgFocus,
+                              prevFocusNode: epgPrev,
+                              nextFocusNode: saveFocus,
+                              textInputAction: TextInputAction.done,
+                              label: 'EPG URL (XMLTV, optional)',
+                              hint: 'https://example.com/epg.xml',
+                            ),
                           ),
                         ],
-                        const SizedBox(height: 10),
-                        FloxTvDialogTextField(
-                          controller: epgCtrl,
-                          focusNode: epgFocus,
-                          prevFocusNode: primaryNext,
-                          nextFocusNode: saveFocus,
-                          textInputAction: TextInputAction.done,
-                          labelText: 'EPG URL (XMLTV, optional)',
-                          hintText: 'https://example.com/epg.xml',
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
                 actions: [
-                  TextButton(
-                    focusNode: cancelFocus,
-                    onPressed: () => Navigator.pop(ctx),
-                    child: const Text(
-                      'Cancel',
-                      style: TextStyle(color: Colors.white70),
+                  FocusTraversalOrder(
+                    order: const NumericFocusOrder(6.0),
+                    child: FloxTvFocusable(
+                      focusNode: cancelFocus,
+                      borderRadius: BorderRadius.circular(10),
+                      idleFillColor: const Color(0xFF182032),
+                      focusFillColor: kFloxTvFocusFill,
+                      idleBorderColor: Colors.white24,
+                      focusBorderColor: kFloxTvAccent,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 9,
+                      ),
+                      onKeyEvent: (_, event) {
+                        if (event is! KeyDownEvent &&
+                            event is! KeyRepeatEvent) {
+                          return KeyEventResult.ignored;
+                        }
+                        final key = event.logicalKey;
+                        if (key == LogicalKeyboardKey.arrowUp) {
+                          safeRequestFocus(epgFocus);
+                          return KeyEventResult.handled;
+                        }
+                        if (key == LogicalKeyboardKey.arrowDown) {
+                          return KeyEventResult.handled;
+                        }
+                        if (key == LogicalKeyboardKey.arrowRight) {
+                          safeRequestFocus(saveFocus);
+                          return KeyEventResult.handled;
+                        }
+                        return KeyEventResult.ignored;
+                      },
+                      onTap: () => Navigator.pop(ctx),
+                      child: const Text(
+                        'Cancel',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
                   ),
-                  ElevatedButton(
-                    focusNode: saveFocus,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _tvAccent,
-                      foregroundColor: _tvBg,
-                    ),
-                    onPressed: stalkerConnecting
-                        ? null
-                        : () async {
+                  FocusTraversalOrder(
+                    order: const NumericFocusOrder(6.1),
+                    child: FloxTvFocusable(
+                      focusNode: saveFocus,
+                      borderRadius: BorderRadius.circular(10),
+                      idleFillColor: const Color(0xFF14293D),
+                      focusFillColor: kFloxTvFocusFill,
+                      idleBorderColor: kFloxTvAccent,
+                      focusBorderColor: kFloxTvAccent,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 9,
+                      ),
+                      onKeyEvent: (_, event) {
+                        if (event is! KeyDownEvent &&
+                            event is! KeyRepeatEvent) {
+                          return KeyEventResult.ignored;
+                        }
+                        final key = event.logicalKey;
+                        if (key == LogicalKeyboardKey.arrowUp) {
+                          safeRequestFocus(epgFocus);
+                          return KeyEventResult.handled;
+                        }
+                        if (key == LogicalKeyboardKey.arrowDown) {
+                          return KeyEventResult.handled;
+                        }
+                        if (key == LogicalKeyboardKey.arrowLeft) {
+                          safeRequestFocus(cancelFocus);
+                          return KeyEventResult.handled;
+                        }
+                        return KeyEventResult.ignored;
+                      },
+                      onTap: stalkerConnecting
+                          ? null
+                          : () async {
                       final primary = primaryCtrl.text.trim();
                       if (primary.isEmpty) return;
 
@@ -1273,9 +1415,10 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                           ),
                         );
                     },
-                    child: Text(
-                      stalkerConnecting ? 'Connecting…' : 'Save Playlist',
-                      style: const TextStyle(fontWeight: FontWeight.w800),
+                      child: Text(
+                        stalkerConnecting ? 'Connecting…' : 'Save Playlist',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
                     ),
                   ),
                 ],
@@ -1300,6 +1443,9 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
     epgFocus.dispose();
     cancelFocus.dispose();
     saveFocus.dispose();
+    for (final node in modeFocusNodes) {
+      node.dispose();
+    }
   }
 
   Future<void> _quickConnectMediaServerDialog() async {
@@ -6253,13 +6399,32 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   FocusTraversalGroup(
-                    policy: ReadingOrderTraversalPolicy(),
+                    policy: OrderedTraversalPolicy(),
                     child: Row(
                       children: [
                         FloxCompactBackButton(
                           focusNode: _backBtnFocus,
                           autofocus: true,
                           tooltip: 'Back',
+                          onKeyEvent: (_, event) {
+                            if (event is! KeyDownEvent &&
+                                event is! KeyRepeatEvent) {
+                              return KeyEventResult.ignored;
+                            }
+                            final key = event.logicalKey;
+                            if (key == LogicalKeyboardKey.arrowRight) {
+                              safeRequestFocus(_qrImportFocus);
+                              return KeyEventResult.handled;
+                            }
+                            if (key == LogicalKeyboardKey.arrowDown &&
+                                sources.isEmpty) {
+                              safeRequestFocus(
+                                _modeFocusNodes[_selectedLoginType.index],
+                              );
+                              return KeyEventResult.handled;
+                            }
+                            return KeyEventResult.ignored;
+                          },
                           onPressed: () {
                             if (Navigator.of(context).canPop()) {
                               Navigator.of(context).pop();
@@ -6317,6 +6482,24 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
                             horizontal: 12,
                             vertical: 8,
                           ),
+                          onKeyEvent: (_, event) {
+                            if (event is! KeyDownEvent &&
+                                event is! KeyRepeatEvent) {
+                              return KeyEventResult.ignored;
+                            }
+                            final key = event.logicalKey;
+                            if (key == LogicalKeyboardKey.arrowLeft) {
+                              safeRequestFocus(_backBtnFocus);
+                              return KeyEventResult.handled;
+                            }
+                            if (key == LogicalKeyboardKey.arrowDown) {
+                              safeRequestFocus(
+                                _modeFocusNodes[_selectedLoginType.index],
+                              );
+                              return KeyEventResult.handled;
+                            }
+                            return KeyEventResult.ignored;
+                          },
                           onTap: () => FloxQrImportService.showImportDialog(
                             context,
                             initialTarget: FloxQrTarget.playlist,
@@ -6786,250 +6969,343 @@ class _FloxIptvPlaylistsScreenState extends State<FloxIptvPlaylistsScreen> {
                     ),
                     const SizedBox(width: 24),
                     Expanded(
-                      child: FocusTraversalGroup(
-                        policy: ReadingOrderTraversalPolicy(),
-                        child: ListView(
-                        children: [
-                          FocusTraversalGroup(
-                            policy: ReadingOrderTraversalPolicy(),
-                            child: Wrap(
-                            spacing: 10,
-                            runSpacing: 10,
-                            children: [
-                              _IptvModeCard(
-                                focusNode: _modeFocusNodes[0],
-                                icon: Icons.link_rounded,
-                                title: 'From URL',
-                                subtitle: 'M3U / M3U8 link',
-                                selected: _selectedLoginType ==
-                                    IptvSourceLoginType.fromUrl,
-                                onTap: () => setState(
-                                  () => _selectedLoginType =
-                                      IptvSourceLoginType.fromUrl,
-                                ),
-                              ),
-                              _IptvModeCard(
-                                focusNode: _modeFocusNodes[1],
-                                icon: Icons.folder_open_rounded,
-                                title: 'From file',
-                                subtitle: 'File or #EXTM3U',
-                                selected: _selectedLoginType ==
-                                    IptvSourceLoginType.fromFile,
-                                onTap: () => setState(
-                                  () => _selectedLoginType =
-                                      IptvSourceLoginType.fromFile,
-                                ),
-                              ),
-                              _IptvModeCard(
-                                focusNode: _modeFocusNodes[2],
-                                icon: Icons.vpn_key_outlined,
-                                title: 'Xtream login',
-                                subtitle: 'Server, user, pass',
-                                selected: _selectedLoginType ==
-                                    IptvSourceLoginType.xtreamLogin,
-                                onTap: () => setState(
-                                  () => _selectedLoginType =
-                                      IptvSourceLoginType.xtreamLogin,
-                                ),
-                              ),
-                              _IptvModeCard(
-                                focusNode: _modeFocusNodes[3],
-                                icon: Icons.router_outlined,
-                                title: 'Stalker login',
-                                subtitle: 'Portal & MAC',
-                                selected: _selectedLoginType ==
-                                    IptvSourceLoginType.stalkerLogin,
-                                onTap: () => setState(
-                                  () => _selectedLoginType =
-                                      IptvSourceLoginType.stalkerLogin,
-                                ),
-                              ),
-                              _IptvModeCard(
-                                focusNode: _modeFocusNodes[4],
-                                icon: Icons.stream_rounded,
-                                title: 'M3U8 login',
-                                subtitle: 'HLS & headers',
-                                selected: _selectedLoginType ==
-                                    IptvSourceLoginType.m3u8Login,
-                                onTap: () => setState(
-                                  () => _selectedLoginType =
-                                      IptvSourceLoginType.m3u8Login,
-                                ),
-                              ),
-                            ],
-                          ),
-                          ),
-                          const SizedBox(height: 14),
-                          _IptvInputField(
-                            controller: _nameCtrl,
-                            focusNode: _nameFocus,
-                            prevFocusNode: _modeFocusNodes.first,
-                            nextFocusNode: _urlFocus,
-                            icon: Icons.label_outline_rounded,
-                            label: 'Playlist Name',
-                            hint: 'My Live TV / Sports Portal',
-                          ),
-                          const SizedBox(height: 10),
-                          _IptvInputField(
-                            controller: _urlOrServerCtrl,
-                            focusNode: _urlFocus,
-                            prevFocusNode: _nameFocus,
-                            nextFocusNode: _selectedLoginType ==
-                                    IptvSourceLoginType.xtreamLogin
-                                ? _userFocus
-                                : (_selectedLoginType ==
-                                        IptvSourceLoginType.stalkerLogin
-                                    ? _macFocus
-                                    : (_selectedLoginType ==
-                                            IptvSourceLoginType.m3u8Login
-                                        ? _headerFocus
-                                        : _epgFocus)),
-                            icon: Icons.link_rounded,
-                            label: _primaryInputLabel,
-                            hint: _primaryInputHint,
-                          ),
-                          if (_selectedLoginType ==
-                              IptvSourceLoginType.xtreamLogin) ...[
-                            const SizedBox(height: 10),
-                            Row(
+                      child: Builder(
+                        builder: (_) {
+                          final activeModeFocus =
+                              _modeFocusNodes[_selectedLoginType.index];
+                          final urlNext = _selectedLoginType ==
+                                  IptvSourceLoginType.xtreamLogin
+                              ? _userFocus
+                              : (_selectedLoginType ==
+                                      IptvSourceLoginType.stalkerLogin
+                                  ? _macFocus
+                                  : (_selectedLoginType ==
+                                          IptvSourceLoginType.m3u8Login
+                                      ? _headerFocus
+                                      : _epgFocus));
+                          final epgPrev = _selectedLoginType ==
+                                  IptvSourceLoginType.xtreamLogin
+                              ? _passFocus
+                              : (_selectedLoginType ==
+                                      IptvSourceLoginType.stalkerLogin
+                                  ? _macFocus
+                                  : (_selectedLoginType ==
+                                          IptvSourceLoginType.m3u8Login
+                                      ? _headerFocus
+                                      : _urlFocus));
+                          const modeDefs = [
+                            (
+                              IptvSourceLoginType.fromUrl,
+                              Icons.link_rounded,
+                              'From URL',
+                              'M3U / M3U8 link',
+                            ),
+                            (
+                              IptvSourceLoginType.fromFile,
+                              Icons.folder_open_rounded,
+                              'From file',
+                              'File or #EXTM3U',
+                            ),
+                            (
+                              IptvSourceLoginType.xtreamLogin,
+                              Icons.vpn_key_outlined,
+                              'Xtream login',
+                              'Server, user, pass',
+                            ),
+                            (
+                              IptvSourceLoginType.stalkerLogin,
+                              Icons.router_outlined,
+                              'Stalker login',
+                              'Portal & MAC',
+                            ),
+                            (
+                              IptvSourceLoginType.m3u8Login,
+                              Icons.stream_rounded,
+                              'M3U8 login',
+                              'HLS & headers',
+                            ),
+                          ];
+                          return FocusTraversalGroup(
+                            policy: OrderedTraversalPolicy(),
+                            child: ListView(
                               children: [
-                                Expanded(
+                                Wrap(
+                                  spacing: 10,
+                                  runSpacing: 10,
+                                  children: [
+                                    for (int i = 0; i < modeDefs.length; i++)
+                                      FocusTraversalOrder(
+                                        order: NumericFocusOrder(1.0 + i * 0.1),
+                                        child: _IptvModeCard(
+                                          focusNode: _modeFocusNodes[i],
+                                          icon: modeDefs[i].$2,
+                                          title: modeDefs[i].$3,
+                                          subtitle: modeDefs[i].$4,
+                                          selected: _selectedLoginType ==
+                                              modeDefs[i].$1,
+                                          onKeyEvent: (_, event) {
+                                            if (event is! KeyDownEvent &&
+                                                event is! KeyRepeatEvent) {
+                                              return KeyEventResult.ignored;
+                                            }
+                                            final key = event.logicalKey;
+                                            if (key ==
+                                                LogicalKeyboardKey.arrowDown) {
+                                              safeRequestFocus(_nameFocus);
+                                              return KeyEventResult.handled;
+                                            }
+                                            if (key ==
+                                                LogicalKeyboardKey.arrowUp) {
+                                              safeRequestFocus(_qrImportFocus);
+                                              return KeyEventResult.handled;
+                                            }
+                                            if (key ==
+                                                LogicalKeyboardKey.arrowLeft) {
+                                              if (i > 0) {
+                                                safeRequestFocus(
+                                                  _modeFocusNodes[i - 1],
+                                                );
+                                                return KeyEventResult.handled;
+                                              }
+                                              return KeyEventResult.ignored;
+                                            }
+                                            if (key ==
+                                                LogicalKeyboardKey.arrowRight) {
+                                              if (i < modeDefs.length - 1) {
+                                                safeRequestFocus(
+                                                  _modeFocusNodes[i + 1],
+                                                );
+                                              }
+                                              return KeyEventResult.handled;
+                                            }
+                                            return KeyEventResult.ignored;
+                                          },
+                                          onTap: () => setState(() {
+                                            _selectedLoginType = modeDefs[i].$1;
+                                            _stalkerFormError = null;
+                                          }),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 14),
+                                FocusTraversalOrder(
+                                  order: const NumericFocusOrder(2.0),
                                   child: _IptvInputField(
-                                    controller: _userCtrl,
-                                    focusNode: _userFocus,
-                                    prevFocusNode: _urlFocus,
-                                    nextFocusNode: _passFocus,
-                                    icon: Icons.person_outline_rounded,
-                                    label: 'Username',
-                                    hint: 'xtream_username',
+                                    controller: _nameCtrl,
+                                    focusNode: _nameFocus,
+                                    prevFocusNode: activeModeFocus,
+                                    nextFocusNode: _urlFocus,
+                                    icon: Icons.label_outline_rounded,
+                                    label: 'Playlist Name',
+                                    hint: 'My Live TV / Sports Portal',
                                   ),
                                 ),
-                                const SizedBox(width: 10),
-                                Expanded(
+                                const SizedBox(height: 10),
+                                FocusTraversalOrder(
+                                  order: const NumericFocusOrder(3.0),
                                   child: _IptvInputField(
-                                    controller: _passCtrl,
-                                    focusNode: _passFocus,
-                                    prevFocusNode: _userFocus,
-                                    nextFocusNode: _epgFocus,
-                                    icon: Icons.lock_outline_rounded,
-                                    label: 'Password',
-                                    hint: '••••••••••••',
-                                    obscureText: true,
+                                    controller: _urlOrServerCtrl,
+                                    focusNode: _urlFocus,
+                                    prevFocusNode: _nameFocus,
+                                    nextFocusNode: urlNext,
+                                    icon: Icons.link_rounded,
+                                    label: _primaryInputLabel,
+                                    hint: _primaryInputHint,
+                                  ),
+                                ),
+                                if (_selectedLoginType ==
+                                    IptvSourceLoginType.xtreamLogin) ...[
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: FocusTraversalOrder(
+                                          order: const NumericFocusOrder(4.0),
+                                          child: _IptvInputField(
+                                            controller: _userCtrl,
+                                            focusNode: _userFocus,
+                                            prevFocusNode: _urlFocus,
+                                            nextFocusNode: _epgFocus,
+                                            rightFocusNode: _passFocus,
+                                            icon: Icons.person_outline_rounded,
+                                            label: 'Username',
+                                            hint: 'xtream_username',
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: FocusTraversalOrder(
+                                          order: const NumericFocusOrder(4.1),
+                                          child: _IptvInputField(
+                                            controller: _passCtrl,
+                                            focusNode: _passFocus,
+                                            prevFocusNode: _urlFocus,
+                                            nextFocusNode: _epgFocus,
+                                            leftFocusNode: _userFocus,
+                                            icon: Icons.lock_outline_rounded,
+                                            label: 'Password',
+                                            hint: '••••••••••••',
+                                            obscureText: true,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                                if (_selectedLoginType ==
+                                    IptvSourceLoginType.stalkerLogin) ...[
+                                  const SizedBox(height: 10),
+                                  FocusTraversalOrder(
+                                    order: const NumericFocusOrder(4.0),
+                                    child: _IptvInputField(
+                                      controller: _macCtrl,
+                                      focusNode: _macFocus,
+                                      prevFocusNode: _urlFocus,
+                                      nextFocusNode: _epgFocus,
+                                      icon: Icons.memory_rounded,
+                                      label: 'MAC Address',
+                                      hint: '00:1A:79:XX:XX:XX',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: FloxTypography.bodyTitleSize,
+                                        fontFamily: 'monospace',
+                                      ),
+                                    ),
+                                  ),
+                                  if (_stalkerFormError != null &&
+                                      _stalkerFormError!.isNotEmpty) ...[
+                                    const SizedBox(height: 8),
+                                    Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 8,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF3B1520),
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(
+                                          color: const Color(0xFFF87171)
+                                              .withValues(alpha: 0.65),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.error_outline_rounded,
+                                            color: Color(0xFFFCA5A5),
+                                            size: 16,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              _stalkerFormError!,
+                                              style: const TextStyle(
+                                                color: Color(0xFFFECACA),
+                                                fontSize:
+                                                    FloxTypography.subtitleSize,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                                if (_selectedLoginType ==
+                                    IptvSourceLoginType.m3u8Login) ...[
+                                  const SizedBox(height: 10),
+                                  FocusTraversalOrder(
+                                    order: const NumericFocusOrder(4.0),
+                                    child: _IptvInputField(
+                                      controller: _headerCtrl,
+                                      focusNode: _headerFocus,
+                                      prevFocusNode: _urlFocus,
+                                      nextFocusNode: _epgFocus,
+                                      icon: Icons.http_rounded,
+                                      label:
+                                          'Custom User-Agent / Referer (optional)',
+                                      hint: 'User-Agent=OmiaTV/1.0',
+                                    ),
+                                  ),
+                                ],
+                                const SizedBox(height: 10),
+                                FocusTraversalOrder(
+                                  order: const NumericFocusOrder(5.0),
+                                  child: _IptvInputField(
+                                    controller: _epgCtrl,
+                                    focusNode: _epgFocus,
+                                    prevFocusNode: epgPrev,
+                                    nextFocusNode: _addPlaylistBtnFocus,
+                                    textInputAction: TextInputAction.done,
+                                    icon: Icons.notes_rounded,
+                                    label: 'EPG URL (XMLTV, optional)',
+                                    hint: 'https://example.com/epg.xml',
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: FocusTraversalOrder(
+                                    order: const NumericFocusOrder(6.0),
+                                    child: FloxTvFocusable(
+                                      focusNode: _addPlaylistBtnFocus,
+                                      borderRadius: BorderRadius.circular(10),
+                                      idleFillColor: const Color(0xFF14293D),
+                                      focusFillColor: kFloxTvFocusFill,
+                                      idleBorderColor: kFloxTvAccent,
+                                      focusBorderColor: kFloxTvAccent,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 18,
+                                        vertical: 11,
+                                      ),
+                                      onKeyEvent: (_, event) {
+                                        if (event is! KeyDownEvent &&
+                                            event is! KeyRepeatEvent) {
+                                          return KeyEventResult.ignored;
+                                        }
+                                        final key = event.logicalKey;
+                                        if (key == LogicalKeyboardKey.arrowUp) {
+                                          safeRequestFocus(_epgFocus);
+                                          return KeyEventResult.handled;
+                                        }
+                                        if (key ==
+                                            LogicalKeyboardKey.arrowDown) {
+                                          return KeyEventResult.handled;
+                                        }
+                                        return KeyEventResult.ignored;
+                                      },
+                                      onTap: _stalkerConnecting
+                                          ? null
+                                          : _addPlaylistSource,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(Icons.add_rounded,
+                                              size: 16),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            _stalkerConnecting
+                                                ? 'Connecting…'
+                                                : 'Add Playlist',
+                                            style: const TextStyle(
+                                              fontSize:
+                                                  FloxTypography.bodyTitleSize,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ],
                             ),
-                          ],
-                          if (_selectedLoginType ==
-                              IptvSourceLoginType.stalkerLogin) ...[
-                            const SizedBox(height: 10),
-                            _IptvInputField(
-                              controller: _macCtrl,
-                              focusNode: _macFocus,
-                              prevFocusNode: _urlFocus,
-                              nextFocusNode: _epgFocus,
-                              icon: Icons.memory_rounded,
-                              label: 'MAC Address',
-                              hint: '00:1A:79:XX:XX:XX',
-                            ),
-                            if (_stalkerFormError != null &&
-                                _stalkerFormError!.isNotEmpty) ...[
-                              const SizedBox(height: 8),
-                              Container(
-                                width: double.infinity,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 8,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF3B1520),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(
-                                    color: const Color(0xFFF87171)
-                                        .withValues(alpha: 0.65),
-                                  ),
-                                ),
-                                child: Row(
-                                  children: [
-                                    const Icon(
-                                      Icons.error_outline_rounded,
-                                      color: Color(0xFFFCA5A5),
-                                      size: 16,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        _stalkerFormError!,
-                                        style: const TextStyle(
-                                          color: Color(0xFFFECACA),
-                                          fontSize: FloxTypography.subtitleSize,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ],
-                          if (_selectedLoginType ==
-                              IptvSourceLoginType.m3u8Login) ...[
-                            const SizedBox(height: 10),
-                            _IptvInputField(
-                              controller: _headerCtrl,
-                              focusNode: _headerFocus,
-                              prevFocusNode: _urlFocus,
-                              nextFocusNode: _epgFocus,
-                              icon: Icons.http_rounded,
-                              label: 'Custom User-Agent / Referer (optional)',
-                              hint: 'User-Agent=OmiaTV/1.0',
-                            ),
-                          ],
-                          const SizedBox(height: 10),
-                          _IptvInputField(
-                            controller: _epgCtrl,
-                            focusNode: _epgFocus,
-                            prevFocusNode: _selectedLoginType ==
-                                    IptvSourceLoginType.xtreamLogin
-                                ? _passFocus
-                                : (_selectedLoginType ==
-                                        IptvSourceLoginType.stalkerLogin
-                                    ? _macFocus
-                                    : (_selectedLoginType ==
-                                            IptvSourceLoginType.m3u8Login
-                                        ? _headerFocus
-                                        : _urlFocus)),
-                            nextFocusNode: _addPlaylistBtnFocus,
-                            textInputAction: TextInputAction.done,
-                            icon: Icons.notes_rounded,
-                            label: 'EPG URL (XMLTV, optional)',
-                            hint: 'https://example.com/epg.xml',
-                          ),
-                          const SizedBox(height: 14),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: ElevatedButton.icon(
-                              focusNode: _addPlaylistBtnFocus,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF38BDF8),
-                                foregroundColor: const Color(0xFF090B10),
-                              ),
-                              onPressed: _stalkerConnecting
-                                  ? null
-                                  : _addPlaylistSource,
-                              icon: const Icon(Icons.add_rounded, size: 16),
-                              label: Text(
-                                _stalkerConnecting
-                                    ? 'Connecting…'
-                                    : 'Add Playlist',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                          );
+                        },
                       ),
                     ),
                   ],
@@ -7050,6 +7326,7 @@ class _IptvModeCard extends StatelessWidget {
   final String title;
   final String subtitle;
   final bool selected;
+  final KeyEventResult Function(FocusNode node, KeyEvent event)? onKeyEvent;
   final VoidCallback onTap;
 
   const _IptvModeCard({
@@ -7058,109 +7335,360 @@ class _IptvModeCard extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.selected,
+    this.onKeyEvent,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    const accent = Color(0xFF38BDF8);
     return FloxTvFocusable(
       focusNode: focusNode,
+      onKeyEvent: onKeyEvent,
       borderRadius: BorderRadius.circular(12),
       onTap: onTap,
-      builder: (context, focused) => Container(
-        width: 155,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        decoration: BoxDecoration(
-          color: focused || selected
-              ? const Color(0xFF162032)
-              : const Color(0xFF111520),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: focused || selected
-                ? accent
-                : Colors.white.withValues(alpha: 0.08),
-            width: focused ? 2.0 : (selected ? 1.6 : 1.0),
+      builder: (context, focused) {
+        final titleColor = focused
+            ? kFloxTvInvertedText
+            : (selected ? kFloxTvAccent : Colors.white);
+        final subColor = focused
+            ? kFloxTvInvertedText.withValues(alpha: 0.78)
+            : Colors.white.withValues(alpha: 0.55);
+        return Container(
+          width: 155,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          decoration: BoxDecoration(
+            color: focused
+                ? kFloxTvFocusFill
+                : (selected
+                    ? const Color(0xFF13293D)
+                    : const Color(0xFF111520)),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: focused || selected
+                  ? kFloxTvAccent
+                  : Colors.white.withValues(alpha: 0.1),
+              width: focused ? 2.0 : (selected ? 1.5 : 1.0),
+            ),
+            boxShadow: focused ? kFloxTvDoubleRingShadows : null,
           ),
-        ),
-        child: Column(
-          children: [
-            Icon(icon, size: 18, color: selected || focused ? accent : Colors.white70),
-            const SizedBox(height: 6),
-            Text(
-              title,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: FloxTypography.bodyTitleSize,
-                fontWeight: FontWeight.w800,
+          child: Column(
+            children: [
+              Icon(
+                icon,
+                size: 18,
+                color: focused
+                    ? kFloxTvInvertedText
+                    : (selected ? kFloxTvAccent : Colors.white70),
               ),
-            ),
-            Text(
-              subtitle,
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.5),
-                fontSize: FloxTypography.subtitleSize,
+              const SizedBox(height: 6),
+              Text(
+                title,
+                style: TextStyle(
+                  color: titleColor,
+                  fontSize: FloxTypography.bodyTitleSize,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
-            ),
-          ],
-        ),
-      ),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  color: subColor,
+                  fontSize: FloxTypography.subtitleSize,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
 
-class _IptvInputField extends StatelessWidget {
+class _IptvInputField extends StatefulWidget {
   final TextEditingController controller;
-  final FocusNode? focusNode;
+  final FocusNode focusNode;
   final FocusNode? nextFocusNode;
   final FocusNode? prevFocusNode;
+  final FocusNode? leftFocusNode;
+  final FocusNode? rightFocusNode;
   final TextInputAction? textInputAction;
-  final IconData icon;
+  final IconData? icon;
   final String label;
-  final String hint;
+  final String? hint;
   final bool obscureText;
+  final int maxLines;
+  final TextStyle? style;
+  final bool autofocus;
 
   const _IptvInputField({
     required this.controller,
-    this.focusNode,
+    required this.focusNode,
     this.nextFocusNode,
     this.prevFocusNode,
+    this.leftFocusNode,
+    this.rightFocusNode,
     this.textInputAction,
-    required this.icon,
+    this.icon,
     required this.label,
-    required this.hint,
+    this.hint,
     this.obscureText = false,
+    this.maxLines = 1,
+    this.style,
+    this.autofocus = false,
   });
 
   @override
-  Widget build(BuildContext context) {
-    final effectiveFocus = focusNode;
-    if (effectiveFocus != null) {
-      return FloxTvDialogTextField(
-        controller: controller,
-        focusNode: effectiveFocus,
-        nextFocusNode: nextFocusNode,
-        prevFocusNode: prevFocusNode,
-        textInputAction: textInputAction,
-        prefixIcon: icon,
-        labelText: label,
-        hintText: hint,
-        obscureText: obscureText,
-      );
+  State<_IptvInputField> createState() => _IptvInputFieldState();
+}
+
+class _IptvInputFieldState extends State<_IptvInputField> {
+  late final FocusNode _inputFocusNode;
+  bool _isEditing = false;
+  bool _navFocused = false;
+  bool _inputFocused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _inputFocusNode = FocusNode(
+      debugLabel: '${widget.focusNode.debugLabel ?? 'iptv_field'}_input',
+      canRequestFocus: false,
+      skipTraversal: true,
+    );
+    _inputFocusNode.addListener(_onInputFocusChanged);
+  }
+
+  @override
+  void dispose() {
+    _inputFocusNode.removeListener(_onInputFocusChanged);
+    _inputFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _onInputFocusChanged() {
+    final hasFocus = _inputFocusNode.hasFocus;
+    if (hasFocus) {
+      if (mounted && !_inputFocused) {
+        setState(() => _inputFocused = true);
+      }
+      return;
     }
-    return TextField(
-      controller: controller,
-      obscureText: obscureText,
-      style: const TextStyle(color: Colors.white, fontSize: FloxTypography.bodyTitleSize),
-      decoration: InputDecoration(
-        prefixIcon: Icon(icon, size: 16, color: Colors.white54),
-        labelText: label,
-        hintText: hint,
-        filled: true,
-        fillColor: const Color(0xFF111520),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+    final wasFocused = _inputFocused;
+    if (mounted && _inputFocused) {
+      setState(() => _inputFocused = false);
+    }
+    if (wasFocused && _isEditing) {
+      _lockKeyboard();
+    }
+  }
+
+  void _lockKeyboard() {
+    _isEditing = false;
+    _inputFocusNode.canRequestFocus = false;
+    _inputFocusNode.skipTraversal = true;
+    SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _enterEditMode() {
+    if (_isEditing) {
+      safeRequestFocus(_inputFocusNode, isMounted: () => mounted);
+      SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+      return;
+    }
+    _inputFocusNode.canRequestFocus = true;
+    _inputFocusNode.skipTraversal = false;
+    setState(() => _isEditing = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_isEditing) return;
+      safeRequestFocus(_inputFocusNode, isMounted: () => mounted);
+      SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+    });
+  }
+
+  void _exitEditMode({FocusNode? moveTo}) {
+    final target = moveTo ?? widget.focusNode;
+    _isEditing = false;
+    _inputFocused = false;
+    _inputFocusNode.canRequestFocus = false;
+    _inputFocusNode.skipTraversal = true;
+    if (_inputFocusNode.hasFocus) {
+      _inputFocusNode.unfocus();
+    }
+    SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+    if (mounted) {
+      setState(() {});
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      safeRequestFocus(target);
+    });
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    final key = event.logicalKey;
+
+    if (_isEditing) {
+      if (isTvBackKey(key)) {
+        if (event is KeyDownEvent) {
+          _exitEditMode(moveTo: widget.focusNode);
+        }
+        return KeyEventResult.handled;
+      }
+      if (widget.maxLines == 1 &&
+          (event is KeyDownEvent || event is KeyRepeatEvent)) {
+        if (key == LogicalKeyboardKey.arrowDown) {
+          _exitEditMode(moveTo: widget.nextFocusNode ?? widget.focusNode);
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.arrowUp) {
+          _exitEditMode(moveTo: widget.prevFocusNode ?? widget.focusNode);
+          return KeyEventResult.handled;
+        }
+      }
+      return KeyEventResult.ignored;
+    }
+
+    if (event is KeyDownEvent && isTvSelectKey(key)) {
+      _enterEditMode();
+      return KeyEventResult.handled;
+    }
+    if (event is KeyDownEvent || event is KeyRepeatEvent) {
+      if (key == LogicalKeyboardKey.arrowDown) {
+        if (widget.nextFocusNode != null) {
+          safeRequestFocus(widget.nextFocusNode);
+        }
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowUp) {
+        if (widget.prevFocusNode != null) {
+          safeRequestFocus(widget.prevFocusNode);
+        }
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowLeft && widget.leftFocusNode != null) {
+        safeRequestFocus(widget.leftFocusNode);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowRight &&
+          widget.rightFocusNode != null) {
+        safeRequestFocus(widget.rightFocusNode);
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isHighlighted = _navFocused || _inputFocused || _isEditing;
+
+    return Focus(
+      focusNode: widget.focusNode,
+      autofocus: widget.autofocus,
+      onFocusChange: (focused) {
+        if (mounted && _navFocused != focused) {
+          setState(() => _navFocused = focused);
+        }
+        if (focused) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || !context.mounted) return;
+            safeEnsureVisible(
+              context,
+              alignment: 0.2,
+              duration: const Duration(milliseconds: 120),
+              curve: Curves.easeOut,
+            );
+          });
+        }
+      },
+      onKeyEvent: _handleKeyEvent,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _enterEditMode,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: isHighlighted ? [kFloxTvFocusGlow] : null,
+          ),
+          child: IgnorePointer(
+            ignoring: !_isEditing,
+            child: TextField(
+              controller: widget.controller,
+              focusNode: _inputFocusNode,
+              autofocus: false,
+              readOnly: !_isEditing,
+              showCursor: _isEditing,
+              enableInteractiveSelection: _isEditing,
+              obscureText: widget.obscureText,
+              maxLines: widget.maxLines,
+              cursorColor: kFloxTvAccent,
+              textInputAction: widget.textInputAction ??
+                  (widget.nextFocusNode != null
+                      ? TextInputAction.next
+                      : TextInputAction.done),
+              onEditingComplete: () {},
+              onSubmitted: (_) => _exitEditMode(moveTo: widget.focusNode),
+              style: widget.style ??
+                  const TextStyle(
+                    color: Colors.white,
+                    fontSize: FloxTypography.bodyTitleSize,
+                  ),
+              decoration: InputDecoration(
+                labelText: widget.label,
+                hintText: widget.hint,
+                prefixIcon: widget.icon != null
+                    ? Icon(
+                        widget.icon,
+                        size: 16,
+                        color: isHighlighted ? kFloxTvAccent : Colors.white54,
+                      )
+                    : null,
+                suffixIcon: isHighlighted
+                    ? Icon(
+                        _isEditing
+                            ? Icons.keyboard_hide_rounded
+                            : Icons.keyboard_rounded,
+                        size: 16,
+                        color: kFloxTvAccent,
+                      )
+                    : null,
+                labelStyle: TextStyle(
+                  color: isHighlighted
+                      ? kFloxTvAccent
+                      : Colors.white.withValues(alpha: 0.65),
+                  fontSize: FloxTypography.bodyTitleSize,
+                  fontWeight:
+                      isHighlighted ? FontWeight.w700 : FontWeight.normal,
+                ),
+                floatingLabelStyle: const TextStyle(
+                  color: kFloxTvAccent,
+                  fontSize: FloxTypography.bodyTitleSize,
+                  fontWeight: FontWeight.w700,
+                ),
+                hintStyle: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.35),
+                  fontSize: FloxTypography.bodyTitleSize,
+                ),
+                filled: true,
+                fillColor: kFloxTvBg,
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(
+                    color: isHighlighted ? kFloxTvAccent : Colors.white12,
+                    width: isHighlighted ? 2.5 : 1.0,
+                  ),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide:
+                      const BorderSide(color: kFloxTvAccent, width: 2.5),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );

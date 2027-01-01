@@ -64,8 +64,8 @@ class FloxVersionService {
   FloxVersionService._();
   static final FloxVersionService instance = FloxVersionService._();
 
-  static const String appVersion = '1.9.5';
-  static const String appBuildNumber = '254';
+  static const String appVersion = '1.9.6';
+  static const String appBuildNumber = '255';
   static const String gitSha =
       String.fromEnvironment('GIT_SHA', defaultValue: 'dev');
 

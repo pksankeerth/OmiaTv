@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.5",
-  "build_number": "254",
-  "buildNumber": 254,
+  "version": "1.9.6",
+  "build_number": "255",
+  "buildNumber": 255,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.5+254/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.6+255/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.5+254: Wired explicit D-pad Down/Up/Left/Right focus traversal from Live TV Row 1 (including Sports) through the Region and Sport filter rows and into the channel list."
+  "notes": "v1.9.6+255: IPTV/Stalker login form now uses click-to-edit fields so Fire TV keyboard opens only on OK/Select, with smooth OrderedTraversalPolicy vertical D-pad navigation."
 }
