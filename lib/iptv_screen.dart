@@ -10,6 +10,7 @@ import 'navigation/tv_back_handler.dart';
 import 'player_screen.dart';
 import 'profile_storage.dart';
 import 'services/flox_nav_shell.dart';
+import 'services/live_channel_aggregator.dart';
 import 'services/om_ai_profile_memory.dart';
 import 'services/sports_channel_matcher.dart';
 import 'services/sports_stream_verifier.dart';
@@ -340,6 +341,14 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   bool _isSyncRequestInFlight = false;
   bool _syncBannerDismissed = false;
   Set<String> _suppressedLogoUrls = const {};
+  bool _showUnavailableStreams = false;
+  int _deadStreamCount = 0;
+  bool _isAggregatedMode = false;
+  List<IptvChannelEntry> _aggPrimaryChannels = const [];
+  List<IptvChannelEntry> _aggOtherChannels = const [];
+  String _aggPrimaryName = '';
+  final FocusNode _showUnavailableFocus =
+      FocusNode(debugLabel: 'flox_live_show_unavailable');
 
   final ScrollController _channelScroll = ScrollController();
   final TextEditingController _searchCtrl = TextEditingController();
@@ -415,6 +424,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     _channelScroll.addListener(_onChannelListScroll);
     _db.revision.addListener(_onDbUpdated);
     _db.isSyncing.addListener(_onSyncStateChanged);
+    SportsStreamVerifier.instance.revision.addListener(_onProbeRevision);
     FloxExtendedSettingsStore.revision.addListener(_onSettingsChanged);
     _bootstrapData();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -496,6 +506,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     // Back returns in 1 step with zero UI-thread stall or ANR.
     _db.revision.removeListener(_onDbUpdated);
     _db.isSyncing.removeListener(_onSyncStateChanged);
+    SportsStreamVerifier.instance.revision.removeListener(_onProbeRevision);
     FloxExtendedSettingsStore.revision.removeListener(_onSettingsChanged);
     _player.cancelPendingOpens();
     _previewClosing = true;
@@ -544,6 +555,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     _searchFocusNode.dispose();
     _firstChannelFocus.dispose();
     _emptyActionFocus.dispose();
+    _showUnavailableFocus.dispose();
     for (final node in _channelRowFocusNodes.values) {
       node.dispose();
     }
@@ -567,6 +579,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     _previewFullscreenFocus.dispose();
     _db.revision.removeListener(_onDbUpdated);
     _db.isSyncing.removeListener(_onSyncStateChanged);
+    SportsStreamVerifier.instance.revision.removeListener(_onProbeRevision);
     FloxExtendedSettingsStore.revision.removeListener(_onSettingsChanged);
     _player.cancelPendingOpens();
     _previewClosing = true;
@@ -581,6 +594,79 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
 
   void _onSettingsChanged() {
     if (mounted && !_isExiting) setState(() {});
+  }
+
+  void _onProbeRevision() {
+    if (!mounted || _isExiting) return;
+    if (_isAggregatedMode) {
+      final agg = LiveChannelAggregator.instance;
+      final sortedPrimary = agg.sortByHealth(_aggPrimaryChannels);
+      final sortedOther = agg.sortByHealth(
+        _aggOtherChannels,
+        providerRanks: agg.enabledProviderPriorityRanks(),
+      );
+      setState(() {
+        _aggPrimaryChannels = sortedPrimary;
+        _aggOtherChannels = sortedOther;
+        _channels = _buildTwoTierChannelList(
+          primaryName: _aggPrimaryName,
+          primary: sortedPrimary,
+          other: sortedOther,
+        );
+      });
+    } else {
+      setState(() {});
+    }
+  }
+
+  bool get _shouldAggregateAcrossProviders =>
+      _sportsOnly ||
+      _selectedCountry != 'All Countries' ||
+      _searchQuery.trim().isNotEmpty ||
+      _favoritesOnly ||
+      _verifiedOnly;
+
+  List<IptvChannelEntry> _buildTwoTierChannelList({
+    required String primaryName,
+    required List<IptvChannelEntry> primary,
+    required List<IptvChannelEntry> other,
+  }) {
+    final out = <IptvChannelEntry>[];
+    if (primary.isNotEmpty) {
+      final label = primaryName.isNotEmpty ? primaryName : 'Primary';
+      out.add(
+        IptvChannelEntry(
+          id: '__HDR_PRIMARY__',
+          number: '',
+          name: 'Primary • $label (${primary.length})',
+          group: '',
+          currentProgram: '',
+          currentTimeRange: '',
+          nextProgram: '',
+          epgSynopsis: '',
+          streamUrl: '',
+          sourceName: primaryName,
+        ),
+      );
+      out.addAll(primary);
+    }
+    if (other.isNotEmpty) {
+      out.add(
+        IptvChannelEntry(
+          id: '__HDR_OTHER__',
+          number: '',
+          name: 'Other Verified Sources (${other.length})',
+          group: '',
+          currentProgram: '',
+          currentTimeRange: '',
+          nextProgram: '',
+          epgSynopsis: '',
+          streamUrl: '',
+        ),
+      );
+      out.addAll(other);
+    }
+    return out;
   }
 
   void _onDbUpdated() {
@@ -1036,6 +1122,100 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     if (_verifiedOnly) {
       await VerifiedSportsMatchStore.instance.ensureLoaded();
     }
+    if (_shouldAggregateAcrossProviders) {
+      final aggRes =
+          await LiveChannelAggregator.instance.aggregateCascadingChannels(
+        preferredProvider: _selectedProvider,
+        group: _selectedGroup,
+        country: _selectedCountry,
+        favoritesOnly: _favoritesOnly,
+        sportsOnly: _sportsOnly,
+        sportsRegion: effectiveRegion,
+        sportsLeague: _sportsLeague,
+        search: _searchQuery,
+        hideDeadWhenVerified: _verifiedOnly,
+        showUnavailable: _showUnavailableStreams,
+        extraFilter: isCricketQuery
+            ? (ch) =>
+                FloxIptvSportsFilter.matchesCricketChannel(ch) ||
+                computeSportsClassification(ch.name, ch.group)
+                    .sportsTags
+                    .contains('CRICKET')
+            : null,
+        limitPerQuery: (isCricketQuery || _verifiedOnly) ? 500 : 250,
+      );
+      final metaResults = await Future.wait([
+        _db.queryLiveGroups(providerName: _selectedProvider),
+        _db.getFavoriteIds('live'),
+        _db.queryLiveProviders(),
+      ]);
+      if (!mounted || _isExiting) return;
+      final grp = metaResults[0] as List<FloxGroupCount>;
+      final favs = metaResults[1] as Set<String>;
+      final provs = metaResults[2] as List<({String providerName, int count})>;
+
+      final combined = _buildTwoTierChannelList(
+        primaryName: aggRes.primaryProviderName,
+        primary: aggRes.primaryChannels,
+        other: aggRes.otherChannels,
+      );
+      final realChannels = [
+        ...aggRes.primaryChannels,
+        ...aggRes.otherChannels,
+      ];
+      final totalVisible = realChannels.length;
+
+      setState(() {
+        _providers = provs;
+        _groups = grp;
+        _favoriteIds = favs;
+        _isAggregatedMode = true;
+        _aggPrimaryName = aggRes.primaryProviderName;
+        _aggPrimaryChannels = aggRes.primaryChannels;
+        _aggOtherChannels = aggRes.otherChannels;
+        _deadStreamCount = aggRes.deadChannels.length;
+        _channels = combined;
+        _totalChannels = totalVisible;
+        _suppressedLogoUrls =
+            _IptvChannelLogoHelper.computeSuppressedLogoUrls(realChannels);
+        _loadingChannels = false;
+        _loadingMore = false;
+        if (realChannels.isNotEmpty &&
+            (_focusedChannel == null ||
+                !realChannels.any((c) => c.id == _focusedChannel!.id))) {
+          _focusedChannel = realChannels.first;
+        }
+      });
+
+      if (realChannels.isNotEmpty) {
+        unawaited(
+          LiveChannelAggregator.instance.probeChannels(
+            realChannels,
+            maxToProbe: 24,
+          ),
+        );
+      }
+
+      if (resetScroll && _channelScroll.hasClients) {
+        _channelScroll.jumpTo(0);
+      }
+      if (!_initialFocusRequested) {
+        _initialFocusRequested = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (realChannels.isNotEmpty &&
+              _firstChannelFocus.context != null &&
+              _firstChannelFocus.canRequestFocus) {
+            _firstChannelFocus.requestFocus();
+          } else if (_menuButtonFocus.context != null &&
+              _menuButtonFocus.canRequestFocus) {
+            _menuButtonFocus.requestFocus();
+          }
+        });
+      }
+      return;
+    }
+
     final results = await Future.wait([
       _db.queryLiveGroups(providerName: _selectedProvider),
       _db.getFavoriteIds('live'),
@@ -1081,6 +1261,10 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     );
 
     setState(() {
+      _isAggregatedMode = false;
+      _aggPrimaryChannels = const [];
+      _aggOtherChannels = const [];
+      _deadStreamCount = 0;
       _providers = provs;
       final isConfiguredProfile = _selectedProvider == _activeProfile?.name ||
           FloxSettingsStore.iptvSources
@@ -1123,7 +1307,11 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   }
 
   Future<void> _loadMoreChannels() async {
-    if (!mounted || _isExiting || _loadingMore || _channels.length >= _totalChannels) {
+    if (_isAggregatedMode ||
+        !mounted ||
+        _isExiting ||
+        _loadingMore ||
+        _channels.length >= _totalChannels) {
       return;
     }
     setState(() => _loadingMore = true);
@@ -2985,8 +3173,12 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
               for (final c in _channels)
                 if (c.sourceName.trim().isNotEmpty) c.sourceName.trim(),
             };
-            final showProviderPill =
-                _selectedProvider == 'All' && distinctProvidersInView.length > 1;
+            final showProviderPill = _isAggregatedMode ||
+                (_selectedProvider == 'All' &&
+                    distinctProvidersInView.length > 1);
+            final showDeadToggle = _isAggregatedMode &&
+                _verifiedOnly &&
+                (_deadStreamCount > 0 || _showUnavailableStreams);
             final firstFocusableIdx = _firstFocusableChannelIndex;
 
             return Column(
@@ -2997,9 +3189,33 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                     controller: _channelScroll,
                     padding:
                         const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    itemCount: _channels.length + (_loadingMore ? 1 : 0),
+                    itemCount: _channels.length +
+                        (_loadingMore ? 1 : 0) +
+                        (showDeadToggle ? 1 : 0),
                     separatorBuilder: (_, __) => const SizedBox(height: 5),
                     itemBuilder: (context, idx) {
+            if (showDeadToggle && idx == _channels.length) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: _LiveChipPill(
+                  focusNode: _showUnavailableFocus,
+                  icon: _showUnavailableStreams
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                  label: _showUnavailableStreams
+                      ? 'Hide unavailable'
+                      : 'Show unavailable ($_deadStreamCount)',
+                  selected: _showUnavailableStreams,
+                  compact: true,
+                  onPressed: () {
+                    setState(() {
+                      _showUnavailableStreams = !_showUnavailableStreams;
+                    });
+                    unawaited(_reloadGroupsAndChannels(resetScroll: false));
+                  },
+                ),
+              );
+            }
             if (idx >= _channels.length) {
               return const Padding(
                 padding: EdgeInsets.all(14),
@@ -3823,7 +4039,7 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.72),
+                              color: Colors.white.withValues(alpha: 0.78),
                               fontSize: 9.5,
                               fontWeight: FontWeight.w700,
                             ),
@@ -3832,24 +4048,96 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
                     ],
                   ),
                   const SizedBox(height: 3),
-                  Row(
-                    children: [
-                      const SizedBox(width: 72),
-                      Expanded(
-                        child: Text(
-                          ch.group.trim().isNotEmpty ? ch.group : 'Live TV',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: widget.isPreviewing
-                                ? const Color(0xFF00E5FF).withValues(alpha: 0.85)
-                                : Colors.white.withValues(alpha: 0.58),
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
+                  Builder(
+                    builder: (_) {
+                      final meta =
+                          LiveChannelAggregator.instance.inspectChannel(ch);
+                      final healthColor = switch (meta.health) {
+                        LiveChannelHealth.verified => const Color(0xFF22C55E),
+                        LiveChannelHealth.slow => const Color(0xFFF59E0B),
+                        LiveChannelHealth.failed => const Color(0xFFEF4444),
+                        LiveChannelHealth.unknown => Colors.white38,
+                      };
+                      final healthLabel = switch (meta.health) {
+                        LiveChannelHealth.verified =>
+                          meta.latencyMs > 0 ? '${meta.latencyMs}ms' : 'Live',
+                        LiveChannelHealth.slow =>
+                          '${(meta.latencyMs / 1000).toStringAsFixed(1)}s',
+                        LiveChannelHealth.failed => 'Dead',
+                        LiveChannelHealth.unknown => '',
+                      };
+                      final resBadge = meta.resolutionLabel.isNotEmpty
+                          ? (meta.fpsLabel.isNotEmpty
+                              ? '${meta.resolutionLabel} ${meta.fpsLabel}'
+                              : meta.resolutionLabel)
+                          : '';
+                      return Row(
+                        children: [
+                          const SizedBox(width: 72),
+                          Expanded(
+                            child: Text(
+                              ch.group.trim().isNotEmpty ? ch.group : 'Live TV',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: widget.isPreviewing
+                                    ? const Color(0xFF00E5FF)
+                                        .withValues(alpha: 0.85)
+                                    : Colors.white.withValues(alpha: 0.58),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                    ],
+                          if (resBadge.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF00E5FF)
+                                    .withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(
+                                  color: const Color(0xFF00E5FF)
+                                      .withValues(alpha: 0.35),
+                                ),
+                              ),
+                              child: Text(
+                                resBadge,
+                                style: const TextStyle(
+                                  color: Color(0xFF8BE9FF),
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(width: 6),
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: healthColor,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          if (healthLabel.isNotEmpty) ...[
+                            const SizedBox(width: 4),
+                            Text(
+                              healthLabel,
+                              style: TextStyle(
+                                color: healthColor,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ],
+                      );
+                    },
                   ),
                 ],
               ),

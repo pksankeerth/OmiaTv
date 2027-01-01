@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.16",
-  "build_number": "265",
-  "buildNumber": 265,
+  "version": "1.9.17",
+  "build_number": "266",
+  "buildNumber": 266,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.16+265/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.17+266/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.16+265: Fix Stalker handshake &token= query format and prioritize /stalker_portal/server/load.php fallback on 403."
+  "notes": "v1.9.17+266: Multi-provider cascading Live TV filter aggregation, Primary + Other Verified Sources two-tier list, health/resolution/FPS badges, and shared Sports Hub verification."
 }

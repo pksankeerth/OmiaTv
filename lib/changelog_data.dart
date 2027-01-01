@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.17',
+      title: 'Multi-Provider Cascading Live Filter & Verified Channel Aggregation',
+      changes: [
+        'Added shared LiveChannelAggregator to query matching channels across the #1 prioritized provider and all remaining enabled providers beneath Live TV cascading filters (Primary section pinned at top, Other Verified Sources directly underneath)',
+        'Added lightweight concurrent stream health probing with cached TTFB/status, Green/Amber/Red strength indicators, resolution/FPS badges, and a Show unavailable toggle when Verified Only is active',
+        'Reused the shared aggregator and health ranking in Sports Hub live match channel lookup so Primary matches surface first followed by verified backups across all enabled providers',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.16',
       title: 'Fix: Stalker Handshake Token Query Format & load.php Fallback',
       changes: [

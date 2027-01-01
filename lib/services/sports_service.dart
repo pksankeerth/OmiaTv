@@ -3,10 +3,10 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart'
     show ValueNotifier, compute, debugPrint, kIsWeb;
 import 'package:http/http.dart' as http;
-import '../flox_media_engine.dart';
 import '../iptv_ingestion.dart';
 import '../iptv_service.dart';
 import '../profile_storage.dart';
+import 'live_channel_aggregator.dart';
 import 'settings_store.dart';
 import 'sports_channel_matcher.dart';
 import 'sports_stream_verifier.dart';
@@ -1881,10 +1881,9 @@ class FloxSportsService {
         ? await compute(matchAndRankSportsChannels, payload)
         : matchAndRankSportsChannels(payload);
 
-    // 4. On-demand multi-provider health & quality probing (max 5 concurrent,
-    //    2.5s timeout per stream, 4-minute local cache). On Web, CORS blocks
-    //    direct stream probing so we skip network probing and rely on label hints.
-    final probeInputs = <SportsProbeCandidate>[];
+    // 4. On-demand multi-provider health & quality probing via shared
+    //    LiveChannelAggregator (max 5 concurrent, 2.5s timeout, 4-min cache).
+    final channelsToProbe = <IptvChannelEntry>[];
     if (!skipNetworkProbe && !kIsWeb) {
       for (final m in ranked) {
         final id = (m['id'] ?? '').toString();
@@ -1892,27 +1891,15 @@ class FloxSportsService {
         if (ch == null) continue;
         final reachable = (m['reachable'] as bool?) ?? false;
         if (!reachable) continue;
-        final auth = FloxIptvIngestionService.extractUrlAuthAndHeaders(
-          ch.streamUrl,
-          customHeader: ch.customHeader,
-          useStreamHeaders: true,
-        );
-        final headers = FloxPlayerService.buildPlaybackHeaders(
-          headers: auth.headers,
-          customHeader: ch.customHeader,
-        );
-        probeInputs.add(SportsProbeCandidate(
-          url: ch.streamUrl,
-          headers: headers,
-          labelHint: ch.name,
-        ));
+        channelsToProbe.add(ch);
       }
     }
 
-    final probeResults = probeInputs.isEmpty
+    final probeResults = channelsToProbe.isEmpty
         ? const <String, SportsStreamProbeResult>{}
-        : await SportsStreamVerifier.instance.probeCandidates(
-            probeInputs,
+        : await LiveChannelAggregator.instance.probeChannels(
+            channelsToProbe,
+            maxToProbe: channelsToProbe.length,
             forceRefresh: forceProbe,
           );
 
@@ -1969,7 +1956,8 @@ class FloxSportsService {
     //      provider sortOrder (isPrimary first) -> ResolutionRank
     //      (4K > 1080p > 720p > SD) -> Bitrate -> Latency -> tier -> score
     //    Tier 2 (Offline / Unavailable): failed probes, unreachable, stale event dates
-    final providerRanks = providerPriorityRankMap();
+    final providerRanks =
+        LiveChannelAggregator.instance.enabledProviderPriorityRanks();
     verified.sort((a, b) {
       final liveCmp =
           (b.isVerifiedLiveTier ? 1 : 0).compareTo(a.isVerifiedLiveTier ? 1 : 0);
@@ -1984,6 +1972,12 @@ class FloxSportsService {
       final provCmp = providerPriorityRank(aProv, rankMap: providerRanks)
           .compareTo(providerPriorityRank(bProv, rankMap: providerRanks));
       if (provCmp != 0) return provCmp;
+
+      final aHealth = LiveChannelAggregator.instance.inspectChannel(a.channel).health;
+      final bHealth = LiveChannelAggregator.instance.inspectChannel(b.channel).health;
+      final aSlow = aHealth == LiveChannelHealth.slow ? 1 : 0;
+      final bSlow = bHealth == LiveChannelHealth.slow ? 1 : 0;
+      if (aSlow != bSlow) return aSlow.compareTo(bSlow);
 
       final resCmp = b.resolutionRank.compareTo(a.resolutionRank);
       if (resCmp != 0) return resCmp;
