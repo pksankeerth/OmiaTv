@@ -585,10 +585,9 @@ class _FloxInnerBackHomeHeaderState extends State<FloxInnerBackHomeHeader> {
             if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
               return KeyEventResult.ignored;
             }
-            if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-              if (widget.onMoveLeft != null) {
-                widget.onMoveLeft!();
-              }
+            if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
+                widget.onMoveLeft != null) {
+              widget.onMoveLeft!();
               return KeyEventResult.handled;
             }
             if (event.logicalKey == LogicalKeyboardKey.arrowRight) {

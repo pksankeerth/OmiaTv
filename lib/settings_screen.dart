@@ -7669,20 +7669,20 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
-    if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-      if (left != null) _moveFocus(left);
+    if (event.logicalKey == LogicalKeyboardKey.arrowLeft && left != null) {
+      _moveFocus(left);
       return KeyEventResult.handled;
     }
-    if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-      if (right != null) _moveFocus(right);
+    if (event.logicalKey == LogicalKeyboardKey.arrowRight && right != null) {
+      _moveFocus(right);
       return KeyEventResult.handled;
     }
-    if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-      if (up != null) _moveFocus(up);
+    if (event.logicalKey == LogicalKeyboardKey.arrowUp && up != null) {
+      _moveFocus(up);
       return KeyEventResult.handled;
     }
-    if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-      if (down != null) _moveFocus(down);
+    if (event.logicalKey == LogicalKeyboardKey.arrowDown && down != null) {
+      _moveFocus(down);
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -7763,11 +7763,9 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
           onMoveUp?.call();
           return KeyEventResult.handled;
         }
-        if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-          onMoveRight?.call();
-          return KeyEventResult.handled;
-        }
-        if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+        if (event.logicalKey == LogicalKeyboardKey.arrowRight &&
+            onMoveRight != null) {
+          onMoveRight();
           return KeyEventResult.handled;
         }
         return KeyEventResult.ignored;

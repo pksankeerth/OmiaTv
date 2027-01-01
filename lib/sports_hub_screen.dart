@@ -950,9 +950,11 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
                           event is! KeyRepeatEvent) {
                         return KeyEventResult.ignored;
                       }
-                      if (event.logicalKey == LogicalKeyboardKey.arrowUp ||
-                          event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+                      if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
                         return KeyEventResult.handled;
+                      }
+                      if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+                        return KeyEventResult.ignored;
                       }
                       if (event.logicalKey == LogicalKeyboardKey.arrowRight ||
                           event.logicalKey == LogicalKeyboardKey.arrowDown) {

@@ -1512,14 +1512,16 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     if (key == LogicalKeyboardKey.arrowLeft) {
       if (index > 0) {
         _focusNodeWithScroll(nodes[index - 1], alignment: 0.5);
+        return KeyEventResult.handled;
       }
-      return KeyEventResult.handled;
+      return KeyEventResult.ignored;
     }
     if (key == LogicalKeyboardKey.arrowRight) {
       if (index + 1 < nodes.length) {
         _focusNodeWithScroll(nodes[index + 1], alignment: 0.5);
+        return KeyEventResult.handled;
       }
-      return KeyEventResult.handled;
+      return KeyEventResult.ignored;
     }
     if (key == LogicalKeyboardKey.arrowDown) {
       _focusFilterRowFromTopRow();
@@ -1540,14 +1542,16 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     if (key == LogicalKeyboardKey.arrowLeft) {
       if (index > 0) {
         _focusNodeWithScroll(nodes[index - 1], alignment: 0.5);
+        return KeyEventResult.handled;
       }
-      return KeyEventResult.handled;
+      return KeyEventResult.ignored;
     }
     if (key == LogicalKeyboardKey.arrowRight) {
       if (index + 1 < nodes.length) {
         _focusNodeWithScroll(nodes[index + 1], alignment: 0.5);
+        return KeyEventResult.handled;
       }
-      return KeyEventResult.handled;
+      return KeyEventResult.ignored;
     }
     if (key == LogicalKeyboardKey.arrowUp) {
       _focusTopHeaderFromFilterRow();

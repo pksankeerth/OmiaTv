@@ -20,61 +20,33 @@ class OmAiGlobalController extends ChangeNotifier {
   final ValueNotifier<bool> isGlobalOrbVisible = ValueNotifier<bool>(false);
   final ValueNotifier<bool> isOverlayOpen = ValueNotifier<bool>(false);
 
-  String _rawRouteName = '';
-  int _sportsSurfaceDepth = 0;
-  int _searchSurfaceDepth = 0;
-
   void enterSportsSurface() {
-    _sportsSurfaceDepth++;
-    WidgetsBinding.instance.addPostFrameCallback((_) => refreshVisibility());
+    isGlobalOrbVisible.value = false;
   }
 
   void leaveSportsSurface() {
-    if (_sportsSurfaceDepth > 0) {
-      _sportsSurfaceDepth--;
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) => refreshVisibility());
+    isGlobalOrbVisible.value = false;
   }
 
   void enterSearchSurface() {
-    _searchSurfaceDepth++;
-    WidgetsBinding.instance.addPostFrameCallback((_) => refreshVisibility());
+    isGlobalOrbVisible.value = false;
   }
 
   void leaveSearchSurface() {
-    if (_searchSurfaceDepth > 0) {
-      _searchSurfaceDepth--;
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) => refreshVisibility());
-  }
-
-  bool _shouldHideGlobalOrb() {
-    final lower = _rawRouteName.toLowerCase();
-    final isHiddenRoute = lower.contains('splash') ||
-        lower.contains('profileselection') ||
-        lower.contains('sports') ||
-        lower.contains('matchdetail') ||
-        lower.contains('search');
-    final shell = FloxNavShell.instance;
-    final inSportsTab = shell.selectedMenuIndex == 4;
-    return isHiddenRoute ||
-        inSportsTab ||
-        _sportsSurfaceDepth > 0 ||
-        _searchSurfaceDepth > 0 ||
-        shell.isFullScreenVideo;
+    isGlobalOrbVisible.value = false;
   }
 
   void updateFromRoute(Route<dynamic>? route) {
     final name = route?.settings.name ?? route?.runtimeType.toString() ?? '';
-    _rawRouteName = name;
-    isGlobalOrbVisible.value = !_shouldHideGlobalOrb();
+    // Global floating bottom-right OM AI orb is permanently disabled.
+    isGlobalOrbVisible.value = false;
 
     currentRouteLabel.value = _humanizeRoute(name);
     notifyListeners();
   }
 
   void refreshVisibility() {
-    isGlobalOrbVisible.value = !_shouldHideGlobalOrb();
+    isGlobalOrbVisible.value = false;
   }
 
   String _humanizeRoute(String raw) {

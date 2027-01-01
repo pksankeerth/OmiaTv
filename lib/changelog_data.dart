@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.4',
+      title: 'Fix: Global D-Pad Left / Back Traversal & Floating OM AI Pill Removal',
+      changes: [
+        'Stopped TvBackScope from unconditionally consuming LogicalKeyboardKey.arrowLeft so directional focus traversal works across Settings, Live TV, VOD, Watchlist, modals, and drawers',
+        'Updated shared header/button focus handlers (FloxInnerBackHomeHeader, IPTV header/filter rows, SportsHub back pill, and Settings vault/button D-pad helpers) to return KeyEventResult.ignored when no custom target exists',
+        'Removed the global floating bottom-right OM AI orb overlay from MaterialApp.builder and locked OmAiGlobalController.isGlobalOrbVisible to false so only inline top-bar OM AI buttons appear on main navigable screens (never on Profile/PIN or Video Player)',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.3',
       title: 'Visible Build Commit Stamp & CI Build Metadata',
       changes: [

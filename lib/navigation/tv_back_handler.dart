@@ -9,9 +9,9 @@ import '../tv_focus.dart';
 /// Contract:
 /// 1. Reacts strictly to [KeyDownEvent] (ignores [KeyUpEvent] and
 ///    [KeyRepeatEvent] so holding Back cannot trigger duplicate pops).
-/// 2. Never allows [LogicalKeyboardKey.arrowLeft] to pop a route (child widgets
-///    receive Left first for horizontal focus traversal; unhandled Left is
-///    consumed so it cannot bubble out as Back).
+/// 2. Never allows [LogicalKeyboardKey.arrowLeft] to pop a route (returns
+///    [KeyEventResult.ignored] so Flutter's directional focus traversal keeps
+///    working normally for any child without a custom Left handler).
 /// 3. Uses an `_isPopping` guard plus `mounted` and `Navigator.canPop()` checks
 ///    so rapid Back presses cannot double-pop or crash.
 /// 4. Priority order:
@@ -166,9 +166,6 @@ class _TvBackScopeState extends State<TvBackScope> {
             if (event is KeyDownEvent) {
               _handleBack();
             }
-            return KeyEventResult.handled;
-          }
-          if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
             return KeyEventResult.handled;
           }
           return KeyEventResult.ignored;

@@ -16,8 +16,6 @@ import 'services/storage_migration_service.dart';
 import 'services/update_service.dart';
 import 'settings_theme_store.dart';
 import 'tv_focus.dart';
-import 'widgets/om_ai_orb_button.dart';
-import 'widgets/om_ai_overlay.dart';
 
 final GlobalKey<NavigatorState> floxRootNavigatorKey =
     GlobalKey<NavigatorState>();
@@ -380,41 +378,6 @@ class _FloxAppState extends State<FloxApp> {
                           right: 0,
                           bottom: 0,
                           child: FloxBottomHintBar(),
-                        ),
-                        ListenableBuilder(
-                          listenable: Listenable.merge([
-                            OmAiGlobalController.instance.isGlobalOrbVisible,
-                            OmAiGlobalController.instance.isOverlayOpen,
-                          ]),
-                          builder: (_, _) {
-                            final ctrl = OmAiGlobalController.instance;
-                            if (!ctrl.isGlobalOrbVisible.value ||
-                                ctrl.isOverlayOpen.value) {
-                              return const SizedBox.shrink();
-                            }
-                            return Positioned(
-                              right: 18,
-                              bottom: 34,
-                              child: OmAiOrbPillButton(
-                                height: 36,
-                                onTap: () {
-                                  final navCtx =
-                                      floxRootNavigatorKey.currentContext;
-                                  if (navCtx == null || !navCtx.mounted) return;
-                                  unawaited(
-                                    showOmAiOverlay(
-                                      context: navCtx,
-                                      currentScreenContext:
-                                          ctrl.resolveScreenContext(),
-                                      routeLabel: ctrl.currentRouteLabel.value,
-                                      activeProfileId:
-                                          FloxProfileStorage.activeProfileId,
-                                    ),
-                                  );
-                                },
-                              ),
-                            );
-                          },
                         ),
                       ],
                     ),

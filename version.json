@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.3",
-  "build_number": "252",
-  "buildNumber": 252,
+  "version": "1.9.4",
+  "build_number": "253",
+  "buildNumber": 253,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.3+252/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.4+253/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.3+252: Added visible build commit stamp (GIT_SHA, dev fallback) in Settings About and Settings footer."
+  "notes": "v1.9.4+253: Fixed global arrowLeft/Back interception in TvBackScope and shared focus widgets, and removed the floating bottom-right OM AI overlay pill app-wide."
 }
