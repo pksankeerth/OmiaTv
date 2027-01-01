@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.6",
-  "build_number": "255",
-  "buildNumber": 255,
+  "version": "1.9.7",
+  "build_number": "256",
+  "buildNumber": 256,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.6+255/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.7+256/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.6+255: IPTV/Stalker login form now uses click-to-edit fields so Fire TV keyboard opens only on OK/Select, with smooth OrderedTraversalPolicy vertical D-pad navigation."
+  "notes": "v1.9.7+256: Removed unused autofocus parameter from _IptvInputField so CI analyze and Android release APK build pass cleanly."
 }

@@ -13,6 +13,13 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.7',
+      title: 'Fix: Remove Unused _IptvInputField Parameter for Clean Analyze',
+      changes: [
+        'Removed the unused optional autofocus parameter from _IptvInputField so flutter analyze passes with zero warnings and zero errors',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.6',
       title: 'Fix: IPTV / Stalker Form Click-to-Edit & Smooth D-Pad Navigation',
       changes: [

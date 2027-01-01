@@ -7418,7 +7418,6 @@ class _IptvInputField extends StatefulWidget {
   final bool obscureText;
   final int maxLines;
   final TextStyle? style;
-  final bool autofocus;
 
   const _IptvInputField({
     required this.controller,
@@ -7434,7 +7433,6 @@ class _IptvInputField extends StatefulWidget {
     this.obscureText = false,
     this.maxLines = 1,
     this.style,
-    this.autofocus = false,
   });
 
   @override
@@ -7586,7 +7584,7 @@ class _IptvInputFieldState extends State<_IptvInputField> {
 
     return Focus(
       focusNode: widget.focusNode,
-      autofocus: widget.autofocus,
+      autofocus: false,
       onFocusChange: (focused) {
         if (mounted && _navFocused != focused) {
           setState(() => _navFocused = focused);
