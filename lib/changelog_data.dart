@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.14',
+      title: 'OM AI: Periodic Background Update Checks & Non-Intrusive Notifications',
+      changes: [
+        'Added 20-minute periodic and AppLifecycleState.resumed background update checks in FloxVersionService with reactive AppUpdateInfo notifications and per-session toast deduplication',
+        'Added a non-focus-stealing, 6-second auto-dismissing OM AI corner toast during active video playback',
+        'Added a pulsing cyan update badge on the top-bar OM AI button and a compact Update Available card with an Install Update button inside the OM AI overlay',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.13',
       title: 'Fix: Route Android/Fire TV Stalker Requests Through Native HttpURLConnection',
       changes: [

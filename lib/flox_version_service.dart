@@ -38,6 +38,27 @@ class FloxOtaReleaseInfo {
       buildNumber != null && buildNumber! > 0 ? '$version+$buildNumber' : version;
 }
 
+class AppUpdateInfo {
+  final FloxOtaReleaseInfo release;
+  final String version;
+  final int? buildNumber;
+  final String notes;
+  final bool isManualCheck;
+  final int checkSequence;
+
+  const AppUpdateInfo({
+    required this.release,
+    required this.version,
+    this.buildNumber,
+    required this.notes,
+    this.isManualCheck = false,
+    this.checkSequence = 0,
+  });
+
+  String get displayVersion => release.displayVersion;
+  String get versionTag => 'v$displayVersion';
+}
+
 class FloxAppVersionInfo {
   final String version;
   final String buildNumber;
@@ -64,8 +85,8 @@ class FloxVersionService {
   FloxVersionService._();
   static final FloxVersionService instance = FloxVersionService._();
 
-  static const String appVersion = '1.9.13';
-  static const String appBuildNumber = '262';
+  static const String appVersion = '1.9.14';
+  static const String appBuildNumber = '263';
   static const String gitSha =
       String.fromEnvironment('GIT_SHA', defaultValue: 'dev');
 
@@ -119,11 +140,107 @@ class FloxVersionService {
   static const MethodChannel _nativeChannel =
       MethodChannel('com.flox.app.flox/system');
   static bool _startupPromptChecked = false;
+  static const Duration _periodicCheckInterval = Duration(minutes: 20);
+  static const Duration _resumeThrottleInterval = Duration(minutes: 2);
+
+  final ValueNotifier<AppUpdateInfo?> availableUpdateNotifier =
+      ValueNotifier<AppUpdateInfo?>(null);
+  final Set<String> _notifiedToastVersions = <String>{};
+  Timer? _periodicUpdateTimer;
+  _VersionLifecycleObserver? _lifecycleObserver;
+  DateTime? _lastBackgroundCheckAt;
+  Future<AppUpdateInfo?>? _inFlightBackgroundCheck;
+  int _updateCheckSeq = 0;
 
   bool _loadedOnce = false;
   Future<FloxAppVersionInfo>? _inFlight;
 
   FloxAppVersionInfo get current => versionNotifier.value;
+
+  void startPeriodicUpdateChecks() {
+    if (_periodicUpdateTimer == null) {
+      _periodicUpdateTimer = Timer.periodic(
+        _periodicCheckInterval,
+        (_) => unawaited(checkForBackgroundUpdate()),
+      );
+    }
+    if (_lifecycleObserver == null) {
+      _lifecycleObserver = _VersionLifecycleObserver(
+        onResumed: () {
+          final last = _lastBackgroundCheckAt;
+          if (last == null ||
+              DateTime.now().difference(last) >= _resumeThrottleInterval) {
+            unawaited(checkForBackgroundUpdate());
+          }
+        },
+      );
+      WidgetsBinding.instance.addObserver(_lifecycleObserver!);
+    }
+  }
+
+  void stopPeriodicUpdateChecks() {
+    _periodicUpdateTimer?.cancel();
+    _periodicUpdateTimer = null;
+    if (_lifecycleObserver != null) {
+      WidgetsBinding.instance.removeObserver(_lifecycleObserver!);
+      _lifecycleObserver = null;
+    }
+  }
+
+  bool shouldShowUpdateToast(AppUpdateInfo info) {
+    final key = info.displayVersion;
+    if (key.isEmpty) return false;
+    if (!info.isManualCheck && _notifiedToastVersions.contains(key)) {
+      return false;
+    }
+    return true;
+  }
+
+  void markUpdateToastShown(String displayVersion) {
+    if (displayVersion.isNotEmpty) {
+      _notifiedToastVersions.add(displayVersion);
+    }
+  }
+
+  AppUpdateInfo? _syncAvailableUpdate(
+    FloxOtaReleaseInfo? release, {
+    bool manual = false,
+  }) {
+    if (release == null || !release.hasNewer) {
+      availableUpdateNotifier.value = null;
+      return null;
+    }
+    if (manual) {
+      _notifiedToastVersions.remove(release.displayVersion);
+    }
+    final info = AppUpdateInfo(
+      release: release,
+      version: release.version,
+      buildNumber: release.buildNumber,
+      notes: release.notes,
+      isManualCheck: manual,
+      checkSequence: ++_updateCheckSeq,
+    );
+    availableUpdateNotifier.value = info;
+    return info;
+  }
+
+  Future<AppUpdateInfo?> checkForBackgroundUpdate({bool manual = false}) {
+    if (_inFlightBackgroundCheck != null) return _inFlightBackgroundCheck!;
+    final future = () async {
+      try {
+        final release = await checkForOtaUpdate(manual: manual);
+        _lastBackgroundCheckAt = DateTime.now();
+        return _syncAvailableUpdate(release, manual: manual);
+      } catch (_) {
+        return availableUpdateNotifier.value;
+      } finally {
+        _inFlightBackgroundCheck = null;
+      }
+    }();
+    _inFlightBackgroundCheck = future;
+    return future;
+  }
 
   static ({String semver, int? build}) _splitVersionParts(String raw) {
     final cleaned = raw.replaceFirst(RegExp(r'^[vV]'), '').trim();
@@ -182,6 +299,7 @@ class FloxVersionService {
 
   Future<FloxOtaReleaseInfo?> checkForOtaUpdate({
     Duration timeout = const Duration(seconds: 7),
+    bool manual = false,
   }) async {
     final runningInfo = await readRunningPlatformVersion();
     unawaited(load(forceRefresh: kIsWeb));
@@ -251,7 +369,7 @@ class FloxVersionService {
                     localBuild: localBuildInt,
                   ) >
                   0;
-              return FloxOtaReleaseInfo(
+              final release = FloxOtaReleaseInfo(
                 version: splitVer.semver,
                 buildNumber: foundBuild,
                 apkUrl: foundApkUrl,
@@ -262,6 +380,9 @@ class FloxVersionService {
                 notes: rawNotes,
                 hasNewer: hasNewer,
               );
+              _lastBackgroundCheckAt = DateTime.now();
+              _syncAvailableUpdate(release, manual: manual);
+              return release;
             }
           }
         }
@@ -390,7 +511,7 @@ class FloxVersionService {
       final effectiveVersion =
           foundVersion.isNotEmpty ? foundVersion : runningInfo.version;
 
-      return FloxOtaReleaseInfo(
+      final release = FloxOtaReleaseInfo(
         version: effectiveVersion,
         buildNumber: foundBuild,
         apkUrl: foundApkUrl,
@@ -399,6 +520,9 @@ class FloxVersionService {
         notes: foundNotes,
         hasNewer: hasNewer,
       );
+      _lastBackgroundCheckAt = DateTime.now();
+      _syncAvailableUpdate(release, manual: manual);
+      return release;
     } finally {
       client.close();
     }
@@ -571,25 +695,39 @@ class FloxVersionService {
     }
     _startupPromptChecked = true;
 
-    final running = await readRunningPlatformVersion();
     final release = await checkForOtaUpdate();
     if (release == null || !release.hasNewer || !context.mounted) {
       return;
     }
+    await showUpdateModal(context, release: release);
+  }
+
+  Future<void> showUpdateModal(
+    BuildContext context, {
+    FloxOtaReleaseInfo? release,
+  }) async {
+    final running = await readRunningPlatformVersion();
+    final effectiveRelease =
+        release ?? availableUpdateNotifier.value?.release ?? await checkForOtaUpdate();
+    if (effectiveRelease == null ||
+        !effectiveRelease.hasNewer ||
+        !context.mounted) {
+      return;
+    }
 
     final currentTag = running.displayVersion;
-    final targetTag = release.displayVersion;
-    final highlights = release.notes.isNotEmpty
-        ? release.notes
+    final targetTag = effectiveRelease.displayVersion;
+    final highlights = effectiveRelease.notes.isNotEmpty
+        ? effectiveRelease.notes
         : 'A newer OmiaTV release (v$targetTag) is available with playback, UI, and stability improvements.';
     final actionButtonLabel = kIsWeb ? 'Update Now' : 'Download & Install';
     final initialStatus = kIsWeb
         ? 'Click Update Now to clear cached assets and load v$targetTag.'
         : (defaultTargetPlatform == TargetPlatform.android
-            ? (release.apkUrl.isNotEmpty
+            ? (effectiveRelease.apkUrl.isNotEmpty
                 ? 'Press Download & Install to update OmiaTV automatically.'
                 : 'Open release page to download OmiaTV v$targetTag.')
-            : (release.desktopUrl.isNotEmpty
+            : (effectiveRelease.desktopUrl.isNotEmpty
                 ? 'Press Download & Install to save to Downloads and run the installer.'
                 : 'Press Download & Install to open the v$targetTag release download.'));
 
@@ -775,7 +913,7 @@ class FloxVersionService {
                                         try {
                                           final result =
                                               await downloadAndInstallPlatformUpdate(
-                                            release: release,
+                                            release: effectiveRelease,
                                             onProgress: (frac, msg) {
                                               if (!ctx.mounted) return;
                                               setDialogState(() {
@@ -1032,5 +1170,18 @@ class FloxVersionService {
         ),
       ),
     );
+  }
+}
+
+class _VersionLifecycleObserver with WidgetsBindingObserver {
+  final VoidCallback onResumed;
+
+  _VersionLifecycleObserver({required this.onResumed});
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      onResumed();
+    }
   }
 }

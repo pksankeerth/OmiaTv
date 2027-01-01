@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.13",
-  "build_number": "262",
-  "buildNumber": 262,
+  "version": "1.9.14",
+  "build_number": "263",
+  "buildNumber": 263,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.13+262/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.14+263/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.13+262: Route Android/Fire TV Stalker requests through native HttpURLConnection to bypass Cloudflare 403."
+  "notes": "v1.9.14+263: Periodic background update checks with non-intrusive OM AI notifications, player toast, and overlay Install Update card."
 }

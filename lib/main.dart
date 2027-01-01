@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'flox_logo.dart';
 import 'flox_platform_io.dart' as flox_io;
 import 'flox_typography.dart';
+import 'flox_version_service.dart';
 import 'profile_screen.dart';
 import 'profile_storage.dart';
 import 'services/firebase_vault_service.dart';
@@ -140,6 +141,12 @@ class _FloxAppState extends State<FloxApp> {
   static const double _baseTextScale = 0.68;
   static const double _baseIconSize = 16.0;
   double _webZoom = 1.0;
+
+  @override
+  void initState() {
+    super.initState();
+    FloxVersionService.instance.startPeriodicUpdateChecks();
+  }
 
   void _adjustWebZoom(double delta) {
     if (!kIsWeb) return;

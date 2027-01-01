@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../flox_version_service.dart';
 import '../profile_screen.dart';
 import '../profile_storage.dart';
 import '../services/om_ai_voice_service.dart';
@@ -265,55 +266,73 @@ class OmAiOrbPillButton extends StatelessWidget {
         }
         return KeyEventResult.ignored;
       },
-      builder: (_, focused) => AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
-        height: height,
-        padding: const EdgeInsets.symmetric(horizontal: 11),
-        decoration: BoxDecoration(
-          color: focused
-              ? kFloxTvFocusFill
-              : const Color(0xFF0E1728).withValues(alpha: 0.92),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: focused
-                ? kFloxTvAccent
-                : kFloxTvAccent.withValues(alpha: 0.45),
-            width: focused ? 2.0 : 1.15,
-          ),
-          boxShadow: focused
-              ? kFloxTvDoubleRingShadows
-              : [
-                  BoxShadow(
-                    color: const Color(0xFF9B5CFF).withValues(alpha: 0.24),
-                    blurRadius: 12,
-                    spreadRadius: 0.5,
+      builder: (_, focused) => ValueListenableBuilder<AppUpdateInfo?>(
+        valueListenable: FloxVersionService.instance.availableUpdateNotifier,
+        builder: (_, availableUpdate, _) {
+          final hasUpdate = availableUpdate != null;
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 140),
+                height: height,
+                padding: const EdgeInsets.symmetric(horizontal: 11),
+                decoration: BoxDecoration(
+                  color: focused
+                      ? kFloxTvFocusFill
+                      : const Color(0xFF0E1728).withValues(alpha: 0.92),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: focused
+                        ? kFloxTvAccent
+                        : kFloxTvAccent.withValues(alpha: 0.45),
+                    width: focused ? 2.0 : 1.15,
                   ),
-                  BoxShadow(
-                    color: kFloxTvAccent.withValues(alpha: 0.2),
-                    blurRadius: 10,
-                    spreadRadius: 0.5,
-                  ),
-                ],
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            OmAiAnimatedOrb(
-              size: height >= 36 ? 21 : 18,
-              focused: focused,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              '✦ OM AI',
-              style: TextStyle(
-                color: focused ? kFloxTvInvertedText : Colors.white,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.6,
+                  boxShadow: focused
+                      ? kFloxTvDoubleRingShadows
+                      : [
+                          BoxShadow(
+                            color:
+                                const Color(0xFF9B5CFF).withValues(alpha: 0.24),
+                            blurRadius: 12,
+                            spreadRadius: 0.5,
+                          ),
+                          BoxShadow(
+                            color: kFloxTvAccent.withValues(alpha: 0.2),
+                            blurRadius: 10,
+                            spreadRadius: 0.5,
+                          ),
+                        ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    OmAiAnimatedOrb(
+                      size: height >= 36 ? 21 : 18,
+                      focused: focused,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      '✦ OM AI',
+                      style: TextStyle(
+                        color: focused ? kFloxTvInvertedText : Colors.white,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
-        ),
+              if (hasUpdate)
+                Positioned(
+                  top: -2,
+                  right: -2,
+                  child: _OmAiPulsingUpdateDot(focused: focused),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -526,6 +545,193 @@ class _OmAiWelcomeBubbleState extends State<OmAiWelcomeBubble> {
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _OmAiPulsingUpdateDot extends StatefulWidget {
+  final bool focused;
+
+  const _OmAiPulsingUpdateDot({required this.focused});
+
+  @override
+  State<_OmAiPulsingUpdateDot> createState() => _OmAiPulsingUpdateDotState();
+}
+
+class _OmAiPulsingUpdateDotState extends State<_OmAiPulsingUpdateDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1300),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (_, _) {
+        final t = _controller.value;
+        final scale = 0.88 + (0.28 * t);
+        return Transform.scale(
+          scale: scale,
+          child: Container(
+            width: 9,
+            height: 9,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: widget.focused ? kFloxTvInvertedText : kFloxTvAccent,
+              border: Border.all(
+                color: widget.focused
+                    ? kFloxTvAccent
+                    : const Color(0xFF050B14),
+                width: 1.5,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: kFloxTvAccent.withValues(alpha: 0.55 + (0.35 * t)),
+                  blurRadius: 6 + (4 * t),
+                  spreadRadius: 0.8,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Non-focus-stealing, auto-dismissing (6s) corner toast shown during active
+/// video playback when a newer OmiaTV release is detected in the background.
+class OmAiPlayerUpdateToast extends StatefulWidget {
+  const OmAiPlayerUpdateToast({super.key});
+
+  @override
+  State<OmAiPlayerUpdateToast> createState() => _OmAiPlayerUpdateToastState();
+}
+
+class _OmAiPlayerUpdateToastState extends State<OmAiPlayerUpdateToast> {
+  Timer? _hideTimer;
+  Timer? _clearTimer;
+  AppUpdateInfo? _activeInfo;
+  bool _visible = false;
+  int _lastHandledSeq = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    FloxVersionService.instance.availableUpdateNotifier
+        .addListener(_onUpdateChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _onUpdateChanged();
+    });
+  }
+
+  void _onUpdateChanged() {
+    final info = FloxVersionService.instance.availableUpdateNotifier.value;
+    if (info == null) return;
+    if (info.checkSequence == _lastHandledSeq) return;
+    _lastHandledSeq = info.checkSequence;
+
+    if (!FloxVersionService.instance.shouldShowUpdateToast(info)) return;
+    FloxVersionService.instance.markUpdateToastShown(info.displayVersion);
+
+    _hideTimer?.cancel();
+    _clearTimer?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _activeInfo = info;
+      _visible = true;
+    });
+
+    _hideTimer = Timer(const Duration(seconds: 6), () {
+      if (!mounted) return;
+      setState(() => _visible = false);
+      _clearTimer = Timer(const Duration(milliseconds: 260), () {
+        if (mounted && !_visible) {
+          setState(() => _activeInfo = null);
+        }
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    FloxVersionService.instance.availableUpdateNotifier
+        .removeListener(_onUpdateChanged);
+    _hideTimer?.cancel();
+    _clearTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final info = _activeInfo;
+    if (info == null) return const SizedBox.shrink();
+
+    return ExcludeFocus(
+      child: IgnorePointer(
+        child: AnimatedOpacity(
+          opacity: _visible ? 1.0 : 0.0,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOut,
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 400),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xEC0A1222),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: kFloxTvAccent.withValues(alpha: 0.7),
+                width: 1.3,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: kFloxTvAccent.withValues(alpha: 0.22),
+                  blurRadius: 16,
+                  spreadRadius: 1,
+                ),
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.55),
+                  blurRadius: 18,
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const OmAiAnimatedOrb(size: 18),
+                const SizedBox(width: 9),
+                Flexible(
+                  child: Text(
+                    'OM AI: Update v${info.version} is available — install after watching.',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      height: 1.3,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

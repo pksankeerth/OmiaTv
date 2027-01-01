@@ -28,6 +28,7 @@ import 'tv_focus.dart';
 import 'widgets/flox_seek_bar.dart';
 import 'widgets/flox_slanted_ui.dart';
 import 'widgets/live_clock_widget.dart';
+import 'widgets/om_ai_orb_button.dart';
 
 class FloxPlayerEpisodeItem {
   final String historyId;
@@ -4005,6 +4006,19 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                         ),
                       );
                     },
+                  ),
+
+                  // OM AI background update toast (non-focus-stealing, 6s auto-dismiss)
+                  Positioned(
+                    top: _showOsd
+                        ? 82
+                        : (FloxExtendedSettingsStore
+                                    .alwaysShowClockWhileWatching &&
+                                !_isLiveMode
+                            ? 56
+                            : 20),
+                    right: 22,
+                    child: const OmAiPlayerUpdateToast(),
                   ),
 
                   // Subtitle Cues Overlay (Top Below Clock by default, configurable to Bottom)

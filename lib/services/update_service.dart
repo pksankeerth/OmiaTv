@@ -80,12 +80,12 @@ class UpdateService extends ChangeNotifier {
         DateTime.now().difference(_lastCheckedAt!) < _minAutoCheckInterval) {
       return Future<FloxOtaReleaseInfo?>.value(_availableRelease);
     }
-    final future = _checkInternal();
+    final future = _checkInternal(manual: force);
     _inFlightCheck = future;
     return future;
   }
 
-  Future<FloxOtaReleaseInfo?> _checkInternal() async {
+  Future<FloxOtaReleaseInfo?> _checkInternal({bool manual = false}) async {
     _isChecking = true;
     _statusMessage = 'Checking OmiaTV release channel...';
     notifyListeners();
@@ -94,7 +94,8 @@ class UpdateService extends ChangeNotifier {
       _currentVersion = await FloxVersionService.readRunningPlatformVersion();
       unawaited(FloxVersionService.instance.load(forceRefresh: kIsWeb));
 
-      final release = await FloxVersionService.instance.checkForOtaUpdate();
+      final release =
+          await FloxVersionService.instance.checkForOtaUpdate(manual: manual);
       _lastCheckedAt = DateTime.now();
       _availableRelease = release;
 

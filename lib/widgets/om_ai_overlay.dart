@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../flox_version_service.dart';
 import '../navigation/tv_back_handler.dart';
 import '../profile_storage.dart';
+import '../services/flox_nav_shell.dart';
 import '../services/om_ai_agent_service.dart';
 import '../services/om_ai_global_controller.dart';
 import '../services/om_ai_profile_memory.dart';
@@ -369,6 +371,17 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         _buildHeader(),
+                        ValueListenableBuilder<AppUpdateInfo?>(
+                          valueListenable:
+                              FloxVersionService.instance.availableUpdateNotifier,
+                          builder: (_, update, _) {
+                            if (update == null) return const SizedBox.shrink();
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: _buildUpdateCard(update),
+                            );
+                          },
+                        ),
                         if (_showSearchInput) ...[
                           const SizedBox(height: 12),
                           _buildSearchRow(),
@@ -488,6 +501,99 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildUpdateCard(AppUpdateInfo update) {
+    final rawNotes = update.notes.trim();
+    final shortNotes = rawNotes.isNotEmpty
+        ? rawNotes
+            .replaceAll(RegExp(r'\r\n?'), '\n')
+            .split('\n')
+            .map((l) => l.replaceFirst(RegExp(r'^[#*\-\s]+'), '').trim())
+            .where((l) => l.isNotEmpty)
+            .take(2)
+            .join(' • ')
+        : 'Playback, UI, and stability improvements are ready to install.';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: kFloxTvAccent.withValues(alpha: 0.11),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: kFloxTvAccent.withValues(alpha: 0.55),
+          width: 1.2,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: kFloxTvAccent.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(
+              Icons.system_update_rounded,
+              color: kFloxTvAccent,
+              size: 18,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Update v${update.version} Available',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  shortNotes,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.78),
+                    fontSize: 11.5,
+                    height: 1.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          FocusTraversalOrder(
+            order: const NumericFocusOrder(4),
+            child: _OmAiActionPill(
+              icon: Icons.download_rounded,
+              label: 'Install Update',
+              accent: kFloxTvAccent,
+              onTap: () {
+                final hostCtx =
+                    FloxNavShell.instance.navigatorKey?.currentContext ??
+                        context;
+                _close();
+                if (hostCtx.mounted) {
+                  unawaited(
+                    FloxVersionService.instance.showUpdateModal(
+                      hostCtx,
+                      release: update.release,
+                    ),
+                  );
+                }
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 
