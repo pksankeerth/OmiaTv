@@ -2303,16 +2303,21 @@ class FloxIptvDatabase {
             usedStaleCache: existing.isNotEmpty,
           );
         }
+        String? stalkerError;
         final rawCats = normKind == 'series'
             ? await StalkerPortalClient.fetchSeriesCategories(
                 handshake: hs,
+                rawUrl: src.serverOrUrl,
                 customHeader: src.customHeader,
                 timeout: timeout,
+                onError: (err) => stalkerError = err,
               )
             : await StalkerPortalClient.fetchVodCategories(
                 handshake: hs,
+                rawUrl: src.serverOrUrl,
                 customHeader: src.customHeader,
                 timeout: timeout,
+                onError: (err) => stalkerError = err,
               );
         final existingCounts = {for (final c in existing) c.id: c.count};
         final parsed = rawCats
@@ -2327,9 +2332,9 @@ class FloxIptvDatabase {
           // Unified Stalker portals expose Movies & Series together under
           // `type=vod`; an empty `type=series` response is expected, not an error.
           return (
-            categories: const <({String id, String name, int count})>[],
-            error: null,
-            usedStaleCache: false,
+            categories: existing,
+            error: stalkerError,
+            usedStaleCache: existing.isNotEmpty,
           );
         }
         if (parsed.isNotEmpty) {
@@ -2346,9 +2351,10 @@ class FloxIptvDatabase {
         }
         return (
           categories: existing,
-          error: existing.isNotEmpty
-              ? 'Server returned 0 categories — keeping cached list'
-              : 'No categories returned by server',
+          error: stalkerError ??
+              (existing.isNotEmpty
+                  ? 'Server returned 0 categories — keeping cached list'
+                  : 'No categories returned by server'),
           usedStaleCache: existing.isNotEmpty,
         );
       } catch (e) {
@@ -2632,6 +2638,7 @@ class FloxIptvDatabase {
         final seenIds = <String>{};
         final rows = <Map<String, Object?>>[];
 
+        String? stalkerError;
         for (int page = 1; page <= maxPages; page++) {
           final res = normKind == 'series'
               ? await StalkerPortalClient.fetchSeriesItems(
@@ -2639,16 +2646,20 @@ class FloxIptvDatabase {
                   categoryId: categoryId.trim(),
                   page: page,
                   categoryName: categoryName,
+                  rawUrl: src.serverOrUrl,
                   customHeader: src.customHeader,
                   timeout: timeout,
+                  onError: (err) => stalkerError ??= err,
                 )
               : await StalkerPortalClient.fetchVodItems(
                   handshake: hs,
                   categoryId: categoryId.trim(),
                   page: page,
                   categoryName: categoryName,
+                  rawUrl: src.serverOrUrl,
                   customHeader: src.customHeader,
                   timeout: timeout,
+                  onError: (err) => stalkerError ??= err,
                 );
           if (res.items.isEmpty) break;
           int addedThisPage = 0;
@@ -2737,9 +2748,10 @@ class FloxIptvDatabase {
           return (
             items: existing,
             totalCount: existing.length,
-            error: existing.isNotEmpty
-                ? 'Server returned 0 items — keeping cached list'
-                : 'No titles found in $categoryName',
+            error: stalkerError ??
+                (existing.isNotEmpty
+                    ? 'Server returned 0 items — keeping cached list'
+                    : 'No titles found in $categoryName'),
             usedStaleCache: existing.isNotEmpty,
           );
         }

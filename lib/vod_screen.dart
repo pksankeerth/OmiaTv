@@ -1231,10 +1231,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       'movieErr=${movieRes.error} seriesErr=${seriesRes.error}',
     );
 
-    final errText = movieRes.error != null && seriesRes.error != null
+    final errText = (movieRes.error != null && seriesRes.error != null)
         ? movieRes.error
-        : null;
-    final usedStale = movieRes.usedStaleCache && seriesRes.usedStaleCache;
+        : (movieRes.error != null && merged.isEmpty ? movieRes.error : null);
 
     setState(() {
       _isRefreshingCategories = false;
@@ -1254,7 +1253,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         _rebuildAccordionEntries();
       }
       if (errText != null) {
-        _statusText = usedStale
+        _statusText = _groups.isNotEmpty
             ? '${profile.name} • Cached (${_groups.length} cats)'
             : '${profile.name} • $errText';
       } else if (FloxIptvDatabase.isStalkerSource(profile) &&

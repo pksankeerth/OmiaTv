@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.10",
-  "build_number": "259",
-  "buildNumber": 259,
+  "version": "1.9.11",
+  "build_number": "260",
+  "buildNumber": 260,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.10+259/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.11+260/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.10+259: App-wide Fire TV click-to-edit rule, Cloud & Sync auto-focus, and OM AI modal focus trap."
+  "notes": "v1.9.11+260: Stalker MAG250 headers (timezone=GMT), auto-refresh handshake token on 403/401/HTML, and VOD Hub cache fallback."
 }

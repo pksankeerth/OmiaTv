@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.11',
+      title: 'Fix: Stalker MAG250 Headers, Auto-Refresh on 403 & VOD Hub Cache Fallback',
+      changes: [
+        'Sent consistent MAG250 headers across all Stalker requests including Cookie timezone=GMT, Referer, User-Agent, X-User-Agent, and Bearer token',
+        'Automatically refreshed Stalker handshake token once and retried type=vod requests when receiving HTTP 403, 401, or HTML challenge responses',
+        'Preserved cached Stalker VOD categories and counts in VOD Hub when live category refresh still returns HTTP 403',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.10',
       title: 'Fix: App-Wide Click-to-Edit, Cloud & Sync Auto-Focus & OM AI Modal Focus Trap',
       changes: [

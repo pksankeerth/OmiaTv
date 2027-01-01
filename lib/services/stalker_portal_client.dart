@@ -211,7 +211,7 @@ class StalkerPortalClient {
     final merged = <String, String>{
       'mac': encodedMac,
       'stb_lang': 'en',
-      'timezone': 'UTC',
+      'timezone': 'GMT',
     };
     for (final entry in cookies.entries) {
       final key = entry.key.trim();
@@ -431,6 +431,27 @@ class StalkerPortalClient {
         sample.startsWith('<html') ||
         sample.contains('<html') ||
         sample.contains('<!doctype html');
+  }
+
+  /// Returns `true` when [res] is HTTP 401/403 or an HTML/challenge page.
+  static bool isChallengeOrAuthFailure(http.Response res) {
+    return res.statusCode == 401 ||
+        res.statusCode == 403 ||
+        isHtmlResponse(res);
+  }
+
+  /// Formats a diagnostic message for a failed Stalker HTTP response.
+  static String describeHttpFailure(http.Response res) {
+    if (res.statusCode == 403 && isHtmlResponse(res)) {
+      return 'HTTP 403 (provider returned HTML/challenge page)';
+    }
+    if (res.statusCode == 401 || res.statusCode == 403) {
+      return 'MAC rejected / unauthorized (HTTP ${res.statusCode})';
+    }
+    if (isHtmlResponse(res)) {
+      return 'Server returned HTML instead of Stalker API JSON';
+    }
+    return 'Stalker API returned HTTP ${res.statusCode}';
   }
 
   /// Parses [res] as JSON only if it is not HTML and contains `js` or `token`.
@@ -963,83 +984,133 @@ class StalkerPortalClient {
   /// Fetches VOD Movie categories (`?type=vod&action=get_categories&JsHttpRequest=1-xml`).
   static Future<List<StalkerVodCategory>> fetchVodCategories({
     required StalkerHandshakeResult handshake,
+    String rawUrl = '',
     String customHeader = '',
     Duration timeout = const Duration(seconds: 20),
+    void Function(String error)? onError,
   }) =>
       _fetchVodOrSeriesCategories(
         handshake: handshake,
         type: 'vod',
+        rawUrl: rawUrl,
         customHeader: customHeader,
         timeout: timeout,
+        onError: onError,
       );
 
   /// Fetches Series categories (`?type=series&action=get_categories&JsHttpRequest=1-xml`).
   static Future<List<StalkerVodCategory>> fetchSeriesCategories({
     required StalkerHandshakeResult handshake,
+    String rawUrl = '',
     String customHeader = '',
     Duration timeout = const Duration(seconds: 20),
+    void Function(String error)? onError,
   }) =>
       _fetchVodOrSeriesCategories(
         handshake: handshake,
         type: 'series',
+        rawUrl: rawUrl,
         customHeader: customHeader,
         timeout: timeout,
+        onError: onError,
       );
 
   static Future<List<StalkerVodCategory>> _fetchVodOrSeriesCategories({
     required StalkerHandshakeResult handshake,
     required String type,
+    String rawUrl = '',
     String customHeader = '',
     Duration timeout = const Duration(seconds: 20),
+    void Function(String error)? onError,
   }) async {
     if (!handshake.ok || handshake.resolvedEndpoint.isEmpty) {
+      onError?.call(
+        handshake.errorMessage.isNotEmpty
+            ? handshake.errorMessage
+            : 'Stalker handshake failed',
+      );
       return const [];
     }
-    final cookieJar = Map<String, String>.from(handshake.cookies);
-    final headers = buildHeaders(
-      mac: handshake.normalizedMac,
-      token: handshake.token,
-      customHeader: customHeader,
-      referer: buildReferer(handshake.resolvedEndpoint),
-      cookies: cookieJar,
-    );
-    final uri = buildActionUri(handshake.resolvedEndpoint, {
-      'type': type,
-      'action': 'get_categories',
-      'JsHttpRequest': '1-xml',
-    });
 
     final client = http.Client();
     try {
-      final res = await _getWithRedirects(
-        uri,
-        headers: headers,
-        normalizedMac: handshake.normalizedMac,
-        cookieJar: cookieJar,
-        timeout: timeout,
-        client: client,
-      );
-      _logForbiddenResponse('get_categories($type)', uri, res);
-      if (res.statusCode < 200 || res.statusCode >= 300) return const [];
-      final json = tryParseStalkerJson(res);
-      final js = json?['js'];
-      if (js is! List) return const [];
+      var activeHs = handshake;
+      for (int attempt = 0; attempt < 2; attempt++) {
+        if (attempt == 1) {
+          final refreshTarget = rawUrl.trim().isNotEmpty
+              ? rawUrl.trim()
+              : handshake.resolvedEndpoint;
+          final freshHs = await getOrRefreshHandshake(
+            rawUrl: refreshTarget,
+            macAddress: handshake.normalizedMac,
+            customHeader: customHeader,
+            forceRefresh: true,
+          );
+          if (!freshHs.ok || freshHs.resolvedEndpoint.isEmpty) {
+            onError?.call(
+              freshHs.errorMessage.isNotEmpty
+                  ? freshHs.errorMessage
+                  : 'Stalker handshake failed',
+            );
+            return const [];
+          }
+          activeHs = freshHs;
+        }
 
-      final out = <StalkerVodCategory>[];
-      for (final raw in js) {
-        if (raw is! Map) continue;
-        final id = (raw['id'] ?? '').toString().trim();
-        final title = (raw['title'] ?? raw['name'] ?? '').toString().trim();
-        if (id.isEmpty && title.isEmpty) continue;
-        out.add(StalkerVodCategory(
-          id: id,
-          title: title.isEmpty ? 'Uncategorized' : title,
-          alias: (raw['alias'] ?? '').toString().trim(),
-          isCensored: (raw['censored'] ?? '0').toString() == '1',
-        ));
+        final cookieJar = Map<String, String>.from(activeHs.cookies);
+        final headers = buildHeaders(
+          mac: activeHs.normalizedMac,
+          token: activeHs.token,
+          customHeader: customHeader,
+          referer: buildReferer(activeHs.resolvedEndpoint),
+          cookies: cookieJar,
+        );
+        final uri = buildActionUri(activeHs.resolvedEndpoint, {
+          'type': type,
+          'action': 'get_categories',
+          'JsHttpRequest': '1-xml',
+        });
+
+        final res = await _getWithRedirects(
+          uri,
+          headers: headers,
+          normalizedMac: activeHs.normalizedMac,
+          cookieJar: cookieJar,
+          timeout: timeout,
+          client: client,
+        );
+        if (isChallengeOrAuthFailure(res)) {
+          _logForbiddenResponse('get_categories($type)', uri, res);
+          if (attempt == 0) continue;
+          onError?.call(describeHttpFailure(res));
+          return const [];
+        }
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          onError?.call('Stalker API returned HTTP ${res.statusCode}');
+          return const [];
+        }
+        final json = tryParseStalkerJson(res);
+        final js = json?['js'];
+        if (js is! List) return const [];
+
+        final out = <StalkerVodCategory>[];
+        for (final raw in js) {
+          if (raw is! Map) continue;
+          final id = (raw['id'] ?? '').toString().trim();
+          final title = (raw['title'] ?? raw['name'] ?? '').toString().trim();
+          if (id.isEmpty && title.isEmpty) continue;
+          out.add(StalkerVodCategory(
+            id: id,
+            title: title.isEmpty ? 'Uncategorized' : title,
+            alias: (raw['alias'] ?? '').toString().trim(),
+            isCensored: (raw['censored'] ?? '0').toString() == '1',
+          ));
+        }
+        return out;
       }
-      return out;
-    } catch (_) {
+      return const [];
+    } catch (e) {
+      onError?.call(e.toString());
       return const [];
     } finally {
       client.close();
@@ -1052,9 +1123,11 @@ class StalkerPortalClient {
     required String categoryId,
     int page = 1,
     String categoryName = '',
+    String rawUrl = '',
     String customHeader = '',
     Duration timeout = const Duration(seconds: 20),
     http.Client? client,
+    void Function(String error)? onError,
   }) =>
       _fetchOrderedList(
         handshake: handshake,
@@ -1062,9 +1135,11 @@ class StalkerPortalClient {
         categoryId: categoryId,
         categoryName: categoryName,
         page: page,
+        rawUrl: rawUrl,
         customHeader: customHeader,
         timeout: timeout,
         sharedClient: client,
+        onError: onError,
       );
 
   /// Fetches a page of Series (`?type=series&action=get_ordered_list&category=<id>&p=<page>&sortby=added&JsHttpRequest=1-xml`).
@@ -1073,9 +1148,11 @@ class StalkerPortalClient {
     required String categoryId,
     int page = 1,
     String categoryName = '',
+    String rawUrl = '',
     String customHeader = '',
     Duration timeout = const Duration(seconds: 20),
     http.Client? client,
+    void Function(String error)? onError,
   }) =>
       _fetchOrderedList(
         handshake: handshake,
@@ -1083,9 +1160,11 @@ class StalkerPortalClient {
         categoryId: categoryId,
         categoryName: categoryName,
         page: page,
+        rawUrl: rawUrl,
         customHeader: customHeader,
         timeout: timeout,
         sharedClient: client,
+        onError: onError,
       );
 
   static Future<StalkerPaginatedResult> _fetchOrderedList({
@@ -1094,11 +1173,18 @@ class StalkerPortalClient {
     required String categoryId,
     required String categoryName,
     required int page,
+    String rawUrl = '',
     String customHeader = '',
     Duration timeout = const Duration(seconds: 20),
     http.Client? sharedClient,
+    void Function(String error)? onError,
   }) async {
     if (!handshake.ok || handshake.resolvedEndpoint.isEmpty) {
+      onError?.call(
+        handshake.errorMessage.isNotEmpty
+            ? handshake.errorMessage
+            : 'Stalker handshake failed',
+      );
       return StalkerPaginatedResult(
         items: const [],
         totalItems: 0,
@@ -1107,129 +1193,178 @@ class StalkerPortalClient {
       );
     }
 
-    final cookieJar = Map<String, String>.from(handshake.cookies);
-    final headers = buildHeaders(
-      mac: handshake.normalizedMac,
-      token: handshake.token,
-      customHeader: customHeader,
-      referer: buildReferer(handshake.resolvedEndpoint),
-      cookies: cookieJar,
-    );
-    final uri = buildActionUri(handshake.resolvedEndpoint, {
-      'type': type,
-      'action': 'get_ordered_list',
-      'category': categoryId.isEmpty ? '*' : categoryId,
-      'p': '$page',
-      'sortby': 'added',
-      'JsHttpRequest': '1-xml',
-    });
-
-    final originUri = Uri.tryParse(handshake.resolvedEndpoint);
-    final origin = (originUri != null && originUri.hasScheme && originUri.host.isNotEmpty)
-        ? '${originUri.scheme}://${originUri.host}${originUri.hasPort ? ':${originUri.port}' : ''}'
-        : '';
-
     final client = sharedClient ?? http.Client();
     try {
-      http.Response? res;
-      for (int attempt = 0; attempt < 2; attempt++) {
-        res = await _getWithRedirects(
-          uri,
-          headers: headers,
-          normalizedMac: handshake.normalizedMac,
-          cookieJar: cookieJar,
-          timeout: timeout,
-          client: client,
-        );
-        if ((res.statusCode == 429 || res.statusCode == 503) && attempt == 0) {
-          await Future<void>.delayed(const Duration(milliseconds: 1500));
-          continue;
+      var activeHs = handshake;
+      for (int hsAttempt = 0; hsAttempt < 2; hsAttempt++) {
+        if (hsAttempt == 1) {
+          final refreshTarget = rawUrl.trim().isNotEmpty
+              ? rawUrl.trim()
+              : handshake.resolvedEndpoint;
+          final freshHs = await getOrRefreshHandshake(
+            rawUrl: refreshTarget,
+            macAddress: handshake.normalizedMac,
+            customHeader: customHeader,
+            forceRefresh: true,
+          );
+          if (!freshHs.ok || freshHs.resolvedEndpoint.isEmpty) {
+            onError?.call(
+              freshHs.errorMessage.isNotEmpty
+                  ? freshHs.errorMessage
+                  : 'Stalker handshake failed',
+            );
+            return StalkerPaginatedResult(
+              items: const [],
+              totalItems: 0,
+              maxPageItems: 0,
+              page: page,
+            );
+          }
+          activeHs = freshHs;
         }
-        break;
-      }
-      if (res != null) {
-        _logForbiddenResponse('get_ordered_list($type)', uri, res);
-      }
-      if (res == null || res.statusCode < 200 || res.statusCode >= 300) {
-        return StalkerPaginatedResult(
-          items: const [],
-          totalItems: 0,
-          maxPageItems: 0,
-          page: page,
-        );
-      }
 
-      final json = tryParseStalkerJson(res);
-      final js = json?['js'];
-      if (js is! Map) {
-        return StalkerPaginatedResult(
-          items: const [],
-          totalItems: 0,
-          maxPageItems: 0,
-          page: page,
+        final cookieJar = Map<String, String>.from(activeHs.cookies);
+        final headers = buildHeaders(
+          mac: activeHs.normalizedMac,
+          token: activeHs.token,
+          customHeader: customHeader,
+          referer: buildReferer(activeHs.resolvedEndpoint),
+          cookies: cookieJar,
         );
-      }
+        final uri = buildActionUri(activeHs.resolvedEndpoint, {
+          'type': type,
+          'action': 'get_ordered_list',
+          'category': categoryId.isEmpty ? '*' : categoryId,
+          'p': '$page',
+          'sortby': 'added',
+          'JsHttpRequest': '1-xml',
+        });
 
-      final totalItems = _parseDynamicInt(js['total_items']);
-      final maxPageItems = _parseDynamicInt(js['max_page_items']);
-      final rawList = js['data'];
-      if (rawList is! List) {
+        final originUri = Uri.tryParse(activeHs.resolvedEndpoint);
+        final origin = (originUri != null &&
+                originUri.hasScheme &&
+                originUri.host.isNotEmpty)
+            ? '${originUri.scheme}://${originUri.host}${originUri.hasPort ? ':${originUri.port}' : ''}'
+            : '';
+
+        http.Response? res;
+        for (int attempt = 0; attempt < 2; attempt++) {
+          res = await _getWithRedirects(
+            uri,
+            headers: headers,
+            normalizedMac: activeHs.normalizedMac,
+            cookieJar: cookieJar,
+            timeout: timeout,
+            client: client,
+          );
+          if ((res.statusCode == 429 || res.statusCode == 503) && attempt == 0) {
+            await Future<void>.delayed(const Duration(milliseconds: 1500));
+            continue;
+          }
+          break;
+        }
+        if (res != null && isChallengeOrAuthFailure(res)) {
+          _logForbiddenResponse('get_ordered_list($type)', uri, res);
+          if (hsAttempt == 0) continue;
+          onError?.call(describeHttpFailure(res));
+          return StalkerPaginatedResult(
+            items: const [],
+            totalItems: 0,
+            maxPageItems: 0,
+            page: page,
+          );
+        }
+        if (res == null || res.statusCode < 200 || res.statusCode >= 300) {
+          if (res != null) {
+            onError?.call('Stalker API returned HTTP ${res.statusCode}');
+          }
+          return StalkerPaginatedResult(
+            items: const [],
+            totalItems: 0,
+            maxPageItems: 0,
+            page: page,
+          );
+        }
+
+        final json = tryParseStalkerJson(res);
+        final js = json?['js'];
+        if (js is! Map) {
+          return StalkerPaginatedResult(
+            items: const [],
+            totalItems: 0,
+            maxPageItems: 0,
+            page: page,
+          );
+        }
+
+        final totalItems = _parseDynamicInt(js['total_items']);
+        final maxPageItems = _parseDynamicInt(js['max_page_items']);
+        final rawList = js['data'];
+        if (rawList is! List) {
+          return StalkerPaginatedResult(
+            items: const [],
+            totalItems: totalItems,
+            maxPageItems: maxPageItems,
+            page: page,
+          );
+        }
+
+        final isSeries = type == 'series';
+        final items = <StalkerVodItem>[];
+        for (final raw in rawList) {
+          if (raw is! Map) continue;
+          final id = (raw['id'] ?? '').toString().trim();
+          if (id.isEmpty) continue;
+          final name =
+              (raw['name'] ?? raw['o_name'] ?? 'Untitled').toString().trim();
+          final itemCatId = (raw['category_id'] ?? categoryId).toString().trim();
+          final rawPoster =
+              (raw['screenshot_uri'] ?? raw['pic'] ?? raw['cover'] ?? '')
+                  .toString()
+                  .trim();
+          final posterUrl = _resolveMediaUrl(rawPoster, origin);
+          final rawAdded = (raw['added'] ?? '').toString().trim();
+          final genre = (raw['genres_str'] ?? raw['genre'] ?? categoryName)
+              .toString()
+              .trim();
+          final itemIsSeries = isSeries || isSeriesEntry(raw);
+
+          items.add(StalkerVodItem(
+            id: id,
+            name: name,
+            categoryId: itemCatId,
+            categoryName: categoryName,
+            cmd: (raw['cmd'] ?? '').toString().trim(),
+            posterUrl: posterUrl,
+            description:
+                (raw['description'] ?? raw['plot'] ?? '').toString().trim(),
+            genre: genre,
+            year: (raw['year'] ?? '').toString().trim(),
+            rating: (raw['rating_imdb'] ?? raw['rating_kinopoisk'] ?? '')
+                .toString()
+                .trim(),
+            duration: (raw['time'] ?? '').toString().trim(),
+            addedTs: _parseAddedTs(rawAdded),
+            tmdbId: (raw['tmdb_id'] ?? '').toString().trim(),
+            isSeries: itemIsSeries,
+          ));
+        }
+
         return StalkerPaginatedResult(
-          items: const [],
+          items: items,
           totalItems: totalItems,
           maxPageItems: maxPageItems,
           page: page,
         );
       }
-
-      final isSeries = type == 'series';
-      final items = <StalkerVodItem>[];
-      for (final raw in rawList) {
-        if (raw is! Map) continue;
-        final id = (raw['id'] ?? '').toString().trim();
-        if (id.isEmpty) continue;
-        final name =
-            (raw['name'] ?? raw['o_name'] ?? 'Untitled').toString().trim();
-        final itemCatId = (raw['category_id'] ?? categoryId).toString().trim();
-        final rawPoster =
-            (raw['screenshot_uri'] ?? raw['pic'] ?? raw['cover'] ?? '')
-                .toString()
-                .trim();
-        final posterUrl = _resolveMediaUrl(rawPoster, origin);
-        final rawAdded = (raw['added'] ?? '').toString().trim();
-        final genre = (raw['genres_str'] ?? raw['genre'] ?? categoryName)
-            .toString()
-            .trim();
-        final itemIsSeries = isSeries || isSeriesEntry(raw);
-
-        items.add(StalkerVodItem(
-          id: id,
-          name: name,
-          categoryId: itemCatId,
-          categoryName: categoryName,
-          cmd: (raw['cmd'] ?? '').toString().trim(),
-          posterUrl: posterUrl,
-          description:
-              (raw['description'] ?? raw['plot'] ?? '').toString().trim(),
-          genre: genre,
-          year: (raw['year'] ?? '').toString().trim(),
-          rating: (raw['rating_imdb'] ?? raw['rating_kinopoisk'] ?? '')
-              .toString()
-              .trim(),
-          duration: (raw['time'] ?? '').toString().trim(),
-          addedTs: _parseAddedTs(rawAdded),
-          tmdbId: (raw['tmdb_id'] ?? '').toString().trim(),
-          isSeries: itemIsSeries,
-        ));
-      }
-
       return StalkerPaginatedResult(
-        items: items,
-        totalItems: totalItems,
-        maxPageItems: maxPageItems,
+        items: const [],
+        totalItems: 0,
+        maxPageItems: 0,
         page: page,
       );
-    } catch (_) {
+    } catch (e) {
+      onError?.call(e.toString());
       return StalkerPaginatedResult(
         items: const [],
         totalItems: 0,
