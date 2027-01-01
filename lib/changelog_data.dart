@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.13',
+      title: 'Fix: Route Android/Fire TV Stalker Requests Through Native HttpURLConnection',
+      changes: [
+        'Added native Android MethodChannel (com.omiatv/stalker_http) via StalkerHttpBridge using HttpURLConnection to bypass Cloudflare TLS fingerprinting 403s on Android and Fire TV',
+        'Preserved all MAG250 headers, Set-Cookie jars, and cross-scheme redirects across hops with automatic fallback to Dart HttpClient on non-Android platforms or 403 responses',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.12',
       title: 'Fix: Home Hero Banner Trailer Scaling & Fire TV Green Surface Prevention',
       changes: [

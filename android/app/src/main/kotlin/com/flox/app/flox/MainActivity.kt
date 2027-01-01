@@ -31,6 +31,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         FloxExoPlayerBridge.attach(this, flutterEngine)
+        StalkerHttpBridge.attach(this, flutterEngine)
 
         systemChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, systemChannelName).apply {
             setMethodCallHandler { call, result ->

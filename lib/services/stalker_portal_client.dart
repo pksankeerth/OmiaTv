@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugPrint, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/services.dart'
+    show MethodChannel, MissingPluginException, PlatformException;
 import 'package:http/http.dart' as http;
 import '../iptv_service.dart'
     show computeSportsClassification, isDummySeparatorChannelName;
@@ -67,6 +70,10 @@ class StalkerPortalClient {
   static const String stbXUserAgent = 'Model: MAG250; Link: WiFi';
 
   static const int _maxRedirects = 5;
+  static const MethodChannel _nativeHttpChannel =
+      MethodChannel('com.omiatv/stalker_http');
+  static bool get _useAndroidNativeHttp =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   static const Duration _handshakeCacheTtl = Duration(minutes: 10);
   static final Map<String, ({StalkerHandshakeResult result, DateTime fetchedAt})>
       _handshakeCache = {};
@@ -472,9 +479,77 @@ class StalkerPortalClient {
     return null;
   }
 
+  static Future<http.Response?> _getViaAndroidNativeHttp(
+    Uri initialUri, {
+    required Map<String, String> headers,
+    String normalizedMac = '',
+    Map<String, String>? cookieJar,
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    final requestHeaders = Map<String, String>.from(headers);
+    if (cookieJar != null &&
+        cookieJar.isNotEmpty &&
+        normalizedMac.isNotEmpty) {
+      requestHeaders['Cookie'] = _buildCookieHeader(
+        normalizedMac: normalizedMac,
+        cookies: cookieJar,
+      );
+    }
+    try {
+      final raw = await _nativeHttpChannel.invokeMethod<Map<Object?, Object?>>(
+        'get',
+        <String, Object?>{
+          'url': initialUri.toString(),
+          'headers': requestHeaders,
+          'connectTimeoutMs': 15000,
+          'readTimeoutMs': timeout.inMilliseconds.clamp(1000, 60000),
+        },
+      );
+      if (raw == null) return null;
+      final statusCode = (raw['statusCode'] as num?)?.toInt() ?? 0;
+      if (statusCode <= 0) return null;
+      final body = (raw['body'] ?? '').toString();
+      final respHeaders = <String, String>{};
+      final rawHeaders = raw['headers'];
+      if (rawHeaders is Map) {
+        for (final entry in rawHeaders.entries) {
+          final k = entry.key?.toString().trim().toLowerCase() ?? '';
+          final v = entry.value?.toString() ?? '';
+          if (k.isNotEmpty) {
+            respHeaders[k] = v;
+          }
+        }
+      }
+      final res = http.Response(
+        body,
+        statusCode,
+        headers: respHeaders,
+        request: http.Request('GET', initialUri),
+      );
+      if (cookieJar != null) {
+        _mergeSetCookies(res, cookieJar);
+      }
+      return res;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      if (e.code == 'TIMEOUT') {
+        throw TimeoutException(e.message ?? 'Native Stalker HTTP timed out');
+      }
+      debugPrint('[StalkerPortalClient] Native HTTP fallback: ${e.code} ${e.message}');
+      return null;
+    } catch (e) {
+      debugPrint('[StalkerPortalClient] Native HTTP fallback: $e');
+      return null;
+    }
+  }
+
   /// Performs an HTTP GET following 301/302/303/307/308 redirects manually so
   /// all Stalker cookies, User-Agent, X-User-Agent, and Bearer headers are
   /// preserved across every redirect hop.
+  /// On Android / Fire TV, routes through native `HttpURLConnection` first to
+  /// use Android's Conscrypt TLS stack, falling back to Dart's `http.Client`
+  /// on non-Android platforms or if the native channel returns HTTP 403.
   static Future<http.Response> _getWithRedirects(
     Uri initialUri, {
     required Map<String, String> headers,
@@ -483,6 +558,20 @@ class StalkerPortalClient {
     Duration timeout = const Duration(seconds: 10),
     http.Client? client,
   }) async {
+    http.Response? nativeRes;
+    if (_useAndroidNativeHttp) {
+      nativeRes = await _getViaAndroidNativeHttp(
+        initialUri,
+        headers: headers,
+        normalizedMac: normalizedMac,
+        cookieJar: cookieJar,
+        timeout: timeout,
+      );
+      if (nativeRes != null && nativeRes.statusCode != 403) {
+        return nativeRes;
+      }
+    }
+
     final ownsClient = client == null;
     final httpClient = client ?? http.Client();
     try {
@@ -511,7 +600,12 @@ class StalkerPortalClient {
             code == 303 ||
             code == 307 ||
             code == 308;
-        if (!isRedirect) return res;
+        if (!isRedirect) {
+          if (res.statusCode == 403 && nativeRes != null) {
+            return nativeRes;
+          }
+          return res;
+        }
 
         final location =
             (res.headers['location'] ?? res.headers['Location'] ?? '').trim();
@@ -521,6 +615,9 @@ class StalkerPortalClient {
         currentUri = currentUri.resolve(location);
       }
       throw TimeoutException('Too many redirects from $initialUri');
+    } catch (e) {
+      if (nativeRes != null) return nativeRes;
+      rethrow;
     } finally {
       if (ownsClient) httpClient.close();
     }
