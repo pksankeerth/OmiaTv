@@ -1342,7 +1342,8 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
       }
       if (genreRaw.isNotEmpty) {
         final visibleGenres = FloxGenres.visibleForProfile(
-          isAdultUnlocked: ParentalControlService.instance.isAdultUnlocked,
+          isKid: ParentalControlService.instance.isKidProfile,
+          explicitBlockedGenres: ParentalControlService.instance.blockedGenres,
         );
         final match = visibleGenres.where((g) =>
             g.id.toLowerCase() == genreRaw ||
