@@ -4938,6 +4938,21 @@ class _FloxAboutPaneState extends State<FloxAboutPane> {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
+                        const SizedBox(height: 4),
+                        Text(
+                          FloxVersionService.formatBuildStamp(
+                            version: _currentVersion,
+                            buildNumber: _buildNumber,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: kFloxTvAccent.withValues(alpha: 0.85),
+                            fontSize: FloxTypography.subtitleSize,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
                       ],
                     ),
                     ),

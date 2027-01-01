@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.2",
-  "build_number": "251",
-  "buildNumber": 251,
+  "version": "1.9.3",
+  "build_number": "252",
+  "buildNumber": 252,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.2+251/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.3+252/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.2+251: Added standard Stalker MAG headers (Accept: */*, Referer), handshake Set-Cookie persistence, and HTTP 403 body snippet logging."
+  "notes": "v1.9.3+252: Added visible build commit stamp (GIT_SHA, dev fallback) in Settings About and Settings footer."
 }

@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.3',
+      title: 'Visible Build Commit Stamp & CI Build Metadata',
+      changes: [
+        'Exposed compile-time GIT_SHA via String.fromEnvironment with dev fallback and short 7-character formatting in FloxVersionService',
+        'Displayed the Build stamp (Build: vX.Y.Z+N · <short-sha>) in Settings → About and as a muted footer label on the Settings screen for couch readability on Fire TV',
+        'Prepared --dart-define=GIT_SHA support for release CI builds (falls back to dev until workflow file is updated with workflow OAuth scope)',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.2',
       title: 'Fix: Stalker MAG Headers, Cookie Persistence & HTTP 403 Diagnostics',
       changes: [

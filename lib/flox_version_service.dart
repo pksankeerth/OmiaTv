@@ -55,14 +55,34 @@ class FloxAppVersionInfo {
   String get fullLabel => buildNumber.isNotEmpty
       ? 'OmiaTV v$version (Build $buildNumber)'
       : 'OmiaTV v$version';
+
+  String get buildStamp =>
+      'Build: v$displayVersion · ${FloxVersionService.shortGitSha}';
 }
 
 class FloxVersionService {
   FloxVersionService._();
   static final FloxVersionService instance = FloxVersionService._();
 
-  static const String appVersion = '1.9.2';
-  static const String appBuildNumber = '251';
+  static const String appVersion = '1.9.3';
+  static const String appBuildNumber = '252';
+  static const String gitSha =
+      String.fromEnvironment('GIT_SHA', defaultValue: 'dev');
+
+  static String get shortGitSha {
+    final trimmed = gitSha.trim();
+    if (trimmed.isEmpty) return 'dev';
+    return trimmed.length > 7 ? trimmed.substring(0, 7) : trimmed;
+  }
+
+  static String formatBuildStamp({
+    required String version,
+    String buildNumber = '',
+  }) {
+    final display =
+        buildNumber.isNotEmpty ? '$version+$buildNumber' : version;
+    return 'Build: v$display · $shortGitSha';
+  }
   static const String publicReleasesRepo = 'pksankeerth/flox';
   static const String downloadShortCode = '1699207';
   static const String downloadShortUrl = 'aftv.news/1699207';

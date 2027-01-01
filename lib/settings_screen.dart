@@ -3379,6 +3379,26 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                     ),
                   ),
                 ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 6, right: 6),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: ValueListenableBuilder<FloxAppVersionInfo>(
+                      valueListenable: FloxVersionService.instance.versionNotifier,
+                      builder: (_, info, _) => Text(
+                        info.buildStamp,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.48),
+                          fontSize: FloxTypography.badgeSize,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.35,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
