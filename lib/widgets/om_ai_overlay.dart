@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../navigation/tv_back_handler.dart';
 import '../profile_storage.dart';
 import '../services/om_ai_agent_service.dart';
@@ -10,6 +11,7 @@ import '../services/om_ai_voice_service.dart';
 import '../settings_screen.dart';
 import '../tv_focus.dart';
 import 'om_ai_orb_button.dart';
+import 'tv_click_to_edit_field.dart';
 
 /// Opens the sleek glassmorphic **OM AI** conversational overlay passing
 /// `currentScreenContext` and `activeProfileId`. Restores D-pad focus cleanly
@@ -97,8 +99,12 @@ class _OmAiOverlayPanel extends StatefulWidget {
 }
 
 class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
+  final FocusScopeNode _modalFocusScopeNode = FocusScopeNode(
+    debugLabel: 'om_ai_modal_scope',
+  );
   final FocusNode _voiceBtnFocus = FocusNode(debugLabel: 'om_ai_voice_btn');
   final FocusNode _searchBtnFocus = FocusNode(debugLabel: 'om_ai_search_btn');
+  final FocusNode _closeBtnFocus = FocusNode(debugLabel: 'om_ai_close_btn');
   final FocusNode _searchFieldFocus = FocusNode(debugLabel: 'om_ai_search_tf');
   final TextEditingController _searchCtrl = TextEditingController();
 
@@ -120,19 +126,56 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
     _showingStep2 = widget.startAtStep2;
     unawaited(_refreshSuggestions());
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _voiceBtnFocus.canRequestFocus) {
-        _voiceBtnFocus.requestFocus();
-      }
+      if (!mounted) return;
+      _modalFocusScopeNode.requestFocus();
+      safeRequestFocus(_voiceBtnFocus, isMounted: () => mounted);
     });
   }
 
   @override
   void dispose() {
+    _modalFocusScopeNode.dispose();
     _voiceBtnFocus.dispose();
     _searchBtnFocus.dispose();
+    _closeBtnFocus.dispose();
     _searchFieldFocus.dispose();
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  KeyEventResult _handleModalKeyEvent(FocusNode node, KeyEvent event) {
+    final key = event.logicalKey;
+    if (isTvBackKey(key)) {
+      if (event is KeyDownEvent) {
+        if (_showSearchInput) {
+          setState(() => _showSearchInput = false);
+          safeRequestFocus(_searchBtnFocus, isMounted: () => mounted);
+        } else if (OmAiVoiceService.instance.isListening.value) {
+          unawaited(OmAiVoiceService.instance.stopListening());
+        } else {
+          _close();
+        }
+      }
+      return KeyEventResult.handled;
+    }
+
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+
+    final direction = switch (key) {
+      LogicalKeyboardKey.arrowLeft => TraversalDirection.left,
+      LogicalKeyboardKey.arrowRight => TraversalDirection.right,
+      LogicalKeyboardKey.arrowUp => TraversalDirection.up,
+      LogicalKeyboardKey.arrowDown => TraversalDirection.down,
+      _ => null,
+    };
+    if (direction != null) {
+      _modalFocusScopeNode.focusInDirection(direction);
+      return KeyEventResult.handled;
+    }
+
+    return KeyEventResult.ignored;
   }
 
   Future<void> _refreshSuggestions() async {
@@ -315,42 +358,48 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
                     ),
                   ],
                 ),
-                child: FocusTraversalGroup(
-                  policy: OrderedTraversalPolicy(),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _buildHeader(),
-                      if (_showSearchInput) ...[
-                        const SizedBox(height: 12),
-                        _buildSearchRow(),
-                      ],
-                      ValueListenableBuilder<bool>(
-                        valueListenable: OmAiVoiceService.instance.isListening,
-                        builder: (_, listening, _) {
-                          if (!listening) return const SizedBox.shrink();
-                          return Padding(
-                            padding: const EdgeInsets.only(top: 10),
-                            child: _buildVoiceBanner(),
-                          );
-                        },
-                      ),
-                      if (_isThinking || _agentResponse != null) ...[
-                        const SizedBox(height: 10),
-                        _buildAgentStatusBanner(),
-                      ],
-                      const SizedBox(height: 14),
-                      _buildVibeRow(),
-                      const SizedBox(height: 16),
-                      Flexible(
-                        child: SingleChildScrollView(
-                          child: _showingStep2
-                              ? _buildStep2Content()
-                              : _buildStep1Content(),
+                child: FocusScope(
+                  node: _modalFocusScopeNode,
+                  autofocus: true,
+                  onKeyEvent: _handleModalKeyEvent,
+                  child: FocusTraversalGroup(
+                    policy: OrderedTraversalPolicy(),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildHeader(),
+                        if (_showSearchInput) ...[
+                          const SizedBox(height: 12),
+                          _buildSearchRow(),
+                        ],
+                        ValueListenableBuilder<bool>(
+                          valueListenable:
+                              OmAiVoiceService.instance.isListening,
+                          builder: (_, listening, _) {
+                            if (!listening) return const SizedBox.shrink();
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: _buildVoiceBanner(),
+                            );
+                          },
                         ),
-                      ),
-                    ],
+                        if (_isThinking || _agentResponse != null) ...[
+                          const SizedBox(height: 10),
+                          _buildAgentStatusBanner(),
+                        ],
+                        const SizedBox(height: 14),
+                        _buildVibeRow(),
+                        const SizedBox(height: 16),
+                        Flexible(
+                          child: SingleChildScrollView(
+                            child: _showingStep2
+                                ? _buildStep2Content()
+                                : _buildStep1Content(),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -432,6 +481,7 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
         FocusTraversalOrder(
           order: const NumericFocusOrder(3),
           child: _OmAiActionPill(
+            focusNode: _closeBtnFocus,
             icon: Icons.close_rounded,
             label: 'Close',
             onTap: _close,
@@ -442,36 +492,25 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
   }
 
   Widget _buildSearchRow() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: kFloxTvAccent.withValues(alpha: 0.45)),
-      ),
+    return FocusTraversalGroup(
+      policy: OrderedTraversalPolicy(),
       child: Row(
         children: [
-          const Icon(Icons.search_rounded, color: kFloxTvAccent, size: 18),
-          const SizedBox(width: 8),
           Expanded(
-            child: TextField(
+            child: TvClickToEditField(
               controller: _searchCtrl,
               focusNode: _searchFieldFocus,
-              style: const TextStyle(color: Colors.white, fontSize: 14),
-              cursorColor: kFloxTvAccent,
+              rightFocusNode: _closeBtnFocus,
+              icon: Icons.search_rounded,
+              hint: 'Ask OM AI or type a title, channel, or league…',
+              isDense: true,
+              fillColor: Colors.white.withValues(alpha: 0.06),
+              borderRadius: 12,
               textInputAction: TextInputAction.search,
               onSubmitted: _routeVoiceOrSearch,
-              decoration: InputDecoration(
-                isDense: true,
-                border: InputBorder.none,
-                hintText: 'Ask OM AI or type a title, channel, or league…',
-                hintStyle: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.48),
-                  fontSize: 13,
-                ),
-              ),
             ),
           ),
+          const SizedBox(width: 8),
           _OmAiActionPill(
             icon: Icons.arrow_forward_rounded,
             label: 'Go',
@@ -656,25 +695,28 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
     final pivot = _pivot;
     if (vibe == null && pivot == null) return const SizedBox.shrink();
 
-    return Wrap(
-      spacing: 10,
-      runSpacing: 8,
-      children: [
-        if (vibe != null)
-          _OmAiChoiceChip(
-            icon: Icons.auto_awesome_rounded,
-            label: vibe.label,
-            accent: kFloxTvAccent,
-            onTap: () => _emitAction(vibe.action),
-          ),
-        if (pivot != null)
-          _OmAiChoiceChip(
-            icon: Icons.shuffle_rounded,
-            label: pivot.label,
-            accent: const Color(0xFFFFD166),
-            onTap: () => _emitAction(pivot.action),
-          ),
-      ],
+    return FocusTraversalGroup(
+      policy: OrderedTraversalPolicy(),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 8,
+        children: [
+          if (vibe != null)
+            _OmAiChoiceChip(
+              icon: Icons.auto_awesome_rounded,
+              label: vibe.label,
+              accent: kFloxTvAccent,
+              onTap: () => _emitAction(vibe.action),
+            ),
+          if (pivot != null)
+            _OmAiChoiceChip(
+              icon: Icons.shuffle_rounded,
+              label: pivot.label,
+              accent: const Color(0xFFFFD166),
+              onTap: () => _emitAction(pivot.action),
+            ),
+        ],
+      ),
     );
   }
 
@@ -746,91 +788,100 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildSectionLabel('LANGUAGE'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final lang in OmAiProfileMemory.liveLanguages)
-              _OmAiChoiceChip(
-                icon: Icons.translate_rounded,
-                label: lang,
-                onTap: () => _emitAction(
-                  OmAiAction(kind: OmAiAction.kindLanguage, value: lang),
+        FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final lang in OmAiProfileMemory.liveLanguages)
+                _OmAiChoiceChip(
+                  icon: Icons.translate_rounded,
+                  label: lang,
+                  onTap: () => _emitAction(
+                    OmAiAction(kind: OmAiAction.kindLanguage, value: lang),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
         const SizedBox(height: 14),
         _buildSectionLabel('CATEGORY'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final cat in OmAiProfileMemory.liveCategories)
-              _OmAiChoiceChip(
-                icon: Icons.category_rounded,
-                label: cat,
-                onTap: () => _emitAction(
-                  OmAiAction(kind: OmAiAction.kindCategory, value: cat),
+        FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final cat in OmAiProfileMemory.liveCategories)
+                _OmAiChoiceChip(
+                  icon: Icons.category_rounded,
+                  label: cat,
+                  onTap: () => _emitAction(
+                    OmAiAction(kind: OmAiAction.kindCategory, value: cat),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
         const SizedBox(height: 14),
         _buildSectionLabel('QUICK ACTIONS'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            _OmAiChoiceChip(
-              icon: Icons.play_circle_fill_rounded,
-              label: 'Surprise Me (Play Top Match)',
-              accent: const Color(0xFFFFD166),
-              onTap: () => _emitAction(
-                const OmAiAction(kind: OmAiAction.kindSurpriseMe),
+        FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _OmAiChoiceChip(
+                icon: Icons.play_circle_fill_rounded,
+                label: 'Surprise Me (Play Top Match)',
+                accent: const Color(0xFFFFD166),
+                onTap: () => _emitAction(
+                  const OmAiAction(kind: OmAiAction.kindSurpriseMe),
+                ),
               ),
-            ),
-            _OmAiChoiceChip(
-              icon: Icons.verified_rounded,
-              label: 'Verified Only',
-              onTap: () => _emitAction(
-                const OmAiAction(kind: OmAiAction.kindToggleVerified),
-                record: false,
+              _OmAiChoiceChip(
+                icon: Icons.verified_rounded,
+                label: 'Verified Only',
+                onTap: () => _emitAction(
+                  const OmAiAction(kind: OmAiAction.kindToggleVerified),
+                  record: false,
+                ),
               ),
-            ),
-            _OmAiChoiceChip(
-              icon: Icons.dns_rounded,
-              label: 'Provider / Playlist',
-              onTap: () => _emitAction(
-                const OmAiAction(kind: OmAiAction.kindOpenProvider),
-                record: false,
+              _OmAiChoiceChip(
+                icon: Icons.dns_rounded,
+                label: 'Provider / Playlist',
+                onTap: () => _emitAction(
+                  const OmAiAction(kind: OmAiAction.kindOpenProvider),
+                  record: false,
+                ),
               ),
-            ),
-            _OmAiChoiceChip(
-              icon: Icons.shield_outlined,
-              label: 'Ratings',
-              onTap: () => _emitAction(
-                const OmAiAction(kind: OmAiAction.kindOpenRatings),
-                record: false,
+              _OmAiChoiceChip(
+                icon: Icons.shield_outlined,
+                label: 'Ratings',
+                onTap: () => _emitAction(
+                  const OmAiAction(kind: OmAiAction.kindOpenRatings),
+                  record: false,
+                ),
               ),
-            ),
-            _OmAiChoiceChip(
-              icon: Icons.format_size_rounded,
-              label: 'Text Size',
-              onTap: () => _emitAction(
-                const OmAiAction(kind: OmAiAction.kindOpenTextSize),
-                record: false,
+              _OmAiChoiceChip(
+                icon: Icons.format_size_rounded,
+                label: 'Text Size',
+                onTap: () => _emitAction(
+                  const OmAiAction(kind: OmAiAction.kindOpenTextSize),
+                  record: false,
+                ),
               ),
-            ),
-            _OmAiChoiceChip(
-              icon: Icons.restart_alt_rounded,
-              label: 'Reset Filters',
-              onTap: () => _emitAction(
-                const OmAiAction(kind: OmAiAction.kindResetFilters),
-                record: false,
+              _OmAiChoiceChip(
+                icon: Icons.restart_alt_rounded,
+                label: 'Reset Filters',
+                onTap: () => _emitAction(
+                  const OmAiAction(kind: OmAiAction.kindResetFilters),
+                  record: false,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ],
     );

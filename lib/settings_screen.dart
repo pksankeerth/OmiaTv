@@ -4852,6 +4852,21 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                   showErrors: false,
                 ),
               );
+              if (FloxSettingsStore.connections.isNotEmpty) {
+                if (_connectionsScrollController.hasClients &&
+                    _connectionsScrollController.offset > 0) {
+                  _connectionsScrollController.jumpTo(0);
+                }
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted) return;
+                  if (!_focusNodeWithScroll(
+                    _connectionCardNodeAt(0),
+                    alignment: 0.1,
+                  )) {
+                    _focusFirstDescendantInBody();
+                  }
+                });
+              }
             }
           },
           onMoveDown: () {
@@ -8324,8 +8339,10 @@ class _FloxFirebaseVaultDialogState extends State<FloxFirebaseVaultDialog> {
             child: TextField(
               controller: controller,
               focusNode: inputFocusNode,
-              readOnly: false,
-              enableInteractiveSelection: true,
+              autofocus: false,
+              readOnly: !inputFocusNode.hasPrimaryFocus,
+              showCursor: inputFocusNode.hasPrimaryFocus,
+              enableInteractiveSelection: inputFocusNode.hasPrimaryFocus,
               obscureText: obscure,
               maxLines: 1,
               keyboardType: keyboardType,

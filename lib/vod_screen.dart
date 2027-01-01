@@ -18,6 +18,7 @@ import 'settings_screen.dart';
 import 'settings_theme_store.dart';
 import 'tv_focus.dart';
 import 'vod_details_screen.dart';
+import 'widgets/tv_click_to_edit_field.dart';
 import 'widgets/flox_poster_artwork.dart';
 import 'widgets/flox_quick_filter_chips.dart';
 import 'widgets/flox_slanted_ui.dart';
@@ -3649,17 +3650,13 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: TextField(
+                      child: TvClickToEditField(
                         controller: _searchCtrl,
                         focusNode: _searchFocusNode,
+                        hint: 'Search ${_kind == 'series' ? 'series' : 'movies'}...',
+                        isDense: true,
+                        fillColor: Colors.transparent,
                         style: const TextStyle(color: Colors.white, fontSize: 14),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          border: InputBorder.none,
-                          hintText:
-                              'Search ${_kind == 'series' ? 'series' : 'movies'}...',
-                          hintStyle: const TextStyle(color: Colors.white38),
-                        ),
                         textInputAction: TextInputAction.search,
                         onChanged: (val) {
                           setState(() => _searchQuery = val.trim());

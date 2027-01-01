@@ -12,6 +12,7 @@ import 'settings_theme_store.dart';
 import 'tv_focus.dart';
 import 'widgets/flox_filter_box_dialog.dart';
 import 'widgets/flox_slanted_ui.dart';
+import 'widgets/tv_click_to_edit_field.dart';
 
 enum _AddonSourceTab {
   installed,
@@ -939,19 +940,10 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  TextField(
+                  TvClickToEditField(
                     controller: urlCtrl,
-                    autofocus: true,
-                    style: const TextStyle(color: Colors.white),
-                    decoration: InputDecoration(
-                      hintText: 'https://.../manifest.json or .../repo.json',
-                      hintStyle: const TextStyle(color: Colors.white38),
-                      filled: true,
-                      fillColor: _cardSurface,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
+                    hint: 'https://.../manifest.json or .../repo.json',
+                    fillColor: _cardSurface,
                     onSubmitted: (_) async {
                       final raw = urlCtrl.text.trim();
                       if (raw.isEmpty) return;
@@ -1144,22 +1136,15 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
           ),
           content: SizedBox(
             width: 520,
-            child: TextField(
+            child: TvClickToEditField(
               controller: ctrl,
               maxLines: 8,
+              hint: 'Paste exported OmiaTV Addons JSON backup here...',
+              fillColor: _cardSurface,
               style: const TextStyle(
                 color: Colors.white,
                 fontSize: 12,
                 fontFamily: 'monospace',
-              ),
-              decoration: InputDecoration(
-                hintText: 'Paste exported OmiaTV Addons JSON backup here...',
-                hintStyle: const TextStyle(color: Colors.white38),
-                filled: true,
-                fillColor: _cardSurface,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
               ),
             ),
           ),

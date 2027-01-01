@@ -52,7 +52,11 @@ class FloxSearchBar extends StatefulWidget {
 
 class _FloxSearchBarState extends State<FloxSearchBar> {
   FocusNode? _internalPillNode;
-  final FocusNode _textFocusNode = FocusNode(debugLabel: 'flox_search_input');
+  final FocusNode _textFocusNode = FocusNode(
+    debugLabel: 'flox_search_input',
+    canRequestFocus: false,
+    skipTraversal: true,
+  );
   bool _pillFocused = false;
   bool _isEditing = false;
 
@@ -88,6 +92,8 @@ class _FloxSearchBarState extends State<FloxSearchBar> {
 
   void _enterEditing() {
     if (_isEditing) return;
+    _textFocusNode.canRequestFocus = true;
+    _textFocusNode.skipTraversal = false;
     setState(() => _isEditing = true);
     FloxTvBackCoordinator.register(_handleBackWhileEditing);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -97,8 +103,13 @@ class _FloxSearchBarState extends State<FloxSearchBar> {
     });
   }
 
-  void _exitEditing({required bool restorePillFocus}) {
+  void _exitEditing({
+    required bool restorePillFocus,
+    VoidCallback? afterExit,
+  }) {
     FloxTvBackCoordinator.unregister(_handleBackWhileEditing);
+    _textFocusNode.canRequestFocus = false;
+    _textFocusNode.skipTraversal = true;
     if (_isEditing && mounted) {
       setState(() => _isEditing = false);
     } else {
@@ -106,7 +117,11 @@ class _FloxSearchBarState extends State<FloxSearchBar> {
     }
     _textFocusNode.unfocus();
     SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
-    if (restorePillFocus) {
+    if (afterExit != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) afterExit();
+      });
+    } else if (restorePillFocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         safeRequestFocus(_pillNode, isMounted: () => mounted);
       });
@@ -140,16 +155,33 @@ class _FloxSearchBarState extends State<FloxSearchBar> {
         }
       },
       onKeyEvent: (_, event) {
-        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+          return KeyEventResult.ignored;
+        }
         final key = event.logicalKey;
         if (_isEditing) {
-          if (isTvBackKey(key)) {
+          if (event is KeyDownEvent && isTvBackKey(key)) {
             _exitEditing(restorePillFocus: true);
+            return KeyEventResult.handled;
+          }
+          if (key == LogicalKeyboardKey.arrowDown &&
+              widget.onMoveDown != null) {
+            _exitEditing(
+              restorePillFocus: false,
+              afterExit: widget.onMoveDown,
+            );
+            return KeyEventResult.handled;
+          }
+          if (key == LogicalKeyboardKey.arrowUp && widget.onMoveUp != null) {
+            _exitEditing(
+              restorePillFocus: false,
+              afterExit: widget.onMoveUp,
+            );
             return KeyEventResult.handled;
           }
           return KeyEventResult.ignored;
         }
-        if (isTvSelectKey(key)) {
+        if (event is KeyDownEvent && isTvSelectKey(key)) {
           _enterEditing();
           return KeyEventResult.handled;
         }
@@ -183,7 +215,7 @@ class _FloxSearchBarState extends State<FloxSearchBar> {
           height: widget.height,
           padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
-            color: _pillFocused || _isEditing ? kFloxTvFocusFill : fill,
+            color: _pillFocused && !_isEditing ? kFloxTvFocusFill : fill,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
               color: borderColor,
@@ -211,20 +243,30 @@ class _FloxSearchBarState extends State<FloxSearchBar> {
                     child: TextField(
                       controller: widget.controller,
                       focusNode: _textFocusNode,
+                      autofocus: false,
                       readOnly: !_isEditing,
                       showCursor: _isEditing,
+                      enableInteractiveSelection: _isEditing,
                       textInputAction: TextInputAction.search,
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: _pillFocused && !_isEditing
+                            ? kFloxTvInvertedText
+                            : Colors.white,
                         fontSize: FloxTypography.bodyTitleSize,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: _pillFocused && !_isEditing
+                            ? FontWeight.w700
+                            : FontWeight.w600,
                       ),
                       decoration: InputDecoration(
                         hintText: widget.hintText,
                         hintStyle: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.42),
+                          color: _pillFocused && !_isEditing
+                              ? kFloxTvInvertedText.withValues(alpha: 0.78)
+                              : Colors.white.withValues(alpha: 0.42),
                           fontSize: FloxTypography.bodyTitleSize,
-                          fontWeight: FontWeight.w500,
+                          fontWeight: _pillFocused && !_isEditing
+                              ? FontWeight.w700
+                              : FontWeight.w500,
                         ),
                         border: InputBorder.none,
                         isDense: true,

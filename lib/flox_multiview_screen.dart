@@ -14,6 +14,7 @@ import 'player_screen.dart';
 import 'services/flox_nav_shell.dart';
 import 'services/sports_service.dart';
 import 'tv_focus.dart';
+import 'widgets/tv_click_to_edit_field.dart';
 
 enum _MultiviewLayout { split2, split3, grid4 }
 
@@ -1631,24 +1632,14 @@ class _FloxMultiviewScreenState extends State<FloxMultiviewScreen> {
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: TextField(
+                child: TvClickToEditField(
                   controller: _pickerSearchCtrl,
                   focusNode: _pickerSearchFocus,
+                  hint: 'Search channels or categories…',
+                  icon: Icons.search,
+                  isDense: true,
+                  fillColor: Colors.white.withValues(alpha: 0.07),
                   style: const TextStyle(color: Colors.white, fontSize: 13.5),
-                  decoration: InputDecoration(
-                    hintText: 'Search channels or categories…',
-                    hintStyle:
-                        TextStyle(color: Colors.white.withValues(alpha: 0.45)),
-                    prefixIcon:
-                        const Icon(Icons.search, color: _accentCyan, size: 18),
-                    filled: true,
-                    fillColor: Colors.white.withValues(alpha: 0.07),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide.none,
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                  ),
                   onChanged: (val) {
                     _pickerDebounce?.cancel();
                     _pickerDebounce = Timer(

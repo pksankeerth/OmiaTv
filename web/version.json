@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.9",
-  "build_number": "258",
-  "buildNumber": 258,
+  "version": "1.9.10",
+  "build_number": "259",
+  "buildNumber": 259,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.9+258/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.10+259/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.9+258: Added missing iptv_service.dart import in settings_screen.dart to resolve FloxIptvDatabase."
+  "notes": "v1.9.10+259: App-wide Fire TV click-to-edit rule, Cloud & Sync auto-focus, and OM AI modal focus trap."
 }

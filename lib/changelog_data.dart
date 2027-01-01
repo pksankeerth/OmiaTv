@@ -13,6 +13,16 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.10',
+      title: 'Fix: App-Wide Click-to-Edit, Cloud & Sync Auto-Focus & OM AI Modal Focus Trap',
+      changes: [
+        'Added shared TvClickToEditField widget and enforced the Fire TV Click-to-Edit rule across LAN Sync, OmiaTV LIVE search bar, Add-ons, Discover, Multiview, Player, VOD, and PIN dialogs',
+        'Wired deterministic D-pad navigation across Settings -> DEVICES & BACKUP -> LAN Sync (Device Name, Save Name, Join/Start Bubble buttons, Manual host:port, 6-Digit Code, Connect)',
+        'Auto-focused the first Cloud & Sync card (Real-Debrid) when selecting or pressing Down from the Cloud & Sync tab pill, with clean Up return to the tab pill',
+        'Wrapped the OM AI overlay in an active FocusScope with auto-focus on open, trapped OrderedTraversalPolicy D-pad grid navigation, Back key isolation, and focus restoration to the OM AI header button on close',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.9',
       title: 'Fix: Missing iptv_service.dart Import in Settings',
       changes: [

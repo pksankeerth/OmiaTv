@@ -7,6 +7,7 @@ import 'services/backup_portal_service.dart';
 import 'services/lan_bubble_sync_service.dart';
 import 'tv_focus.dart';
 import 'widgets/flox_slanted_ui.dart';
+import 'widgets/tv_click_to_edit_field.dart';
 
 /// Settings -> **DEVICES & BACKUP** pane housing two sub-screens:
 /// 1. **LAN Sync** (Bubble Sync on UDP 47831 / TCP 47832)
@@ -33,6 +34,18 @@ class _FloxDevicesBackupSettingsPaneState
   final TextEditingController _manualHostCtrl = TextEditingController();
   final TextEditingController _manualCodeCtrl = TextEditingController();
   final TextEditingController _deepLinkCtrl = TextEditingController();
+
+  final FocusNode _deviceNameFocus = FocusNode(debugLabel: 'lan_device_name');
+  final FocusNode _saveNameFocus = FocusNode(debugLabel: 'lan_save_name');
+  final FocusNode _phoneQrFocus = FocusNode(debugLabel: 'lan_phone_qr');
+  final FocusNode _createBubbleFocus = FocusNode(debugLabel: 'lan_create_bubble');
+  final FocusNode _scanWifiFocus = FocusNode(debugLabel: 'lan_scan_wifi');
+  final FocusNode _copyBubbleLinkFocus = FocusNode(debugLabel: 'lan_copy_link');
+  final FocusNode _manualHostFocus = FocusNode(debugLabel: 'lan_manual_host');
+  final FocusNode _manualCodeFocus = FocusNode(debugLabel: 'lan_manual_code');
+  final FocusNode _connectFocus = FocusNode(debugLabel: 'lan_connect');
+  final FocusNode _deepLinkFocus = FocusNode(debugLabel: 'lan_deep_link');
+  final FocusNode _joinLinkFocus = FocusNode(debugLabel: 'lan_join_link');
 
   int _subIndex = 0; // 0 = LAN Sync, 1 = Backup & Restore
   bool _showLanQr = false;
@@ -67,6 +80,17 @@ class _FloxDevicesBackupSettingsPaneState
     _manualHostCtrl.dispose();
     _manualCodeCtrl.dispose();
     _deepLinkCtrl.dispose();
+    _deviceNameFocus.dispose();
+    _saveNameFocus.dispose();
+    _phoneQrFocus.dispose();
+    _createBubbleFocus.dispose();
+    _scanWifiFocus.dispose();
+    _copyBubbleLinkFocus.dispose();
+    _manualHostFocus.dispose();
+    _manualCodeFocus.dispose();
+    _connectFocus.dispose();
+    _deepLinkFocus.dispose();
+    _joinLinkFocus.dispose();
     super.dispose();
   }
 
@@ -323,16 +347,24 @@ class _FloxDevicesBackupSettingsPaneState
               Row(
                 children: [
                   Expanded(
-                    child: _darkTextField(
+                    child: TvClickToEditField(
                       controller: _deviceNameCtrl,
+                      focusNode: _deviceNameFocus,
+                      rightFocusNode: _saveNameFocus,
+                      nextFocusNode: _phoneQrFocus,
                       label: 'Device Name',
                       hint: 'Living Room Fire TV',
+                      isDense: true,
+                      fillColor: Colors.white.withValues(alpha: 0.05),
                     ),
                   ),
                   const SizedBox(width: 10),
                   _actionButton(
+                    focusNode: _saveNameFocus,
                     icon: Icons.save_outlined,
                     label: 'Save Name',
+                    onMoveLeft: () => safeRequestFocus(_deviceNameFocus),
+                    onMoveDown: () => safeRequestFocus(_phoneQrFocus),
                     onTap: () => unawaited(_lan.setDeviceName(_deviceNameCtrl.text)),
                   ),
                 ],
@@ -353,26 +385,44 @@ class _FloxDevicesBackupSettingsPaneState
                 runSpacing: 8,
                 children: [
                   _actionButton(
+                    focusNode: _phoneQrFocus,
                     icon: Icons.qr_code_2_rounded,
                     label: _showLanQr ? 'Hide Phone QR' : 'Phone QR',
+                    onMoveUp: () => safeRequestFocus(_deviceNameFocus),
+                    onMoveRight: () => safeRequestFocus(_createBubbleFocus),
+                    onMoveDown: () => safeRequestFocus(_manualHostFocus),
                     onTap: () => setState(() => _showLanQr = !_showLanQr),
                   ),
                   _actionButton(
+                    focusNode: _createBubbleFocus,
                     icon: Icons.add_circle_outline_rounded,
                     label: 'Create Bubble',
+                    onMoveUp: () => safeRequestFocus(_deviceNameFocus),
+                    onMoveLeft: () => safeRequestFocus(_phoneQrFocus),
+                    onMoveRight: () => safeRequestFocus(_scanWifiFocus),
+                    onMoveDown: () => safeRequestFocus(_manualCodeFocus),
                     onTap: () async {
                       await _lan.createNewBubble();
                       _showMsg('Created Bubble • Code ${_lan.pairingCode}');
                     },
                   ),
                   _actionButton(
+                    focusNode: _scanWifiFocus,
                     icon: Icons.radar_rounded,
                     label: 'Scan Wi-Fi',
+                    onMoveUp: () => safeRequestFocus(_deviceNameFocus),
+                    onMoveLeft: () => safeRequestFocus(_createBubbleFocus),
+                    onMoveRight: () => safeRequestFocus(_copyBubbleLinkFocus),
+                    onMoveDown: () => safeRequestFocus(_manualCodeFocus),
                     onTap: () => unawaited(_lan.scanNow()),
                   ),
                   _actionButton(
+                    focusNode: _copyBubbleLinkFocus,
                     icon: Icons.link_rounded,
                     label: 'Copy omiatv://bubble Link',
+                    onMoveUp: () => safeRequestFocus(_saveNameFocus),
+                    onMoveLeft: () => safeRequestFocus(_scanWifiFocus),
+                    onMoveDown: () => safeRequestFocus(_connectFocus),
                     onTap: () async {
                       await Clipboard.setData(
                         ClipboardData(text: _lan.bubbleDeepLink),
@@ -432,25 +482,42 @@ class _FloxDevicesBackupSettingsPaneState
                 children: [
                   Expanded(
                     flex: 3,
-                    child: _darkTextField(
+                    child: TvClickToEditField(
                       controller: _manualHostCtrl,
+                      focusNode: _manualHostFocus,
+                      prevFocusNode: _phoneQrFocus,
+                      rightFocusNode: _manualCodeFocus,
+                      nextFocusNode: _deepLinkFocus,
                       label: 'Manual host:port',
                       hint: '192.168.1.25:47832',
+                      isDense: true,
+                      fillColor: Colors.white.withValues(alpha: 0.05),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     flex: 2,
-                    child: _darkTextField(
+                    child: TvClickToEditField(
                       controller: _manualCodeCtrl,
+                      focusNode: _manualCodeFocus,
+                      prevFocusNode: _createBubbleFocus,
+                      leftFocusNode: _manualHostFocus,
+                      rightFocusNode: _connectFocus,
+                      nextFocusNode: _deepLinkFocus,
                       label: '6-Digit Code',
                       hint: _lan.pairingCode,
+                      isDense: true,
+                      fillColor: Colors.white.withValues(alpha: 0.05),
                     ),
                   ),
                   const SizedBox(width: 8),
                   _actionButton(
+                    focusNode: _connectFocus,
                     icon: Icons.sync_rounded,
                     label: 'Connect',
+                    onMoveUp: () => safeRequestFocus(_copyBubbleLinkFocus),
+                    onMoveLeft: () => safeRequestFocus(_manualCodeFocus),
+                    onMoveDown: () => safeRequestFocus(_joinLinkFocus),
                     onTap: () async {
                       final msg = await _lan.pairAndSyncManual(
                         hostPort: _manualHostCtrl.text,
@@ -465,16 +532,24 @@ class _FloxDevicesBackupSettingsPaneState
               Row(
                 children: [
                   Expanded(
-                    child: _darkTextField(
+                    child: TvClickToEditField(
                       controller: _deepLinkCtrl,
+                      focusNode: _deepLinkFocus,
+                      prevFocusNode: _manualHostFocus,
+                      rightFocusNode: _joinLinkFocus,
                       label: 'omiatv://bubble deep link',
                       hint: 'omiatv://bubble?host=...&port=47832&code=...',
+                      isDense: true,
+                      fillColor: Colors.white.withValues(alpha: 0.05),
                     ),
                   ),
                   const SizedBox(width: 8),
                   _actionButton(
+                    focusNode: _joinLinkFocus,
                     icon: Icons.open_in_new_rounded,
                     label: 'Join Link',
+                    onMoveUp: () => safeRequestFocus(_connectFocus),
+                    onMoveLeft: () => safeRequestFocus(_deepLinkFocus),
                     onTap: () async {
                       final msg = await _lan.pairFromDeepLink(_deepLinkCtrl.text);
                       _showMsg(msg);
@@ -854,13 +929,48 @@ class _FloxDevicesBackupSettingsPaneState
       );
 
   Widget _actionButton({
+    FocusNode? focusNode,
     required IconData icon,
     required String label,
     required VoidCallback onTap,
+    VoidCallback? onMoveUp,
+    VoidCallback? onMoveDown,
+    VoidCallback? onMoveLeft,
+    VoidCallback? onMoveRight,
     bool selected = false,
   }) =>
       FloxTvFocusable(
+        focusNode: focusNode,
         borderRadius: BorderRadius.circular(10),
+        onKeyEvent: (onMoveUp != null ||
+                onMoveDown != null ||
+                onMoveLeft != null ||
+                onMoveRight != null)
+            ? (_, event) {
+                if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+                  return KeyEventResult.ignored;
+                }
+                final key = event.logicalKey;
+                if (key == LogicalKeyboardKey.arrowUp && onMoveUp != null) {
+                  onMoveUp();
+                  return KeyEventResult.handled;
+                }
+                if (key == LogicalKeyboardKey.arrowDown && onMoveDown != null) {
+                  onMoveDown();
+                  return KeyEventResult.handled;
+                }
+                if (key == LogicalKeyboardKey.arrowLeft && onMoveLeft != null) {
+                  onMoveLeft();
+                  return KeyEventResult.handled;
+                }
+                if (key == LogicalKeyboardKey.arrowRight &&
+                    onMoveRight != null) {
+                  onMoveRight();
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              }
+            : null,
         onTap: onTap,
         builder: (_, focused) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -905,31 +1015,4 @@ class _FloxDevicesBackupSettingsPaneState
         ),
       );
 
-  Widget _darkTextField({
-    required TextEditingController controller,
-    required String label,
-    required String hint,
-  }) =>
-      TextField(
-        controller: controller,
-        style: const TextStyle(color: Colors.white, fontSize: 13),
-        cursorColor: kFloxTvAccent,
-        decoration: InputDecoration(
-          isDense: true,
-          labelText: label,
-          hintText: hint,
-          labelStyle: const TextStyle(color: Colors.white60, fontSize: 12),
-          hintStyle: const TextStyle(color: Colors.white30, fontSize: 12),
-          filled: true,
-          fillColor: Colors.white.withValues(alpha: 0.05),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: kFloxTvAccent, width: 1.5),
-          ),
-        ),
-      );
 }

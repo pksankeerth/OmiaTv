@@ -18,6 +18,7 @@ import 'services/parental_control_service.dart';
 import 'services/playback_context_store.dart';
 import 'services/sports_channel_matcher.dart';
 import 'services/sports_stream_verifier.dart';
+import 'widgets/tv_click_to_edit_field.dart';
 import 'services/subtitle_autoselect_service.dart';
 import 'services/verified_sports_match_store.dart';
 import 'services/watchlist_repository.dart';
@@ -3197,21 +3198,12 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
               height: 360,
               child: Column(
                 children: [
-                  TextField(
+                  TvClickToEditField(
+                    hint: 'Filter live channels...',
+                    icon: Icons.search_rounded,
+                    isDense: true,
+                    fillColor: const Color(0xFF151E30),
                     style: const TextStyle(color: Colors.white, fontSize: 13.5),
-                    decoration: InputDecoration(
-                      isDense: true,
-                      hintText: 'Filter live channels...',
-                      hintStyle: const TextStyle(color: Colors.white38),
-                      prefixIcon: const Icon(Icons.search_rounded,
-                          size: 18, color: Colors.white54),
-                      filled: true,
-                      fillColor: const Color(0xFF151E30),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
                     onChanged: (v) => setModalState(() => query = v),
                   ),
                   const SizedBox(height: 10),

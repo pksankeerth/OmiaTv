@@ -18,6 +18,7 @@ import 'services/discover_stream_probe_service.dart';
 import 'services/flox_nav_shell.dart';
 import 'services/media_taxonomy.dart';
 import 'services/ott_catalog_repository.dart';
+import 'widgets/tv_click_to_edit_field.dart';
 import 'services/parental_control_service.dart';
 import 'services/stremio_addons_catalog_service.dart';
 import 'services/watchlist_repository.dart';
@@ -5183,51 +5184,31 @@ class _SearchableFilterBoxDialogState<T>
                       ],
                     ),
                     const SizedBox(height: 12),
-                    TextField(
+                    TvClickToEditField(
                       controller: _searchCtrl,
                       focusNode: _searchFocus,
+                      hint: 'Filter...',
+                      icon: Icons.search_rounded,
+                      isDense: true,
+                      fillColor: const Color(0xFF161E2E),
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 13.5,
                         fontWeight: FontWeight.w600,
                       ),
-                      decoration: InputDecoration(
-                        hintText: 'Filter...',
-                        hintStyle: const TextStyle(color: Colors.white38),
-                        prefixIcon: const Icon(
-                          Icons.search_rounded,
-                          color: Colors.white54,
-                          size: 18,
-                        ),
-                        suffixIcon: _query.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(
-                                  Icons.clear_rounded,
-                                  color: Colors.white54,
-                                  size: 18,
-                                ),
-                                onPressed: () {
-                                  _searchCtrl.clear();
-                                  setState(() => _query = '');
-                                },
-                              )
-                            : null,
-                        isDense: true,
-                        filled: true,
-                        fillColor: const Color(0xFF161E2E),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: Colors.white12),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: Colors.white12),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: kFloxTvAccent),
-                        ),
-                      ),
+                      suffix: _query.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(
+                                Icons.clear_rounded,
+                                color: Colors.white54,
+                                size: 18,
+                              ),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() => _query = '');
+                              },
+                            )
+                          : null,
                       onChanged: (v) => setState(() => _query = v),
                     ),
                     const SizedBox(height: 10),

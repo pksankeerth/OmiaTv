@@ -8,6 +8,7 @@ import '../services/parental_control_service.dart';
 import '../settings_theme_store.dart';
 import '../tv_focus.dart';
 import 'flox_filter_box_dialog.dart';
+import 'tv_click_to_edit_field.dart';
 
 /// Compact, D-pad focusable Font Size quick filter chip (`8, 9, 10, 11, 12`)
 /// shared across main catalog screens. Persists globally via
@@ -276,27 +277,16 @@ class FloxRatingsFilterChip extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 12),
-                TextField(
+                TvClickToEditField(
                   controller: ctrl,
-                  autofocus: true,
                   obscureText: true,
                   keyboardType: TextInputType.number,
+                  hint: 'Enter profile PIN',
+                  errorText: error,
+                  fillColor: const Color(0xFF090B10),
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: FloxTypography.sectionHeaderSize,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: 'Enter profile PIN',
-                    hintStyle: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.35),
-                    ),
-                    errorText: error,
-                    filled: true,
-                    fillColor: const Color(0xFF090B10),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: const BorderSide(color: Colors.white12),
-                    ),
                   ),
                   onSubmitted: (_) {
                     if (FloxProfileStorage.verifyProfilePin(profile, ctrl.text)) {

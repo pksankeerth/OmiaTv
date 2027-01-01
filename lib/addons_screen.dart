@@ -12,6 +12,7 @@ import 'settings_screen.dart';
 import 'tv_focus.dart';
 import 'widgets/flox_filter_box_dialog.dart';
 import 'widgets/flox_slanted_ui.dart';
+import 'widgets/tv_click_to_edit_field.dart';
 
 export 'services/addons_registry.dart';
 
@@ -1380,50 +1381,31 @@ class _AddonsManagerScreenState extends State<AddonsManagerScreen> {
                                   }
                                   return KeyEventResult.ignored;
                                 },
-                                child: TextField(
+                                child: TvClickToEditField(
                                   focusNode: _searchInputFocusNode,
+                                  hint: 'Filter addons...',
+                                  icon: Icons.search_rounded,
+                                  fillColor: const Color(0xFF141824),
+                                  contentPadding: EdgeInsets.zero,
                                   onChanged: (v) =>
                                       setState(() => searchQuery = v),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: FloxTypography.bodyTitleSize,
-                                  ),
-                                  decoration: InputDecoration(
-                                    prefixIcon: const Icon(
-                                      Icons.search_rounded,
-                                      size: 16,
-                                      color: Colors.white54,
-                                    ),
-                                    suffixIcon: IconButton(
-                                      icon: const Icon(Icons.close_rounded,
-                                          size: 15),
-                                      color: Colors.white54,
-                                      onPressed: () {
-                                        setState(() {
-                                          searchQuery = '';
-                                          showSearchBar = false;
-                                        });
-                                        WidgetsBinding.instance
-                                            .addPostFrameCallback(
-                                          (_) => safeRequestFocus(
-                                            _searchToggleFocusNode,
-                                            isMounted: () => mounted,
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                    hintText: 'Filter addons...',
-                                    hintStyle: TextStyle(
-                                      color: Colors.white.withValues(alpha: 0.4),
-                                      fontSize: FloxTypography.bodyTitleSize,
-                                    ),
-                                    filled: true,
-                                    fillColor: const Color(0xFF141824),
-                                    contentPadding: EdgeInsets.zero,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(10),
-                                      borderSide: BorderSide.none,
-                                    ),
+                                  suffix: IconButton(
+                                    icon: const Icon(Icons.close_rounded,
+                                        size: 15),
+                                    color: Colors.white54,
+                                    onPressed: () {
+                                      setState(() {
+                                        searchQuery = '';
+                                        showSearchBar = false;
+                                      });
+                                      WidgetsBinding.instance
+                                          .addPostFrameCallback(
+                                        (_) => safeRequestFocus(
+                                          _searchToggleFocusNode,
+                                          isMounted: () => mounted,
+                                        ),
+                                      );
+                                    },
                                   ),
                                 ),
                               ),
