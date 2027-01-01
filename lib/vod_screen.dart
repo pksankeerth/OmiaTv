@@ -1638,10 +1638,10 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       return false;
     }
     if (_minRating < 0) {
-      final parsed = double.tryParse(item.rating.trim()) ?? 0.0;
+      final parsed = _parseVodNumericRating(item.rating);
       if (parsed > 0) return false;
     } else if (_minRating > 0) {
-      final parsed = double.tryParse(item.rating.trim()) ?? 0.0;
+      final parsed = _parseVodNumericRating(item.rating);
       if (parsed < _minRating) return false;
     } else if (!_matchesRatingCertification(item, _selectedRatingFilter)) {
       return false;
@@ -1649,10 +1649,47 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     if (_selectedLanguage != 'All') {
       final lang = _selectedLanguage.toLowerCase();
       final hay = '${item.group} ${item.name} ${item.genre}'.toLowerCase();
-      final grouped = _classifyLanguageGroup(item.group).toLowerCase();
-      if (!hay.contains(lang) && grouped != lang) return false;
+      final groupedFromGroup = _classifyLanguageGroup(item.group).toLowerCase();
+      final groupedFromName = _classifyLanguageGroup(item.name).toLowerCase();
+      final isHindiMatch = lang == 'hindi' &&
+          (hay.contains('bollywood') ||
+              hay.contains('bwood') ||
+              hay.contains('hin dub') ||
+              hay.contains('desi'));
+      if (!hay.contains(lang) &&
+          groupedFromGroup != lang &&
+          groupedFromName != lang &&
+          !isHindiMatch) {
+        return false;
+      }
     }
     return true;
+  }
+
+  static double _parseVodNumericRating(String raw) {
+    final cleaned = raw.trim();
+    if (cleaned.isEmpty) return 0.0;
+    final lower = cleaned.toLowerCase();
+    if (lower == 'n/a' || lower == 'na' || lower == 'none' || lower == '-') {
+      return 0.0;
+    }
+    final pctMatch = RegExp(r'(\d{1,3}(?:\.\d+)?)\s*%').firstMatch(cleaned);
+    if (pctMatch != null) {
+      final pct = double.tryParse(pctMatch.group(1)!) ?? 0.0;
+      if (pct > 0 && pct <= 100) return pct / 10.0;
+    }
+    final direct = double.tryParse(cleaned);
+    if (direct != null) {
+      if (direct > 10 && direct <= 100) return direct / 10.0;
+      return direct > 0 && direct <= 10 ? direct : 0.0;
+    }
+    final numMatch = RegExp(r'(\d+(?:\.\d+)?)').firstMatch(cleaned);
+    if (numMatch != null) {
+      final val = double.tryParse(numMatch.group(1)!) ?? 0.0;
+      if (val > 10 && val <= 100) return val / 10.0;
+      return val > 0 && val <= 10 ? val : 0.0;
+    }
+    return 0.0;
   }
 
   bool _matchesRatingCertification(FloxVodItem item, String filter) {
@@ -4510,10 +4547,8 @@ class FloxVodPosterCard extends StatelessWidget {
   }
 
   String _formatScoreBadge(String raw) {
-    final cleaned = raw.trim();
-    if (cleaned.isEmpty) return '';
-    final parsed = double.tryParse(cleaned);
-    if (parsed == null || parsed <= 0) return '';
+    final parsed = _FloxVodScreenState._parseVodNumericRating(raw);
+    if (parsed <= 0) return '';
     return '★ ${parsed.toStringAsFixed(1)}';
   }
 

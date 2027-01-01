@@ -107,6 +107,7 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
   bool _showSearchInput = false;
   bool _isClosing = false;
   bool _isThinking = false;
+  String _lastPrompt = '';
   OmAiAgentResponse? _agentResponse;
 
   OmAiVibeSuggestion? _vibe;
@@ -207,6 +208,7 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
 
   Future<void> _runGeminiAgent(String query) async {
     if (!mounted) return;
+    _lastPrompt = query;
     setState(() {
       _isThinking = true;
       _agentResponse = null;
@@ -560,6 +562,38 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
                 _close();
                 if (navCtx.mounted) {
                   await showFloxGeminiKeyDialog(navCtx);
+                }
+              },
+            ),
+          ] else if (res.isError) ...[
+            if (_lastPrompt.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              _OmAiActionPill(
+                icon: Icons.refresh_rounded,
+                label: 'Retry',
+                accent: accent,
+                onTap: () => unawaited(_runGeminiAgent(_lastPrompt)),
+              ),
+            ],
+            const SizedBox(width: 6),
+            _OmAiActionPill(
+              icon: Icons.search_rounded,
+              label: 'Search',
+              accent: kFloxTvAccent,
+              onTap: () {
+                final q = _searchCtrl.text.trim().isNotEmpty
+                    ? _searchCtrl.text.trim()
+                    : _lastPrompt;
+                _close();
+                if (q.isNotEmpty) {
+                  unawaited(
+                    OmAiGlobalController.instance.executeToolCall(
+                      OmAiToolCall(
+                        name: 'search_all_sources',
+                        args: {'query': q, 'category': 'all'},
+                      ),
+                    ),
+                  );
                 }
               },
             ),

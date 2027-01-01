@@ -92,8 +92,6 @@ class OmAiVoiceService {
     } catch (e) {
       isSpeaking.value = false;
       debugPrint('OmAiVoiceService speak warning: $e');
-    } finally {
-      isSpeaking.value = false;
     }
   }
 
@@ -118,22 +116,32 @@ class OmAiVoiceService {
     );
   }
 
+  void clearStatus() {
+    statusMessage.value = '';
+    liveTranscript.value = '';
+  }
+
   Future<bool> ensureInitialized() async {
-    if (_initialized) return _available;
+    if (_initialized && _available) return true;
     _initialized = true;
     try {
       _available = await _speech.initialize(
         onStatus: _handleStatus,
         onError: _handleError,
       );
+      if (!_available) {
+        // Allow retry on next user tap (e.g., after granting mic permission).
+        _initialized = false;
+      }
       statusMessage.value = _available
           ? 'Ready to listen'
-          : 'Voice input is unavailable on this device. Use Search instead.';
+          : 'Voice mic unavailable on this device — type your request or use Search.';
     } catch (e) {
       debugPrint('OmAiVoiceService init warning: $e');
+      _initialized = false;
       _available = false;
       statusMessage.value =
-          'Voice input unavailable here. Try Search instead.';
+          'Voice mic unavailable here — type your request or use Search.';
     }
     return _available;
   }

@@ -786,7 +786,7 @@ class FloxSportsService {
             .trim()
             .toLowerCase();
     for (final s in FloxSettingsStore.iptvSources) {
-      if (!s.isPrimary) continue;
+      if (!s.isEnabled || !s.isPrimary) continue;
       final nameLower = s.name.trim().toLowerCase();
       final sanLower = SportsChannelMatcher.sanitizeProviderLabel(s.name)
           .trim()
@@ -1752,11 +1752,32 @@ class FloxSportsService {
     final byId = <String, IptvChannelEntry>{};
     final candidateMaps = <Map<String, Object?>>[];
     final directId = fixture.channelId.trim();
+    final enabledSources =
+        FloxSettingsStore.iptvSources.where((s) => s.isEnabled).toList();
+    final enabledProviderKeys = <String>{
+      for (final s in enabledSources) ...[
+        if (s.name.trim().isNotEmpty) s.name.trim().toLowerCase(),
+        SportsChannelMatcher.sanitizeProviderLabel(s.name).trim().toLowerCase(),
+      ],
+    };
+    bool isFromEnabledProvider(String sourceName) {
+      if (enabledSources.isEmpty) {
+        // If playlists exist and ALL are disabled, hide stale cached channels.
+        return FloxSettingsStore.iptvSources.isEmpty;
+      }
+      final raw = sourceName.trim().toLowerCase();
+      if (raw.isEmpty) return true;
+      final san =
+          SportsChannelMatcher.sanitizeProviderLabel(sourceName).trim().toLowerCase();
+      return enabledProviderKeys.contains(raw) || enabledProviderKeys.contains(san);
+    }
 
     // 1. Direct EPG-bridged channel ID lookup
     if (directId.isNotEmpty) {
       final exact = await db.getLiveChannelById(directId);
-      if (exact != null && !SportsChannelMatcher.isVodLikeGroup(exact.group)) {
+      if (exact != null &&
+          !SportsChannelMatcher.isVodLikeGroup(exact.group) &&
+          isFromEnabledProvider(exact.sourceName)) {
         byId[exact.id] = exact;
         candidateMaps.add({
           'id': exact.id,
@@ -1781,6 +1802,7 @@ class FloxSportsService {
       for (final ch in FloxIptvIngestionStore.entries) {
         if (ch.mediaKind != 'live') continue;
         if (SportsChannelMatcher.isVodLikeGroup(ch.group)) continue;
+        if (!isFromEnabledProvider(ch.sourceName)) continue;
         if (byId.containsKey(ch.id)) continue;
         byId[ch.id] = ch;
         candidateMaps.add({
@@ -1817,6 +1839,7 @@ class FloxSportsService {
       );
       for (final item in pool) {
         final ch = item.channel;
+        if (!isFromEnabledProvider(ch.sourceName)) continue;
         if (byId.containsKey(ch.id)) continue;
         byId[ch.id] = ch;
         candidateMaps.add({
