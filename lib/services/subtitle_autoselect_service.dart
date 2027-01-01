@@ -737,7 +737,7 @@ class FloxSubtitleAutoSelect {
       } catch (_) {
         // Final fallback to gemini-3.8-flash on 404/failure.
       }
-      return callModel('gemini-3.8-flash', audioPrompt);
+      return await callModel('gemini-3.8-flash', audioPrompt);
     } finally {
       if (shouldClose) httpClient.close();
     }
