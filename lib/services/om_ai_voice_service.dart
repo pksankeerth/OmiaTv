@@ -23,6 +23,7 @@ class OmAiVoiceService {
   final ValueNotifier<String> liveTranscript = ValueNotifier<String>('');
   final ValueNotifier<String> statusMessage = ValueNotifier<String>('');
   final ValueNotifier<bool> spokenGreetingEnabled = ValueNotifier<bool>(true);
+  final ValueNotifier<bool?> speechSupported = ValueNotifier<bool?>(null);
 
   bool _initialized = false;
   bool _available = false;
@@ -121,27 +122,33 @@ class OmAiVoiceService {
     liveTranscript.value = '';
   }
 
+  Future<bool> checkAvailability() => ensureInitialized();
+
   Future<bool> ensureInitialized() async {
     if (_initialized && _available) return true;
     _initialized = true;
     try {
-      _available = await _speech.initialize(
+      final initOk = await _speech.initialize(
         onStatus: _handleStatus,
         onError: _handleError,
       );
+      final hasPerm = initOk ? await _speech.hasPermission : false;
+      _available = initOk && hasPerm;
+      speechSupported.value = _available;
       if (!_available) {
         // Allow retry on next user tap (e.g., after granting mic permission).
         _initialized = false;
       }
       statusMessage.value = _available
           ? 'Ready to listen'
-          : 'Voice mic unavailable on this device — type your request or use Search.';
+          : 'Voice search unavailable on this device — use text search.';
     } catch (e) {
       debugPrint('OmAiVoiceService init warning: $e');
       _initialized = false;
       _available = false;
+      speechSupported.value = false;
       statusMessage.value =
-          'Voice mic unavailable here — type your request or use Search.';
+          'Voice search unavailable on this device — use text search.';
     }
     return _available;
   }
@@ -166,12 +173,16 @@ class OmAiVoiceService {
 
   Future<void> startListening({
     required ValueChanged<String> onFinalTranscript,
+    VoidCallback? onUnavailable,
   }) async {
     if (isSpeaking.value) {
       await stopSpeaking();
     }
     final ok = await ensureInitialized();
-    if (!ok) return;
+    if (!ok) {
+      onUnavailable?.call();
+      return;
+    }
 
     liveTranscript.value = '';
     statusMessage.value = 'Listening… speak a channel, sport, or movie';

@@ -21,6 +21,8 @@ import 'services/om_ai_agent_service.dart';
 import 'services/om_ai_global_controller.dart';
 import 'services/om_ai_profile_memory.dart';
 import 'services/parental_control_service.dart';
+import 'services/sports_service.dart';
+import 'services/verified_sports_match_store.dart';
 import 'services/watchlist_repository.dart';
 import 'settings_screen.dart';
 import 'tv_focus.dart';
@@ -44,6 +46,7 @@ enum FloxSearchBucket {
   reality,
   people,
   liveTv,
+  sports,
   iptvVod,
   addons,
 }
@@ -202,6 +205,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     (bucket: FloxSearchBucket.reality, label: 'Reality'),
     (bucket: FloxSearchBucket.people, label: 'People'),
     (bucket: FloxSearchBucket.liveTv, label: 'Live TV'),
+    (bucket: FloxSearchBucket.sports, label: 'Sports'),
     (bucket: FloxSearchBucket.iptvVod, label: 'IPTV VOD'),
     (bucket: FloxSearchBucket.addons, label: 'Add-ons'),
   ];
@@ -288,6 +292,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     FloxSearchBucket.reality: [],
     FloxSearchBucket.people: [],
     FloxSearchBucket.liveTv: [],
+    FloxSearchBucket.sports: [],
     FloxSearchBucket.iptvVod: [],
     FloxSearchBucket.addons: [],
   };
@@ -1200,6 +1205,7 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
       _resultsByBucket[FloxSearchBucket.soap] = soapItems;
       _resultsByBucket[FloxSearchBucket.shows] = showsItems;
       _resultsByBucket[FloxSearchBucket.liveTv] = [];
+      _resultsByBucket[FloxSearchBucket.sports] = [];
       _resultsByBucket[FloxSearchBucket.addons] = [];
       _isSearchingNetwork = false;
     });
@@ -1255,8 +1261,58 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
       }
     }
 
+    await VerifiedSportsMatchStore.instance.ensureLoaded();
+    final verifiedByChannelId = <String, VerifiedSportsMatchEntry>{};
+    for (final v in VerifiedSportsMatchStore.instance.entries) {
+      if (v.channelId.isNotEmpty) {
+        verifiedByChannelId[v.channelId] = v;
+      }
+    }
+
+    int qualityRank(String name) {
+      final upper = name.toUpperCase();
+      if (upper.contains('UHD') || upper.contains('4K')) return 4;
+      if (upper.contains('FHD') || upper.contains('1080')) return 3;
+      if (upper.contains('HD') || upper.contains('720')) return 2;
+      return 1;
+    }
+
+    bool isSportsText(String text) {
+      final lower = text.toLowerCase();
+      const keywords = [
+        'sport',
+        'espn',
+        'fox sports',
+        'sky sports',
+        'bein',
+        'dazn',
+        'nfl',
+        'nba',
+        'mlb',
+        'nhl',
+        'ufc',
+        'f1',
+        'formula 1',
+        'cricket',
+        'soccer',
+        'football',
+        'tennis',
+        'golf',
+        'tnt sports',
+        'tsn',
+        'star sports',
+        'sony ten',
+        'willow',
+        'redzone',
+      ];
+      return keywords.any(lower.contains);
+    }
+
     final seenLiveIds = <String>{};
     final liveItems = <FloxFederatedSearchItem>[];
+    final sportsItems = <FloxFederatedSearchItem>[];
+    final qLower = query.toLowerCase().trim();
+
     for (final batch in liveBatches) {
       for (final ch in batch.channels) {
         if (!seenLiveIds.add(ch.id)) continue;
@@ -1265,28 +1321,90 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
                 ParentalControlService.instance.isAdultIptvText(ch.group))) {
           continue;
         }
-        liveItems.add(
+        final verified = verifiedByChannelId[ch.id];
+        final isVerified = verified != null;
+        final badge = isVerified ? 'Verified • Live' : 'Live TV';
+        final liveItem = FloxFederatedSearchItem(
+          id: ch.id,
+          title: ch.name,
+          meta: isVerified
+              ? 'Verified • ${ch.group.isNotEmpty ? ch.group : "Live TV"}'
+              : (ch.group.isNotEmpty ? 'Live TV • ${ch.group}' : 'Live TV'),
+          synopsis: ch.sourceName.isNotEmpty
+              ? 'Live channel on ${ch.sourceName}'
+              : 'Live IPTV channel',
+          posterUrl: ch.backdropUrl,
+          backdropUrl: ch.backdropUrl,
+          sourceBadge: badge,
+          bucket: FloxSearchBucket.liveTv,
+          mediaType: 'live',
+          liveChannel: ch,
+        );
+        liveItems.add(liveItem);
+
+        if (isVerified ||
+            isSportsText('${ch.name} ${ch.group}') ||
+            isSportsText(qLower)) {
+          sportsItems.add(
+            FloxFederatedSearchItem(
+              id: 'sport_${ch.id}',
+              title: ch.name,
+              meta: isVerified
+                  ? 'Verified Sports • ${ch.group.isNotEmpty ? ch.group : "Live"}'
+                  : 'Sports • ${ch.group.isNotEmpty ? ch.group : "Live"}',
+              synopsis: ch.sourceName.isNotEmpty
+                  ? 'Sports broadcast on ${ch.sourceName}'
+                  : 'Live sports channel',
+              posterUrl: ch.backdropUrl,
+              backdropUrl: ch.backdropUrl,
+              sourceBadge: isVerified ? 'Verified' : 'Sports',
+              bucket: FloxSearchBucket.sports,
+              mediaType: 'live',
+              liveChannel: ch,
+            ),
+          );
+        }
+      }
+    }
+
+    // Add matching Sports leagues from SportsCatalog when query matches a league/sport.
+    for (final league in SportsCatalog.leagues) {
+      final hay = '${league.label} ${league.sport} ${league.defaultNetworks.join(" ")}'
+          .toLowerCase();
+      if (hay.contains(qLower)) {
+        sportsItems.add(
           FloxFederatedSearchItem(
-            id: ch.id,
-            title: ch.name,
-            meta: ch.group.isNotEmpty ? 'Live TV • ${ch.group}' : 'Live TV',
-            synopsis: ch.sourceName.isNotEmpty
-                ? 'Live channel on ${ch.sourceName}'
-                : 'Live IPTV channel',
-            posterUrl: ch.backdropUrl,
-            backdropUrl: ch.backdropUrl,
-            sourceBadge: 'Live TV',
-            bucket: FloxSearchBucket.liveTv,
-            mediaType: 'live',
-            liveChannel: ch,
+            id: 'league_${league.key}',
+            title: '${league.label} (${league.sport})',
+            meta: 'Sports League • ${league.defaultNetworks.take(3).join(", ")}',
+            synopsis: 'Live scores, schedules & verified streams in SportsHub',
+            posterUrl: '',
+            backdropUrl: '',
+            sourceBadge: 'SportsHub',
+            bucket: FloxSearchBucket.sports,
+            mediaType: 'sports',
           ),
         );
       }
     }
 
+    int compareChannels(FloxFederatedSearchItem a, FloxFederatedSearchItem b) {
+      final aVerified = a.sourceBadge.contains('Verified') ? 1 : 0;
+      final bVerified = b.sourceBadge.contains('Verified') ? 1 : 0;
+      if (aVerified != bVerified) return bVerified.compareTo(aVerified);
+      final aQ = qualityRank(a.title);
+      final bQ = qualityRank(b.title);
+      if (aQ != bQ) return bQ.compareTo(aQ);
+      return a.title.compareTo(b.title);
+    }
+
+    liveItems.sort(compareChannels);
+    sportsItems.sort(compareChannels);
+
     setState(() {
       _resultsByBucket[FloxSearchBucket.iptvVod] = vodItems;
       _resultsByBucket[FloxSearchBucket.liveTv] = liveItems;
+      _resultsByBucket[FloxSearchBucket.sports] = sportsItems;
     });
   }
 
@@ -1334,7 +1452,8 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
           'shows' => FloxSearchBucket.shows,
           'reality' => FloxSearchBucket.reality,
           'people' || 'actors' || 'directors' => FloxSearchBucket.people,
-          'live_tv' || 'live_sports' => FloxSearchBucket.liveTv,
+          'live_tv' => FloxSearchBucket.liveTv,
+          'sports' || 'live_sports' => FloxSearchBucket.sports,
           'iptv_vod' => FloxSearchBucket.iptvVod,
           'addons' => FloxSearchBucket.addons,
           _ => FloxSearchBucket.all,
@@ -2109,7 +2228,9 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
     }
 
     final ch = item.liveChannel;
-    if (item.bucket == FloxSearchBucket.liveTv && ch != null) {
+    if ((item.bucket == FloxSearchBucket.liveTv ||
+            item.bucket == FloxSearchBucket.sports) &&
+        ch != null) {
       Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => FloxPlayerScreen(
@@ -2123,6 +2244,11 @@ class _FloxSearchScreenState extends State<FloxSearchScreen>
           ),
         ),
       );
+      return;
+    }
+    if (item.bucket == FloxSearchBucket.sports) {
+      FloxNavShell.instance.onSelectMenuIndex?.call(4);
+      Navigator.of(context).popUntil((route) => route.isFirst);
       return;
     }
 

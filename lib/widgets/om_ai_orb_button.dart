@@ -215,6 +215,7 @@ class _OmAiAnimatedOrbState extends State<OmAiAnimatedOrb>
 /// the active Profile Avatar on every screen except Settings.
 class OmAiOrbPillButton extends StatelessWidget {
   final FocusNode? focusNode;
+  final bool autofocus;
   final VoidCallback onTap;
   final VoidCallback? onMoveLeft;
   final VoidCallback? onMoveRight;
@@ -225,6 +226,7 @@ class OmAiOrbPillButton extends StatelessWidget {
   const OmAiOrbPillButton({
     super.key,
     this.focusNode,
+    this.autofocus = false,
     required this.onTap,
     this.onMoveLeft,
     this.onMoveRight,
@@ -237,6 +239,7 @@ class OmAiOrbPillButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return FloxTvFocusable(
       focusNode: focusNode,
+      autofocus: autofocus,
       onTap: onTap,
       scaleOnFocus: 1.04,
       borderRadius: BorderRadius.circular(999),

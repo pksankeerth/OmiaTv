@@ -179,7 +179,8 @@ class OmAiGlobalController extends ChangeNotifier {
           'shows' => FloxSearchBucket.shows,
           'reality' => FloxSearchBucket.reality,
           'people' || 'actors' || 'directors' => FloxSearchBucket.people,
-          'live_tv' || 'live_sports' => FloxSearchBucket.liveTv,
+          'live_tv' => FloxSearchBucket.liveTv,
+          'sports' || 'live_sports' => FloxSearchBucket.sports,
           'iptv_vod' => FloxSearchBucket.iptvVod,
           'addons' => FloxSearchBucket.addons,
           _ => FloxSearchBucket.all,
@@ -205,7 +206,8 @@ class OmAiGlobalController extends ChangeNotifier {
           'movies' => FloxSearchBucket.movies,
           'series' => FloxSearchBucket.series,
           'shows' => FloxSearchBucket.shows,
-          'live_tv' || 'live_sports' => FloxSearchBucket.liveTv,
+          'live_tv' => FloxSearchBucket.liveTv,
+          'sports' || 'live_sports' => FloxSearchBucket.sports,
           _ => FloxSearchBucket.all,
         };
         nav?.push(

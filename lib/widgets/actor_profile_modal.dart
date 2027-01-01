@@ -390,6 +390,14 @@ class _FloxActorProfileModalState extends State<FloxActorProfileModal> {
                               ),
                             ),
                           ] else if (profile != null) ...[
+                            if (profile.movies.isNotEmpty ||
+                                profile.series.isNotEmpty) ...[
+                              const SizedBox(height: 22),
+                              _buildRelatedVideosRail([
+                                ...profile.movies.take(4),
+                                ...profile.series.take(4),
+                              ]),
+                            ],
                             if (profile.movies.isNotEmpty) ...[
                               const SizedBox(height: 22),
                               _buildCreditRail(
@@ -431,6 +439,123 @@ class _FloxActorProfileModalState extends State<FloxActorProfileModal> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildRelatedVideosRail(List<TmdbPersonCreditItem> items) {
+    final withArt = items
+        .where((e) => e.backdropUrl.isNotEmpty || e.posterUrl.isNotEmpty)
+        .take(6)
+        .toList();
+    if (withArt.isEmpty) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Related Videos & Trailers',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 132,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: withArt.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 12),
+            itemBuilder: (context, index) {
+              final item = withArt[index];
+              final thumb = item.backdropUrl.isNotEmpty
+                  ? item.backdropUrl
+                  : item.posterUrl;
+              return FloxTvFocusable(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => widget.onOpenTitle(item),
+                builder: (context, focused) => Container(
+                  width: 210,
+                  decoration: BoxDecoration(
+                    color: focused
+                        ? const Color(0xFF162032)
+                        : const Color(0x940D1322),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: focused
+                          ? _accent
+                          : Colors.white.withValues(alpha: 0.12),
+                      width: focused ? 2.2 : 1.0,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      FloxPosterArtwork(
+                        primaryUrl: thumb,
+                        title: item.title,
+                        cacheWidth: 420,
+                        showTitleInFallback: false,
+                      ),
+                      Container(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.black.withValues(alpha: 0.12),
+                              Colors.black.withValues(alpha: 0.78),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Center(
+                        child: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: focused
+                                ? _accent
+                                : Colors.black.withValues(alpha: 0.65),
+                            border: Border.all(
+                              color: focused ? _accent : Colors.white54,
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.play_arrow_rounded,
+                            size: 22,
+                            color: focused
+                                ? kFloxTvInvertedText
+                                : Colors.white,
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 10,
+                        right: 10,
+                        bottom: 8,
+                        child: Text(
+                          '${item.title} • Trailer & Info',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 

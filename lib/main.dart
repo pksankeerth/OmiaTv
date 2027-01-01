@@ -17,6 +17,7 @@ import 'services/storage_migration_service.dart';
 import 'services/update_service.dart';
 import 'settings_theme_store.dart';
 import 'tv_focus.dart';
+import 'widgets/flox_liquid_glass_focus_overlay.dart';
 
 final GlobalKey<NavigatorState> floxRootNavigatorKey =
     GlobalKey<NavigatorState>();
@@ -379,6 +380,9 @@ class _FloxAppState extends State<FloxApp> {
                       children: [
                         Positioned.fill(
                           child: child ?? const SizedBox.shrink(),
+                        ),
+                        const Positioned.fill(
+                          child: FloxLiquidGlassFocusOverlay(),
                         ),
                         const Positioned(
                           left: 0,

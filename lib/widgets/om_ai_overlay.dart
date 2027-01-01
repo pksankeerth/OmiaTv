@@ -105,14 +105,13 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
     debugLabel: 'om_ai_modal_scope',
   );
   final FocusNode _voiceBtnFocus = FocusNode(debugLabel: 'om_ai_voice_btn');
-  final FocusNode _searchBtnFocus = FocusNode(debugLabel: 'om_ai_search_btn');
+  final FocusNode _goBtnFocus = FocusNode(debugLabel: 'om_ai_go_btn');
   final FocusNode _closeBtnFocus = FocusNode(debugLabel: 'om_ai_close_btn');
   final FocusNode _searchFieldFocus = FocusNode(debugLabel: 'om_ai_search_tf');
   final TextEditingController _searchCtrl = TextEditingController();
 
   late OmAiScreenContext _activeStepContext;
   late bool _showingStep2;
-  bool _showSearchInput = false;
   bool _isClosing = false;
   bool _isThinking = false;
   String _lastPrompt = '';
@@ -127,6 +126,7 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
     _activeStepContext = widget.screenContext;
     _showingStep2 = widget.startAtStep2;
     unawaited(_refreshSuggestions());
+    unawaited(OmAiVoiceService.instance.checkAvailability());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _modalFocusScopeNode.requestFocus();
@@ -138,7 +138,7 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
   void dispose() {
     _modalFocusScopeNode.dispose();
     _voiceBtnFocus.dispose();
-    _searchBtnFocus.dispose();
+    _goBtnFocus.dispose();
     _closeBtnFocus.dispose();
     _searchFieldFocus.dispose();
     _searchCtrl.dispose();
@@ -149,10 +149,7 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
     final key = event.logicalKey;
     if (isTvBackKey(key)) {
       if (event is KeyDownEvent) {
-        if (_showSearchInput) {
-          setState(() => _showSearchInput = false);
-          safeRequestFocus(_searchBtnFocus, isMounted: () => mounted);
-        } else if (OmAiVoiceService.instance.isListening.value) {
+        if (OmAiVoiceService.instance.isListening.value) {
           unawaited(OmAiVoiceService.instance.stopListening());
         } else {
           _close();
@@ -239,7 +236,12 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
       OmAiVoiceService.instance.startListening(
         onFinalTranscript: (transcript) {
           if (!mounted) return;
+          _searchCtrl.text = transcript;
           _routeVoiceOrSearch(transcript);
+        },
+        onUnavailable: () {
+          if (!mounted) return;
+          safeRequestFocus(_searchFieldFocus, isMounted: () => mounted);
         },
       ),
     );
@@ -265,6 +267,21 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
       routeLabel: widget.routeLabel,
     );
     if (!mounted) return;
+
+    if (response.missingApiKey) {
+      setState(() => _isThinking = false);
+      final tool = OmAiToolCall(
+        name: 'search_all_sources',
+        args: {'query': query, 'category': 'all'},
+      );
+      _close();
+      if (widget.onToolCall != null) {
+        widget.onToolCall!(tool);
+      } else {
+        await OmAiGlobalController.instance.executeToolCall(tool);
+      }
+      return;
+    }
 
     setState(() {
       _isThinking = false;
@@ -317,11 +334,6 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
 
     return TvBackScope(
       onDismissOverlay: () {
-        if (_showSearchInput) {
-          setState(() => _showSearchInput = false);
-          safeRequestFocus(_searchBtnFocus);
-          return true;
-        }
         if (OmAiVoiceService.instance.isListening.value) {
           unawaited(OmAiVoiceService.instance.stopListening());
           return true;
@@ -382,21 +394,8 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
                             );
                           },
                         ),
-                        if (_showSearchInput) ...[
-                          const SizedBox(height: 12),
-                          _buildSearchRow(),
-                        ],
-                        ValueListenableBuilder<bool>(
-                          valueListenable:
-                              OmAiVoiceService.instance.isListening,
-                          builder: (_, listening, _) {
-                            if (!listening) return const SizedBox.shrink();
-                            return Padding(
-                              padding: const EdgeInsets.only(top: 10),
-                              child: _buildVoiceBanner(),
-                            );
-                          },
-                        ),
+                        const SizedBox(height: 12),
+                        _buildLiquidGlassVoiceSearchPill(),
                         if (_isThinking || _agentResponse != null) ...[
                           const SizedBox(height: 10),
                           _buildAgentStatusBanner(),
@@ -461,38 +460,7 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
         ),
         const SizedBox(width: 10),
         FocusTraversalOrder(
-          order: const NumericFocusOrder(1),
-          child: ValueListenableBuilder<bool>(
-            valueListenable: OmAiVoiceService.instance.isListening,
-            builder: (_, listening, _) => _OmAiActionPill(
-              focusNode: _voiceBtnFocus,
-              icon: listening ? Icons.graphic_eq_rounded : Icons.mic_rounded,
-              label: listening ? 'Listening' : 'Voice',
-              accent: listening ? const Color(0xFF9B5CFF) : kFloxTvAccent,
-              onTap: _handleVoiceTap,
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        FocusTraversalOrder(
-          order: const NumericFocusOrder(2),
-          child: _OmAiActionPill(
-            focusNode: _searchBtnFocus,
-            icon: Icons.search_rounded,
-            label: 'Search',
-            onTap: () {
-              setState(() => _showSearchInput = !_showSearchInput);
-              if (_showSearchInput) {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  safeRequestFocus(_searchFieldFocus);
-                });
-              }
-            },
-          ),
-        ),
-        const SizedBox(width: 8),
-        FocusTraversalOrder(
-          order: const NumericFocusOrder(3),
+          order: const NumericFocusOrder(4),
           child: _OmAiActionPill(
             focusNode: _closeBtnFocus,
             icon: Icons.close_rounded,
@@ -597,32 +565,180 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
     );
   }
 
-  Widget _buildSearchRow() {
-    return FocusTraversalGroup(
-      policy: OrderedTraversalPolicy(),
-      child: Row(
-        children: [
-          Expanded(
-            child: TvClickToEditField(
-              controller: _searchCtrl,
-              focusNode: _searchFieldFocus,
-              rightFocusNode: _closeBtnFocus,
-              icon: Icons.search_rounded,
-              hint: 'Ask OM AI or type a title, channel, or league…',
-              isDense: true,
-              fillColor: Colors.white.withValues(alpha: 0.06),
-              borderRadius: 12,
-              textInputAction: TextInputAction.search,
-              onSubmitted: _routeVoiceOrSearch,
+  Widget _buildLiquidGlassVoiceSearchPill() {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Colors.white.withValues(alpha: 0.11),
+                kFloxTvAccent.withValues(alpha: 0.08),
+                const Color(0xFF9B5CFF).withValues(alpha: 0.10),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: kFloxTvAccent.withValues(alpha: 0.38),
+              width: 1.2,
             ),
           ),
-          const SizedBox(width: 8),
-          _OmAiActionPill(
-            icon: Icons.arrow_forward_rounded,
-            label: 'Go',
-            onTap: () => _routeVoiceOrSearch(_searchCtrl.text),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  FocusTraversalOrder(
+                    order: const NumericFocusOrder(1),
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: OmAiVoiceService.instance.isListening,
+                      builder: (_, listening, _) =>
+                          ValueListenableBuilder<bool?>(
+                        valueListenable:
+                            OmAiVoiceService.instance.speechSupported,
+                        builder: (_, supported, _) => FloxTvFocusable(
+                          focusNode: _voiceBtnFocus,
+                          borderRadius: BorderRadius.circular(999),
+                          scaleOnFocus: 1.04,
+                          onTap: _handleVoiceTap,
+                          builder: (_, focused) => AnimatedContainer(
+                            duration: const Duration(milliseconds: 140),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 13,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: focused
+                                  ? kFloxTvFocusFill
+                                  : (listening
+                                      ? const Color(0xFF9B5CFF)
+                                          .withValues(alpha: 0.28)
+                                      : Colors.white.withValues(alpha: 0.10)),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: focused
+                                    ? kFloxTvAccent
+                                    : (listening
+                                        ? const Color(0xFF9B5CFF)
+                                        : kFloxTvAccent.withValues(alpha: 0.45)),
+                                width: focused ? 2.0 : 1.1,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (listening)
+                                  const OmAiAnimatedOrb(
+                                    size: 20,
+                                    forceListening: true,
+                                  )
+                                else
+                                  Icon(
+                                    supported == false
+                                        ? Icons.mic_off_rounded
+                                        : Icons.mic_rounded,
+                                    size: 17,
+                                    color: focused
+                                        ? kFloxTvInvertedText
+                                        : kFloxTvAccent,
+                                  ),
+                                const SizedBox(width: 7),
+                                Text(
+                                  listening ? 'Listening…' : 'Mic',
+                                  style: TextStyle(
+                                    color: focused
+                                        ? kFloxTvInvertedText
+                                        : Colors.white,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FocusTraversalOrder(
+                      order: const NumericFocusOrder(2),
+                      child: TvClickToEditField(
+                        controller: _searchCtrl,
+                        focusNode: _searchFieldFocus,
+                        leftFocusNode: _voiceBtnFocus,
+                        rightFocusNode: _goBtnFocus,
+                        icon: Icons.search_rounded,
+                        hint: 'Movies, series, shows, actors, live TV, sports…',
+                        isDense: true,
+                        fillColor: Colors.black.withValues(alpha: 0.24),
+                        borderRadius: 999,
+                        textInputAction: TextInputAction.search,
+                        onSubmitted: _routeVoiceOrSearch,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FocusTraversalOrder(
+                    order: const NumericFocusOrder(3),
+                    child: _OmAiActionPill(
+                      focusNode: _goBtnFocus,
+                      icon: Icons.arrow_forward_rounded,
+                      label: 'Search',
+                      accent: kFloxTvAccent,
+                      onTap: () => _routeVoiceOrSearch(_searchCtrl.text),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              ValueListenableBuilder<bool>(
+                valueListenable: OmAiVoiceService.instance.isListening,
+                builder: (_, listening, _) => ValueListenableBuilder<String>(
+                  valueListenable: OmAiVoiceService.instance.liveTranscript,
+                  builder: (_, words, _) => ValueListenableBuilder<bool?>(
+                    valueListenable: OmAiVoiceService.instance.speechSupported,
+                    builder: (_, supported, _) {
+                      if (listening) {
+                        return Text(
+                          words.isEmpty
+                              ? 'Listening… speak a movie, show, actor, channel, or sport'
+                              : words,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFF38E8FF),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        );
+                      }
+                      final status = supported == false
+                          ? 'Speech service unavailable on this device — type to search'
+                          : 'Voice search, where the device supports it  •  On TV, just press the mic and say the name.';
+                      return Text(
+                        status,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.72),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -755,42 +871,6 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
               },
             ),
           ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildVoiceBanner() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFF9B5CFF).withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: const Color(0xFF9B5CFF).withValues(alpha: 0.55),
-        ),
-      ),
-      child: Row(
-        children: [
-          const OmAiAnimatedOrb(size: 24, forceListening: true),
-          const SizedBox(width: 10),
-          Expanded(
-            child: ValueListenableBuilder<String>(
-              valueListenable: OmAiVoiceService.instance.liveTranscript,
-              builder: (_, words, _) => Text(
-                words.isEmpty
-                    ? 'Listening… speak a channel, sport, or movie'
-                    : words,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ),
         ],
       ),
     );

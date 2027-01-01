@@ -255,6 +255,7 @@ Keep spoken/text responses very concise (under 18 words) and natural.
                       'reality',
                       'people',
                       'live_tv',
+                      'sports',
                       'iptv_vod',
                       'addons',
                     ],

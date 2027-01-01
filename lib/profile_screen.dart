@@ -16,6 +16,7 @@ import 'services/parental_control_service.dart';
 import 'settings_screen.dart';
 import 'settings_theme_store.dart';
 import 'tv_focus.dart';
+import 'widgets/om_ai_orb_button.dart';
 
 enum _AvatarCategory {
   characters('Characters'),
@@ -1592,8 +1593,44 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0E1728).withValues(alpha: 0.88),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: auroraCyan.withValues(alpha: 0.42),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF9B5CFF)
+                              .withValues(alpha: 0.22),
+                          blurRadius: 16,
+                          spreadRadius: 1,
+                        ),
+                      ],
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        OmAiAnimatedOrb(size: 22),
+                        SizedBox(width: 8),
+                        Text(
+                          '✦ OM AI',
+                          style: TextStyle(
+                            color: auroraCyan,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1.1,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   const Text(
-                    'Who’s Watching?',
+                    "Hi, who's watching?",
                     style: TextStyle(
                       color: Colors.white,
                       fontSize: 34,

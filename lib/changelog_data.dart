@@ -13,6 +13,17 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.19',
+      title: 'OM AI Top-Bar First Icon, Profiles Greeting, Liquid Glass Focus & Voice Pill',
+      changes: [
+        'Replaced standalone top-bar Search icon with OM AI as the first focusable action icon',
+        'Added OM AI prompt greeting ("Hi, who\'s watching?") on the User Profiles screen',
+        'Added global 60fps Liquid Glass gliding focus highlight across tiles, buttons, posters, and channel rows',
+        'Built frosted liquid-glass OM AI voice + search pill with waveform, speech availability/permission fallback, and immediate D-pad keyboard focus',
+        'Expanded OM AI multi-universe routing across Movies, Series, Shows, Soaps, Reality Shows, Live TV, Sports (with verified/quality ranking), and Cast/Actors with profile photos, related videos, and filmography',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.18',
       title: 'In-Screen Provider Switcher Pill in VOD Hub',
       changes: [

@@ -273,7 +273,6 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
 
   late final List<FocusNode> _drawerItemNodes;
   final FocusNode _drawerProfileNode = FocusNode(debugLabel: 'drawer_profile');
-  final FocusNode _navSearchPillNode = FocusNode(debugLabel: 'nav_search_pill');
   final FocusNode _navHomePillNode = FocusNode(debugLabel: 'nav_home_pill');
   final FocusNode _navLiveTvPillNode = FocusNode(debugLabel: 'nav_livetv_pill');
   final FocusNode _navVodPillNode = FocusNode(debugLabel: 'nav_vod_pill');
@@ -774,7 +773,6 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
     _inlineTrailerNotifier.dispose();
     _homeScrollController.dispose();
     _drawerProfileNode.dispose();
-    _navSearchPillNode.dispose();
     _navHomePillNode.dispose();
     _navLiveTvPillNode.dispose();
     _navVodPillNode.dispose();
@@ -4086,21 +4084,12 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
   Widget _buildHomeOmAiCluster() => Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          OmAiOrbPillButton(
-            focusNode: _homeOmAiPillNode,
-            height: 36,
-            onTap: _openHomeOmAiOverlay,
-            onMoveLeft: () => _focusTopBarNode(
-              kIsWeb ? _homeChangelogPillNode : _homeFontSizePillNode,
-            ),
-            onMoveRight: () => _focusTopBarNode(_homeProfileAvatarNode),
-            onMoveDown: _moveDownFromTopNav,
-          ),
-          const SizedBox(width: 8),
           OmAiProfileAvatarButton(
             focusNode: _homeProfileAvatarNode,
             size: 36,
-            onMoveLeft: () => _focusTopBarNode(_homeOmAiPillNode),
+            onMoveLeft: () => _focusTopBarNode(
+              kIsWeb ? _homeChangelogPillNode : _homeFontSizePillNode,
+            ),
             onMoveDown: _moveDownFromTopNav,
           ),
         ],
@@ -4127,31 +4116,14 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
             children: [
                               FocusTraversalOrder(
                                 order: const NumericFocusOrder(0),
-                                child: FloxSlantedPill(
-                                  focusNode: _navSearchPillNode,
-                                  icon: Icons.search_rounded,
-                                  isSelected: false,
-                                  fontSize: 13.5,
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 8),
-                                  onTap: _openSearchScreen,
-                                  onKeyEvent: (_, event) {
-                                    if (event is! KeyDownEvent &&
-                                        event is! KeyRepeatEvent) {
-                                      return KeyEventResult.ignored;
-                                    }
-                                    if (event.logicalKey ==
-                                        LogicalKeyboardKey.arrowRight) {
-                                      _focusTopBarNode(_navHomePillNode);
-                                      return KeyEventResult.handled;
-                                    }
-                                    if (event.logicalKey ==
-                                        LogicalKeyboardKey.arrowDown) {
-                                      _moveDownFromTopNav();
-                                      return KeyEventResult.handled;
-                                    }
-                                    return KeyEventResult.ignored;
-                                  },
+                                child: OmAiOrbPillButton(
+                                  focusNode: _homeOmAiPillNode,
+                                  autofocus: true,
+                                  height: 36,
+                                  onTap: _openHomeOmAiOverlay,
+                                  onMoveRight: () =>
+                                      _focusTopBarNode(_navHomePillNode),
+                                  onMoveDown: _moveDownFromTopNav,
                                 ),
                               ),
                               const SizedBox(width: 8),
@@ -4159,7 +4131,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                                 order: const NumericFocusOrder(1),
                                 child: FloxSlantedPill(
                                   focusNode: _navHomePillNode,
-                                  autofocus: true,
+                                  autofocus: false,
                                   label: 'HOME',
                                   icon: Icons.home_rounded,
                                   isSelected: selectedMenuIndex == 1,
@@ -4174,7 +4146,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                                     }
                                     if (event.logicalKey ==
                                         LogicalKeyboardKey.arrowLeft) {
-                                      _focusTopBarNode(_navSearchPillNode);
+                                      _focusTopBarNode(_homeOmAiPillNode);
                                       return KeyEventResult.handled;
                                     }
                                     if (event.logicalKey ==
@@ -4479,7 +4451,7 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                                   onMoveRight: () => _focusTopBarNode(
                                     kIsWeb
                                         ? _homeChangelogPillNode
-                                        : _homeOmAiPillNode,
+                                        : _homeProfileAvatarNode,
                                   ),
                                   onMoveDown: _moveDownFromTopNav,
                                 ),
@@ -4510,7 +4482,8 @@ class _FloxHomeScreenState extends State<FloxHomeScreen>
                                         if (event is KeyDownEvent &&
                                             event.logicalKey ==
                                                 LogicalKeyboardKey.arrowRight) {
-                                          _focusTopBarNode(_homeOmAiPillNode);
+                                          _focusTopBarNode(
+                                              _homeProfileAvatarNode);
                                           return KeyEventResult.handled;
                                         }
                                         if (event is KeyDownEvent &&
