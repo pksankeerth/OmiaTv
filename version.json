@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.8",
-  "build_number": "257",
-  "buildNumber": 257,
+  "version": "1.9.9",
+  "build_number": "258",
+  "buildNumber": 258,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.8+257/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.9+258/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.8+257: Unified Stalker VOD Hub without forced Movies/Series split, full pagination, TV/VOD counts, and on-demand series/episode + create_link playback."
+  "notes": "v1.9.9+258: Added missing iptv_service.dart import in settings_screen.dart to resolve FloxIptvDatabase."
 }

@@ -15,6 +15,7 @@ import 'flox_typography.dart';
 import 'flox_version_service.dart';
 import 'iptv_ingestion.dart';
 import 'iptv_screen.dart';
+import 'iptv_service.dart';
 import 'iptv_settings_panel.dart';
 import 'navigation/tv_back_handler.dart';
 import 'profile_screen.dart';

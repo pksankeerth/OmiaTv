@@ -13,6 +13,13 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.9',
+      title: 'Fix: Missing iptv_service.dart Import in Settings',
+      changes: [
+        'Added missing iptv_service.dart import in lib/settings_screen.dart to resolve FloxIptvDatabase references for unified Stalker VOD Hub',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.8',
       title: 'Fix: Unified Stalker VOD Hub Without Forced Movies/Series Split',
       changes: [
