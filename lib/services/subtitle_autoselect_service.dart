@@ -568,11 +568,6 @@ class FloxSubtitleAutoSelect {
           (i + batchSize) > sourceCues.length ? sourceCues.length : i + batchSize,
         );
         final vttChunk = FloxSubtitleCueParser.formatAsVtt(chunk);
-        final uri = cleanRelay.isNotEmpty
-            ? Uri.parse(cleanRelay)
-            : Uri.parse(
-                'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$cleanKey',
-              );
         final body = jsonEncode({
           'contents': [
             {
@@ -590,15 +585,29 @@ class FloxSubtitleAutoSelect {
             'temperature': 0.2,
           },
         });
-        final res = await httpClient
-            .post(
-              uri,
-              headers: const {'Content-Type': 'application/json'},
-              body: body,
-            )
-            .timeout(const Duration(seconds: 35));
-        if (res.statusCode != 200) {
-          throw Exception('Gemini translation failed (HTTP ${res.statusCode})');
+        http.Response? res;
+        final models = cleanRelay.isNotEmpty
+            ? const ['relay']
+            : const ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
+        for (final model in models) {
+          final uri = cleanRelay.isNotEmpty
+              ? Uri.parse(cleanRelay)
+              : Uri.parse(
+                  'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$cleanKey',
+                );
+          final attempt = await httpClient
+              .post(
+                uri,
+                headers: const {'Content-Type': 'application/json'},
+                body: body,
+              )
+              .timeout(const Duration(seconds: 35));
+          res = attempt;
+          if (attempt.statusCode == 200) break;
+          if (attempt.statusCode != 404 || cleanRelay.isNotEmpty) break;
+        }
+        if (res == null || res.statusCode != 200) {
+          throw Exception('Gemini translation failed (HTTP ${res?.statusCode ?? 0})');
         }
         final dec = jsonDecode(utf8.decode(res.bodyBytes, allowMalformed: true));
         if (dec is! Map<String, dynamic>) {
@@ -715,16 +724,20 @@ class FloxSubtitleAutoSelect {
         final primary = await callModel('gemini-transcribe-1', transcribePrompt);
         if (primary.isNotEmpty) return primary;
       } catch (_) {
-        // Fall back to gemini-2.5-flash audio input below.
+        // Fall back to Gemini Flash audio input below.
       }
 
-      final fallback = await callModel(
-        'gemini-2.5-flash',
-        'Listen to the audio and generate accurate English subtitles in WebVTT '
-        'format (WEBVTT header and HH:MM:SS.mmm --> HH:MM:SS.mmm cues). '
-        'Output ONLY valid WebVTT with no markdown fences.',
-      );
-      return fallback;
+      const audioPrompt =
+          'Listen to the audio and generate accurate English subtitles in WebVTT '
+          'format (WEBVTT header and HH:MM:SS.mmm --> HH:MM:SS.mmm cues). '
+          'Output ONLY valid WebVTT with no markdown fences.';
+      try {
+        final fallback = await callModel('gemini-3.5-flash-lite', audioPrompt);
+        if (fallback.isNotEmpty) return fallback;
+      } catch (_) {
+        // Final fallback to gemini-3.8-flash on 404/failure.
+      }
+      return callModel('gemini-3.8-flash', audioPrompt);
     } finally {
       if (shouldClose) httpClient.close();
     }

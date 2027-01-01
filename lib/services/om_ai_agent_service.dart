@@ -32,9 +32,10 @@ class OmAiAgentResponse {
 
 /// Gemini Function Calling agent for OM AI.
 ///
-/// Connects to `gemini-2.5-flash` using the user's configured Gemini API key
-/// (from Settings or `GEMINI_API_KEY` env — never hardcoded) and exposes 4
-/// structured tool handlers:
+/// Connects to `gemini-3.5-flash-lite` (with automatic HTTP 404 fallback to
+/// `gemini-3.8-flash` and `/v1beta/models` discovery) using the user's
+/// configured Gemini API key (from Settings or `GEMINI_API_KEY` env — never
+/// hardcoded) and exposes 4 structured tool handlers:
 /// - `navigate_to(screen)`
 /// - `search_and_open(query, category)`
 /// - `manage_provider(action, name, priority)`
@@ -43,8 +44,84 @@ class OmAiAgentService {
   OmAiAgentService._();
   static final OmAiAgentService instance = OmAiAgentService._();
 
+  static const String defaultGeminiModel = 'gemini-3.5-flash-lite';
+  static const List<String> _fallbackGeminiModels = <String>[
+    'gemini-3.8-flash',
+  ];
+  static const String _geminiV1BetaModelsBase =
+      'https://generativelanguage.googleapis.com/v1beta/models';
+
   static const String _envGeminiKey =
       String.fromEnvironment('GEMINI_API_KEY', defaultValue: '');
+
+  String? _cachedWorkingModel;
+
+  String _snippet(String raw, String apiKey) {
+    final cleaned = raw
+        .replaceAll(apiKey, '***')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (cleaned.length <= 240) return cleaned;
+    return '${cleaned.substring(0, 240)}...';
+  }
+
+  Future<String?> _discoverAvailableGeminiModel(String apiKey) async {
+    try {
+      final listUri = Uri.parse('$_geminiV1BetaModelsBase?key=$apiKey');
+      final res = await http.get(listUri).timeout(const Duration(seconds: 8));
+      if (res.statusCode != 200) {
+        debugPrint(
+          '[OmAiAgent] /v1beta/models discovery failed (HTTP ${res.statusCode}): ${_snippet(res.body, apiKey)}',
+        );
+        return null;
+      }
+      final decoded = jsonDecode(res.body);
+      if (decoded is! Map<String, dynamic>) return null;
+      final models = decoded['models'];
+      if (models is! List) return null;
+
+      final candidates = <String>[];
+      for (final m in models) {
+        if (m is! Map) continue;
+        final rawName = (m['name'] ?? '').toString().trim();
+        final methods = (m['supportedGenerationMethods'] as List?) ?? const [];
+        final supportsGenerate = methods
+            .any((e) => e.toString().toLowerCase() == 'generatecontent');
+        if (!supportsGenerate || rawName.isEmpty) continue;
+        final id = rawName.startsWith('models/')
+            ? rawName.substring('models/'.length)
+            : rawName;
+        final lower = id.toLowerCase();
+        if (!lower.startsWith('gemini-')) continue;
+        if (lower.contains('embedding') ||
+            lower.contains('imagen') ||
+            lower.contains('veo') ||
+            lower.contains('tts') ||
+            lower.contains('audio') ||
+            lower.contains('transcribe')) {
+          continue;
+        }
+        candidates.add(id);
+      }
+
+      if (candidates.isEmpty) return null;
+      candidates.sort((a, b) {
+        int score(String id) {
+          final l = id.toLowerCase();
+          if (l.contains('flash-lite')) return 0;
+          if (l.contains('flash')) return 1;
+          return 2;
+        }
+        final cmp = score(a).compareTo(score(b));
+        if (cmp != 0) return cmp;
+        return b.compareTo(a);
+      });
+      return candidates.first;
+    } catch (e) {
+      debugPrint('[OmAiAgent] /v1beta/models discovery error: $e');
+      return null;
+    }
+  }
 
   Future<String> resolveApiKey() async {
     var key =
@@ -245,21 +322,69 @@ Keep spoken/text responses very concise (under 18 words) and natural.
     };
 
     try {
-      final uri = Uri.parse(
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey',
-      );
-      final res = await http
-          .post(
-            uri,
-            headers: const {'Content-Type': 'application/json'},
-            body: jsonEncode(body),
-          )
-          .timeout(const Duration(seconds: 12));
+      final triedModels = <String>{};
+      final modelQueue = <String>[
+        if (_cachedWorkingModel != null && _cachedWorkingModel!.isNotEmpty)
+          _cachedWorkingModel!,
+        defaultGeminiModel,
+        ..._fallbackGeminiModels,
+      ];
+      final encodedBody = jsonEncode(body);
+      http.Response? res;
+      String activeModel = defaultGeminiModel;
+      bool discoveryAttempted = false;
 
-      if (res.statusCode != 200) {
-        final msg = res.statusCode == 400 || res.statusCode == 401 || res.statusCode == 403
-            ? 'Gemini API key was rejected (HTTP ${res.statusCode}). Check your key in Settings.'
-            : 'Om AI request failed (HTTP ${res.statusCode}). Please try again.';
+      for (int i = 0; i < modelQueue.length; i++) {
+        final model = modelQueue[i];
+        if (!triedModels.add(model)) continue;
+        activeModel = model;
+        final uri = Uri.parse(
+          '$_geminiV1BetaModelsBase/$model:generateContent?key=$apiKey',
+        );
+        final attempt = await http
+            .post(
+              uri,
+              headers: const {'Content-Type': 'application/json'},
+              body: encodedBody,
+            )
+            .timeout(const Duration(seconds: 12));
+        res = attempt;
+        if (attempt.statusCode == 200) {
+          _cachedWorkingModel = model;
+          break;
+        }
+        debugPrint(
+          '[OmAiAgent] Gemini model "$model" failed (HTTP ${attempt.statusCode}): ${_snippet(attempt.body, apiKey)}',
+        );
+        if (attempt.statusCode == 404) {
+          if (_cachedWorkingModel == model) {
+            _cachedWorkingModel = null;
+          }
+          // If static fallbacks are exhausted, discover an available model via /v1beta/models once.
+          final hasMoreStatic = i + 1 < modelQueue.length &&
+              modelQueue.skip(i + 1).any((m) => !triedModels.contains(m));
+          if (!hasMoreStatic && !discoveryAttempted) {
+            discoveryAttempted = true;
+            final discovered = await _discoverAvailableGeminiModel(apiKey);
+            if (discovered != null && !triedModels.contains(discovered)) {
+              modelQueue.add(discovered);
+            }
+          }
+          continue;
+        }
+        break;
+      }
+
+      if (res == null || res.statusCode != 200) {
+        final code = res?.statusCode ?? 0;
+        if (res != null) {
+          debugPrint(
+            '[OmAiAgent] Final failure on model "$activeModel" (HTTP $code): ${_snippet(res.body, apiKey)}',
+          );
+        }
+        final msg = code == 400 || code == 401 || code == 403
+            ? 'Gemini API key was rejected (HTTP $code). Check your key in Settings.'
+            : 'Om AI request failed (HTTP $code). Please try again.';
         return OmAiAgentResponse(
           isError: true,
           replyText: msg,
