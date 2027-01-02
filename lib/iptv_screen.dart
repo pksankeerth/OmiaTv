@@ -4165,13 +4165,18 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
                     builder: (_) {
                       final meta =
                           LiveChannelAggregator.instance.inspectChannel(ch);
-                      final healthColor = switch (meta.health) {
+                      final effectiveHealth = widget.isPreviewing
+                          ? LiveChannelHealth.verified
+                          : (kIsWeb && meta.health == LiveChannelHealth.failed
+                              ? LiveChannelHealth.unknown
+                              : meta.health);
+                      final healthColor = switch (effectiveHealth) {
                         LiveChannelHealth.verified => const Color(0xFF22C55E),
                         LiveChannelHealth.slow => const Color(0xFFF59E0B),
                         LiveChannelHealth.failed => const Color(0xFFEF4444),
                         LiveChannelHealth.unknown => Colors.white38,
                       };
-                      final healthLabel = switch (meta.health) {
+                      final healthLabel = switch (effectiveHealth) {
                         LiveChannelHealth.verified =>
                           meta.latencyMs > 0 ? '${meta.latencyMs}ms' : 'Live',
                         LiveChannelHealth.slow =>

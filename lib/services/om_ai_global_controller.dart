@@ -122,6 +122,15 @@ class OmAiGlobalController extends ChangeNotifier {
           case 'live_tv':
             shell.onSelectMenuIndex?.call(3);
           case 'sports_hub':
+            final sport = (call.args['sport'] ?? '').toString().trim();
+            if (sport.isNotEmpty) {
+              unawaited(
+                OmAiProfileMemory.instance.recordSignal(
+                  profileId: FloxProfileStorage.activeProfileId,
+                  sportsLeague: sport,
+                ),
+              );
+            }
             shell.onSelectMenuIndex?.call(4);
           case 'vod':
             shell.onSelectSubmenuTarget?.call(FloxSubmenuTarget.iptvVod);

@@ -588,7 +588,7 @@ class FloxSubtitleAutoSelect {
         http.Response? res;
         final models = cleanRelay.isNotEmpty
             ? const ['relay']
-            : const ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
+            : const ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
         for (final model in models) {
           final uri = cleanRelay.isNotEmpty
               ? Uri.parse(cleanRelay)
@@ -732,12 +732,12 @@ class FloxSubtitleAutoSelect {
           'format (WEBVTT header and HH:MM:SS.mmm --> HH:MM:SS.mmm cues). '
           'Output ONLY valid WebVTT with no markdown fences.';
       try {
-        final fallback = await callModel('gemini-3.5-flash-lite', audioPrompt);
+        final fallback = await callModel('gemini-2.5-flash', audioPrompt);
         if (fallback.isNotEmpty) return fallback;
       } catch (_) {
-        // Final fallback to gemini-3.8-flash on 404/failure.
+        // Final fallback to gemini-2.5-flash-lite on 404/failure.
       }
-      return await callModel('gemini-3.8-flash', audioPrompt);
+      return await callModel('gemini-2.5-flash-lite', audioPrompt);
     } finally {
       if (shouldClose) httpClient.close();
     }

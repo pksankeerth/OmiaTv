@@ -48,11 +48,12 @@ class OmAiAgentResponse {
 
 /// Gemini Function Calling agent for OM AI.
 ///
-/// Connects to `gemini-3.5-flash-lite` (with automatic HTTP 404 fallback to
-/// `gemini-3.8-flash` and `/v1beta/models` discovery) using the user's
+/// Connects to `gemini-2.5-flash` (with automatic HTTP 404 fallback to
+/// `gemini-2.5-flash-lite` and `/v1beta/models` discovery) using the user's
 /// configured Gemini API key (from Settings or `GEMINI_API_KEY` env — never
-/// hardcoded) and exposes 4 structured tool handlers:
+/// hardcoded) and exposes structured tool handlers:
 /// - `navigate_to(screen)`
+/// - `search_all_sources(query, category)`
 /// - `search_and_open(query, category)`
 /// - `manage_provider(action, name, priority)`
 /// - `help_with_setting(question, pane)`
@@ -60,9 +61,9 @@ class OmAiAgentService {
   OmAiAgentService._();
   static final OmAiAgentService instance = OmAiAgentService._();
 
-  static const String defaultGeminiModel = 'gemini-3.5-flash-lite';
+  static const String defaultGeminiModel = 'gemini-2.5-flash';
   static const List<String> _fallbackGeminiModels = <String>[
-    'gemini-3.8-flash',
+    'gemini-2.5-flash-lite',
   ];
   static const String _geminiV1BetaModelsBase =
       'https://generativelanguage.googleapis.com/v1beta/models';
@@ -199,10 +200,152 @@ class OmAiAgentService {
     };
 
     final isSmallTalk = smallTalkExact.contains(normalized) ||
-        normalized.startsWith('hi ') && normalized.contains('how are you') ||
-        normalized.startsWith('hello ') && normalized.contains('how are you') ||
-        normalized.startsWith('hey ') && normalized.contains('how are you');
-    if (!isSmallTalk) return null;
+        (normalized.startsWith('hi ') && normalized.contains('how are you')) ||
+        (normalized.startsWith('hello ') && normalized.contains('how are you')) ||
+        (normalized.startsWith('hey ') && normalized.contains('how are you'));
+
+    if (!isSmallTalk) {
+      // 1. Live Sports -> SportsHub (Speak & Confirm before navigating), unless
+      //    user explicitly asked for a specific channel or "search live tv".
+      final specificChannelHints = <String>[
+        'star sports',
+        'willow',
+        'sky sports',
+        'espn',
+        'fox sports',
+        'tsn',
+        'bein',
+        'dazn',
+        'tnt sports',
+        'sony ten',
+        'search live tv',
+      ];
+      final mentionsSpecificChannel =
+          specificChannelHints.any(normalized.contains);
+      if (!mentionsSpecificChannel) {
+        const sportMap = <String, String>{
+          'cricket': 'Cricket',
+          'ipl': 'Cricket',
+          'football': 'Football',
+          'soccer': 'Football',
+          'premier league': 'Football',
+          'champions league': 'Football',
+          'nfl': 'NFL',
+          'nba': 'NBA',
+          'mlb': 'MLB',
+          'nhl': 'NHL',
+          'f1': 'F1',
+          'formula 1': 'F1',
+          'tennis': 'Tennis',
+          'ufc': 'UFC',
+          'golf': 'Golf',
+          'live sports': 'Sports',
+          'sports': 'Sports',
+        };
+        String? matchedSport;
+        for (final entry in sportMap.entries) {
+          if (RegExp('\\b${RegExp.escape(entry.key)}\\b')
+              .hasMatch(normalized)) {
+            matchedSport = entry.value;
+            break;
+          }
+        }
+        if (matchedSport != null) {
+          final reply =
+              'I found live $matchedSport matches and channels — want me to open SportsHub for $matchedSport, or show the Live TV channels here?';
+          return OmAiAgentResponse(
+            isConversational: true,
+            replyText: reply,
+            spokenText: reply,
+            followUpChips: [
+              OmAiFollowUpChip(
+                label: 'Open SportsHub',
+                toolCall: OmAiToolCall(
+                  name: 'navigate_to',
+                  args: {'screen': 'sports_hub', 'sport': matchedSport},
+                ),
+              ),
+              OmAiFollowUpChip(
+                label: 'Show Live TV Channels',
+                toolCall: OmAiToolCall(
+                  name: 'search_all_sources',
+                  args: {'query': matchedSport, 'category': 'sports'},
+                ),
+              ),
+            ],
+          );
+        }
+      }
+
+      // 2. Settings (general + sub-sections) routing.
+      final isSettingsIntent = normalized == 'settings' ||
+          normalized.contains('setting') ||
+          normalized.contains('preferences') ||
+          normalized.contains('primereserve') ||
+          normalized.contains('primehub') ||
+          normalized.contains('flix neo') ||
+          normalized.contains('subtitles') ||
+          normalized.contains('backup') ||
+          normalized.contains('updates') ||
+          normalized.contains('gemini key');
+      if (isSettingsIntent) {
+        String pane = 'general';
+        String sectionLabel = 'Settings';
+        if (normalized.contains('gemini') && normalized.contains('key')) {
+          pane = 'gemini_key';
+          sectionLabel = 'Gemini API Key';
+        } else if (normalized.contains('player') ||
+            normalized.contains('playback') ||
+            normalized.contains('subtitle') ||
+            normalized.contains('buffer') ||
+            normalized.contains('audio')) {
+          pane = 'playback';
+          sectionLabel = 'Player & Subtitles Settings';
+        } else if (normalized.contains('source') ||
+            normalized.contains('provider') ||
+            normalized.contains('playlist') ||
+            normalized.contains('primereserve') ||
+            normalized.contains('primehub') ||
+            normalized.contains('flix neo')) {
+          pane = 'sources';
+          sectionLabel = 'Sources & Providers';
+        } else if (normalized.contains('profile') ||
+            normalized.contains('pin') ||
+            normalized.contains('parental')) {
+          pane = 'profiles';
+          sectionLabel = 'Profiles & PIN';
+        } else if (normalized.contains('backup') ||
+            normalized.contains('sync') ||
+            normalized.contains('device')) {
+          pane = 'devices';
+          sectionLabel = 'Backup & Sync';
+        } else if (normalized.contains('about') ||
+            normalized.contains('update') ||
+            normalized.contains('version')) {
+          pane = 'about';
+          sectionLabel = 'About & Updates';
+        }
+        final reply = pane == 'general'
+            ? 'Ready to open Settings — tap Open Settings or say yes to go there.'
+            : 'I can open $sectionLabel in Settings — tap Open $sectionLabel or say yes.';
+        return OmAiAgentResponse(
+          isConversational: true,
+          replyText: reply,
+          spokenText: reply,
+          followUpChips: [
+            OmAiFollowUpChip(
+              label: pane == 'general' ? 'Open Settings' : 'Open $sectionLabel',
+              toolCall: OmAiToolCall(
+                name: 'help_with_setting',
+                args: {'pane': pane, 'question': 'Opening $sectionLabel.'},
+              ),
+            ),
+          ],
+        );
+      }
+
+      return null;
+    }
 
     final profile = FloxProfileStorage.activeProfileNotifier.value;
     final rawName = (profile?.name ?? profileId).trim();

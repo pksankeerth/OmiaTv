@@ -246,6 +246,262 @@ class _OmAiAnimatedOrbState extends State<OmAiAnimatedOrb>
   }
 }
 
+/// Prominent custom-painted liquid-glass **OM AI Voice Orb** (`idle`,
+/// `listening`, `thinking`, `speaking`) placed above the transcript/reply area
+/// in the OM AI overlay. Respects `MediaQuery.disableAnimationsOf(context)`.
+class OmAiVoiceOrb extends StatefulWidget {
+  final double size;
+  final FocusNode? focusNode;
+  final VoidCallback onTap;
+
+  const OmAiVoiceOrb({
+    super.key,
+    this.size = 74,
+    this.focusNode,
+    required this.onTap,
+  });
+
+  @override
+  State<OmAiVoiceOrb> createState() => _OmAiVoiceOrbState();
+}
+
+class _OmAiVoiceOrbState extends State<OmAiVoiceOrb>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2800),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return ValueListenableBuilder<VoiceState>(
+      valueListenable: OmAiVoiceService.instance.voiceState,
+      builder: (_, vState, _) => ValueListenableBuilder<double>(
+        valueListenable: OmAiVoiceService.instance.soundLevel,
+        builder: (_, energy, _) => FloxTvFocusable(
+          focusNode: widget.focusNode,
+          borderRadius: BorderRadius.circular(999),
+          scaleOnFocus: 1.05,
+          onTap: widget.onTap,
+          builder: (_, focused) {
+            final paintPhase = reduceMotion ? 0.25 : _controller.value;
+            return AnimatedBuilder(
+              animation: _controller,
+              builder: (_, _) => CustomPaint(
+                size: Size.square(widget.size),
+                painter: _OmAiVoiceOrbPainter(
+                  phase: reduceMotion ? 0.25 : paintPhase,
+                  energy: energy,
+                  focused: focused,
+                  voiceState: vState,
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _OmAiVoiceOrbPainter extends CustomPainter {
+  final double phase;
+  final double energy;
+  final bool focused;
+  final VoiceState voiceState;
+
+  const _OmAiVoiceOrbPainter({
+    required this.phase,
+    required this.energy,
+    required this.focused,
+    required this.voiceState,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final baseR = math.min(size.width, size.height) * 0.34;
+    final breathe = 1.0 + math.sin(phase * math.pi * 2) * 0.05;
+    final orbR = baseR * (voiceState == VoiceState.listening ? 1.08 : breathe);
+
+    const cyan = Color(0xFF00D4FF);
+    const teal = Color(0xFF00BFA5);
+    const violet = Color(0xFF9B5CFF);
+    const gold = Color(0xFFFFD166);
+    const aqua = Color(0xFF38E8FF);
+
+    // Ambient soft outer glow.
+    final glowColor = switch (voiceState) {
+      VoiceState.listening => violet,
+      VoiceState.thinking => gold,
+      VoiceState.speaking => aqua,
+      VoiceState.idle => cyan,
+    };
+    canvas.drawCircle(
+      center,
+      orbR * 1.55,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            glowColor.withValues(alpha: focused ? 0.50 : 0.32),
+            violet.withValues(alpha: focused ? 0.22 : 0.12),
+            Colors.transparent,
+          ],
+        ).createShader(Rect.fromCircle(center: center, radius: orbR * 1.55)),
+    );
+
+    if (voiceState == VoiceState.listening) {
+      // Two pulsing concentric aura rings.
+      for (int ring = 0; ring < 2; ring++) {
+        final t = (phase + ring * 0.5) % 1.0;
+        final ringR = orbR * (1.05 + t * 0.52);
+        final alpha = (1.0 - t) * 0.55;
+        canvas.drawCircle(
+          center,
+          ringR,
+          Paint()
+            ..color = (ring == 0 ? cyan : violet).withValues(alpha: alpha)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.0,
+        );
+      }
+    } else if (voiceState == VoiceState.speaking) {
+      // Calm rhythmic sine-wave ripple rings synced with TTS.
+      for (int ring = 0; ring < 2; ring++) {
+        final wave = 0.5 + 0.5 * math.sin(phase * math.pi * 2 + ring * 1.4);
+        final ringR = orbR * (1.12 + wave * 0.26 + ring * 0.14);
+        canvas.drawCircle(
+          center,
+          ringR,
+          Paint()
+            ..color = aqua.withValues(alpha: 0.34 - ring * 0.12)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.8,
+        );
+      }
+    }
+
+    // Core liquid-glass sphere (deep cyan, violet, and teal radial gradient).
+    canvas.drawCircle(
+      center,
+      orbR,
+      Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(-0.28, -0.32),
+          colors: [
+            Colors.white.withValues(alpha: 0.90),
+            cyan.withValues(alpha: 0.88),
+            teal.withValues(alpha: 0.82),
+            violet.withValues(alpha: 0.90),
+            const Color(0xFF0A142B),
+          ],
+          stops: const [0.0, 0.25, 0.52, 0.80, 1.0],
+        ).createShader(Rect.fromCircle(center: center, radius: orbR)),
+    );
+
+    // Glass specular highlight arc at top-left.
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: orbR * 0.82),
+      -math.pi * 0.85,
+      math.pi * 0.45,
+      false,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.55)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // Focus / glass rim.
+    canvas.drawCircle(
+      center,
+      orbR,
+      Paint()
+        ..color = (focused ? aqua : Colors.white.withValues(alpha: 0.38))
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = focused ? 2.4 : 1.1,
+    );
+
+    if (voiceState == VoiceState.listening || voiceState == VoiceState.speaking) {
+      // Live 9-bar rounded audio equalizer / rhythmic sine waveform inside orb.
+      const barCount = 9;
+      final barWidth = math.max(2.0, orbR * 0.11);
+      final gap = barWidth * 0.68;
+      final totalW = barCount * barWidth + (barCount - 1) * gap;
+      final startX = center.dx - totalW / 2 + barWidth / 2;
+      final effectiveEnergy = voiceState == VoiceState.speaking
+          ? 0.58
+          : (energy > 0.04 ? energy.clamp(0.22, 1.0) : 0.62);
+      final speed = voiceState == VoiceState.speaking ? 2.4 : 4.6;
+      for (int i = 0; i < barCount; i++) {
+        final wave = math.sin(phase * math.pi * speed + i * 0.72).abs();
+        final centerBias = 1.0 - ((i - 4).abs() / 5.5);
+        final amp =
+            (0.26 + effectiveEnergy * 0.74) * (0.35 + 0.65 * wave) * centerBias;
+        final barH = math.max(barWidth * 1.4, orbR * 1.25 * amp);
+        final x = startX + i * (barWidth + gap);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(
+              center: Offset(x, center.dy),
+              width: barWidth,
+              height: barH,
+            ),
+            Radius.circular(barWidth),
+          ),
+          Paint()..color = Colors.white.withValues(alpha: 0.94),
+        );
+      }
+    } else if (voiceState == VoiceState.thinking) {
+      // Flowing, orbiting multi-color aurora swirl wrapping the orb.
+      canvas.save();
+      canvas.translate(center.dx, center.dy);
+      canvas.rotate(phase * math.pi * 2 * 1.5);
+      final swirlRect = Rect.fromCircle(center: Offset.zero, radius: orbR * 1.22);
+      final swirlPaint = Paint()
+        ..shader = const SweepGradient(
+          colors: [cyan, violet, gold, aqua, cyan],
+        ).createShader(swirlRect)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.2
+        ..strokeCap = StrokeCap.round;
+      canvas.drawArc(swirlRect, 0, math.pi * 1.45, false, swirlPaint);
+      canvas.drawArc(
+        Rect.fromCircle(center: Offset.zero, radius: orbR * 1.36),
+        math.pi,
+        math.pi * 0.85,
+        false,
+        Paint()
+          ..color = violet.withValues(alpha: 0.75)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0
+          ..strokeCap = StrokeCap.round,
+      );
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _OmAiVoiceOrbPainter oldDelegate) =>
+      oldDelegate.phase != phase ||
+      oldDelegate.energy != energy ||
+      oldDelegate.focused != focused ||
+      oldDelegate.voiceState != voiceState;
+}
+
 /// Fixed-position top-right **`✦ OM AI`** header pill placed directly next to
 /// the active Profile Avatar on every screen except Settings.
 class OmAiOrbPillButton extends StatelessWidget {

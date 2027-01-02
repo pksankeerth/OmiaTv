@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.21",
-  "build_number": "270",
-  "buildNumber": 270,
+  "version": "1.9.22",
+  "build_number": "271",
+  "buildNumber": 271,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.21+270/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.22+271/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.21+270: Animated OM AI VoiceState (idle/listening/thinking/speaking), Web silence auto-submit, Web speechSynthesis TTS, and personal conversational replies with follow-up chips."
+  "notes": "v1.9.22+271: Custom-painted 4-state OmAiVoiceOrb, SportsHub & Settings routing with Speak & Confirm, Subtitles Close/Esc, Web Dead badge fix, and gemini-2.5-flash."
 }

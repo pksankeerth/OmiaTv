@@ -274,6 +274,24 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
 
   Future<void> _runGeminiAgent(String query) async {
     if (!mounted) return;
+    final norm = query.toLowerCase().trim();
+    const confirmWords = <String>{
+      'yes',
+      'yeah',
+      'yep',
+      'sure',
+      'ok',
+      'okay',
+      'open it',
+      'go ahead',
+      'do it',
+    };
+    if (confirmWords.contains(norm) &&
+        (_agentResponse?.followUpChips.isNotEmpty ?? false)) {
+      await _executeFollowUpChip(_agentResponse!.followUpChips.first);
+      return;
+    }
+
     _lastPrompt = query;
     OmAiVoiceService.instance.setThinking();
     setState(() {
@@ -612,7 +630,7 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
         child: Container(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topLeft,
@@ -632,96 +650,75 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  FocusTraversalOrder(
-                    order: const NumericFocusOrder(1),
-                    child: ValueListenableBuilder<VoiceState>(
-                      valueListenable: OmAiVoiceService.instance.voiceState,
-                      builder: (_, vState, _) =>
-                          ValueListenableBuilder<bool?>(
-                        valueListenable:
-                            OmAiVoiceService.instance.speechSupported,
-                        builder: (_, supported, _) {
-                          final isListening = vState == VoiceState.listening;
-                          final isThinking = vState == VoiceState.thinking;
-                          final isSpeaking = vState == VoiceState.speaking;
-                          final isActive = vState != VoiceState.idle;
-                          final stateAccent = switch (vState) {
-                            VoiceState.listening => const Color(0xFF9B5CFF),
-                            VoiceState.thinking => const Color(0xFFFFD166),
-                            VoiceState.speaking => const Color(0xFF38E8FF),
-                            VoiceState.idle => kFloxTvAccent,
-                          };
-                          final stateLabel = switch (vState) {
-                            VoiceState.listening => 'Listening…',
-                            VoiceState.thinking => 'Thinking…',
-                            VoiceState.speaking => 'Speaking',
-                            VoiceState.idle => 'Mic',
-                          };
-                          return FloxTvFocusable(
-                            focusNode: _voiceBtnFocus,
-                            borderRadius: BorderRadius.circular(999),
-                            scaleOnFocus: 1.04,
-                            onTap: _handleVoiceTap,
-                            builder: (_, focused) => AnimatedContainer(
-                              duration: const Duration(milliseconds: 180),
-                              curve: Curves.easeOutCubic,
-                              padding: EdgeInsets.symmetric(
-                                horizontal: isActive ? 15 : 13,
-                                vertical: 8,
-                              ),
-                              decoration: BoxDecoration(
-                                color: focused
-                                    ? kFloxTvFocusFill
-                                    : (isActive
-                                        ? stateAccent.withValues(alpha: 0.24)
-                                        : Colors.white.withValues(alpha: 0.10)),
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: focused ? kFloxTvAccent : stateAccent,
-                                  width: focused ? 2.0 : (isActive ? 1.5 : 1.1),
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (isListening || isThinking || isSpeaking)
-                                    OmAiAnimatedOrb(
-                                      size: 20,
-                                      focused: focused,
-                                      overrideState: vState,
-                                    )
-                                  else
-                                    Icon(
-                                      supported == false
-                                          ? Icons.mic_off_rounded
-                                          : Icons.mic_rounded,
-                                      size: 17,
-                                      color: focused
-                                          ? kFloxTvInvertedText
-                                          : kFloxTvAccent,
-                                    ),
-                                  const SizedBox(width: 7),
-                                  Text(
-                                    stateLabel,
-                                    style: TextStyle(
-                                      color: focused
-                                          ? kFloxTvInvertedText
-                                          : Colors.white,
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
+              // Prominent custom-painted 4-state liquid-glass OmAiVoiceOrb.
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FocusTraversalOrder(
+                      order: const NumericFocusOrder(1),
+                      child: OmAiVoiceOrb(
+                        size: 74,
+                        focusNode: _voiceBtnFocus,
+                        onTap: _handleVoiceTap,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
+                    const SizedBox(height: 6),
+                    ValueListenableBuilder<VoiceState>(
+                      valueListenable: OmAiVoiceService.instance.voiceState,
+                      builder: (_, vState, _) => ValueListenableBuilder<String>(
+                        valueListenable:
+                            OmAiVoiceService.instance.liveTranscript,
+                        builder: (_, words, _) =>
+                            ValueListenableBuilder<bool?>(
+                          valueListenable:
+                              OmAiVoiceService.instance.speechSupported,
+                          builder: (_, supported, _) {
+                            final String statusText;
+                            final Color statusColor;
+                            switch (vState) {
+                              case VoiceState.listening:
+                                statusText = words.isEmpty
+                                    ? 'Listening… speak a movie, show, actor, or sport'
+                                    : words;
+                                statusColor = const Color(0xFF38E8FF);
+                              case VoiceState.thinking:
+                                statusText = 'Thinking… processing your request';
+                                statusColor = const Color(0xFFFFD166);
+                              case VoiceState.speaking:
+                                statusText =
+                                    'Speaking reply… tap the orb to stop';
+                                statusColor = const Color(0xFF38E8FF);
+                              case VoiceState.idle:
+                                statusText = supported == false
+                                    ? 'Speech service unavailable on this device — type to search'
+                                    : 'Voice search, where the device supports it  •  On TV, just press the mic and say the name.';
+                                statusColor =
+                                    Colors.white.withValues(alpha: 0.72);
+                            }
+                            return Text(
+                              statusText,
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: statusColor,
+                                fontSize: vState == VoiceState.idle ? 11.5 : 12.5,
+                                fontWeight: vState == VoiceState.idle
+                                    ? FontWeight.w600
+                                    : FontWeight.w700,
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
                   Expanded(
                     child: FocusTraversalOrder(
                       order: const NumericFocusOrder(2),
@@ -753,69 +750,6 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              ValueListenableBuilder<VoiceState>(
-                valueListenable: OmAiVoiceService.instance.voiceState,
-                builder: (_, vState, _) => ValueListenableBuilder<String>(
-                  valueListenable: OmAiVoiceService.instance.liveTranscript,
-                  builder: (_, words, _) => ValueListenableBuilder<bool?>(
-                    valueListenable: OmAiVoiceService.instance.speechSupported,
-                    builder: (_, supported, _) {
-                      if (vState == VoiceState.listening) {
-                        return Text(
-                          words.isEmpty
-                              ? 'Listening… speak a movie, show, actor, channel, or sport'
-                              : words,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Color(0xFF38E8FF),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        );
-                      }
-                      if (vState == VoiceState.thinking) {
-                        return const Text(
-                          'Thinking… processing your request',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Color(0xFFFFD166),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        );
-                      }
-                      if (vState == VoiceState.speaking) {
-                        return const Text(
-                          'Speaking reply… tap the orb to stop',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Color(0xFF38E8FF),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        );
-                      }
-                      final status = supported == false
-                          ? 'Speech service unavailable on this device — type to search'
-                          : 'Voice search, where the device supports it  •  On TV, just press the mic and say the name.';
-                      return Text(
-                        status,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.72),
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
             ],
           ),
         ),
@@ -834,13 +768,9 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
         ),
         child: const Row(
           children: [
-            SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: kFloxTvAccent,
-              ),
+            OmAiAnimatedOrb(
+              size: 20,
+              overrideState: VoiceState.thinking,
             ),
             SizedBox(width: 10),
             Text(
@@ -1013,41 +943,64 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
   }
 
   Widget _buildStep1Content() {
-    return GridView.count(
-      crossAxisCount: MediaQuery.sizeOf(context).width < 580 ? 1 : 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      mainAxisSpacing: 12,
-      crossAxisSpacing: 12,
-      childAspectRatio: MediaQuery.sizeOf(context).width < 580 ? 4.4 : 2.9,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _OmAiDestinationCard(
-          icon: Icons.live_tv_rounded,
-          title: 'Live TV',
-          subtitle: 'Filter by language, category, or Surprise Me',
-          accent: kFloxTvAccent,
-          onTap: () => _navigateFromStep1(OmAiDestination.liveTv),
+        GridView.count(
+          crossAxisCount: MediaQuery.sizeOf(context).width < 580 ? 1 : 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 12,
+          crossAxisSpacing: 12,
+          childAspectRatio: MediaQuery.sizeOf(context).width < 580 ? 4.4 : 2.9,
+          children: [
+            _OmAiDestinationCard(
+              icon: Icons.live_tv_rounded,
+              title: 'Live TV',
+              subtitle: 'Filter by language, category, or Surprise Me',
+              accent: kFloxTvAccent,
+              onTap: () => _navigateFromStep1(OmAiDestination.liveTv),
+            ),
+            _OmAiDestinationCard(
+              icon: Icons.sports_cricket_rounded,
+              title: 'SportsHub',
+              subtitle: 'Cricket, Football, NFL / NBA & best streams',
+              accent: const Color(0xFFFF5C8A),
+              onTap: () => _navigateFromStep1(OmAiDestination.sportsHub),
+            ),
+            _OmAiDestinationCard(
+              icon: Icons.movie_filter_rounded,
+              title: 'Movies & Series (VOD)',
+              subtitle: 'Genres, 2026 releases, dubs & top rated',
+              accent: const Color(0xFF9B5CFF),
+              onTap: () => _navigateFromStep1(OmAiDestination.vod),
+            ),
+            _OmAiDestinationCard(
+              icon: Icons.bookmark_added_rounded,
+              title: 'Continue Watching / Favorites',
+              subtitle: 'Jump right back into your watchlist',
+              accent: const Color(0xFFFFD166),
+              onTap: () => _navigateFromStep1(OmAiDestination.continueWatching),
+            ),
+          ],
         ),
+        const SizedBox(height: 12),
         _OmAiDestinationCard(
-          icon: Icons.sports_cricket_rounded,
-          title: 'SportsHub',
-          subtitle: 'Cricket, Football, NFL / NBA & best streams',
-          accent: const Color(0xFFFF5C8A),
-          onTap: () => _navigateFromStep1(OmAiDestination.sportsHub),
-        ),
-        _OmAiDestinationCard(
-          icon: Icons.movie_filter_rounded,
-          title: 'Movies & Series (VOD)',
-          subtitle: 'Genres, 2026 releases, dubs & top rated',
-          accent: const Color(0xFF9B5CFF),
-          onTap: () => _navigateFromStep1(OmAiDestination.vod),
-        ),
-        _OmAiDestinationCard(
-          icon: Icons.bookmark_added_rounded,
-          title: 'Continue Watching / Favorites',
-          subtitle: 'Jump right back into your watchlist',
-          accent: const Color(0xFFFFD166),
-          onTap: () => _navigateFromStep1(OmAiDestination.continueWatching),
+          icon: Icons.settings_rounded,
+          title: 'Settings',
+          subtitle: 'Player, Sources, Subtitles, Profiles, Backup & Updates',
+          accent: const Color(0xFF38BDF8),
+          onTap: () {
+            _close();
+            unawaited(
+              OmAiGlobalController.instance.executeToolCall(
+                const OmAiToolCall(
+                  name: 'navigate_to',
+                  args: {'screen': 'settings'},
+                ),
+              ),
+            );
+          },
         ),
       ],
     );

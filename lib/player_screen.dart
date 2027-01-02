@@ -2616,7 +2616,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     try {
       await showDialog<void>(
         context: context,
-        barrierDismissible: false,
+        barrierDismissible: true,
         builder: (ctx) => _StickyPlayerOptionDialogShell(
           child: builder(ctx),
         ),
@@ -6587,6 +6587,16 @@ class _SubtitlesPickerDialogState extends State<_SubtitlesPickerDialog> {
                             fontSize: 12,
                           ),
                         ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      tooltip: 'Close',
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: Colors.white70,
+                        size: 20,
                       ),
                     ),
                   ],

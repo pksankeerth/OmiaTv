@@ -13,6 +13,16 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.22',
+      title: 'Liquid-Glass OM AI Voice Orb, SportsHub & Settings Routing, and Web Polish',
+      changes: [
+        'Added prominent custom-painted OmAiVoiceOrb with 4 animated states (idle sphere, listening aura + 9-bar equalizer, thinking aurora swirl, speaking sine-wave ripple)',
+        'Added SportsHub live sports intent routing with Speak & Confirm action pills (Open SportsHub / Show Live TV Channels) and Settings quick-access card + deep-link voice/text routing',
+        'Added top-right Close (x) button and backdrop/Esc dismissal to player Subtitles & option dialogs',
+        'Prevented false Dead badges on Web CORS/opaque probes and currently playing channels, and updated Gemini models to gemini-2.5-flash / gemini-2.5-flash-lite',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.21',
       title: 'Animated OM AI Voice States, Auto-Submit & Personal TTS Replies',
       changes: [

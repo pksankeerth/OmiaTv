@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import '../flox_media_engine.dart';
 import '../iptv_ingestion.dart';
 import '../iptv_service.dart';
@@ -194,7 +195,7 @@ class LiveChannelAggregator {
     }
     if (!probe.isLive) {
       return LiveChannelMetadata(
-        health: LiveChannelHealth.failed,
+        health: kIsWeb ? LiveChannelHealth.unknown : LiveChannelHealth.failed,
         latencyMs: probe.latencyMs,
         resolutionRank: resRank,
         resolutionLabel: resLabel,
