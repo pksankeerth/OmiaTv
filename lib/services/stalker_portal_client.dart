@@ -572,8 +572,11 @@ class StalkerPortalClient {
         isHtmlResponse(res);
   }
 
-  /// Extracts a compact single-line diagnostic snippet (up to 120 chars) from [res].
-  static String extractDiagnosticSnippet(http.Response res) {
+  /// Extracts a compact single-line diagnostic snippet (up to [maxChars] chars) from [res].
+  static String extractDiagnosticSnippet(
+    http.Response res, {
+    int maxChars = 120,
+  }) {
     final raw = utf8.decode(res.bodyBytes, allowMalformed: true);
     final singleLine = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (singleLine.isEmpty) return '(empty body)';
@@ -582,11 +585,13 @@ class StalkerPortalClient {
       caseSensitive: false,
     ).firstMatch(singleLine);
     final title = titleMatch?.group(1)?.trim() ?? '';
-    final snippet =
-        singleLine.length > 120 ? singleLine.substring(0, 120) : singleLine;
+    final snippet = singleLine.length > maxChars
+        ? singleLine.substring(0, maxChars)
+        : singleLine;
     if (title.isNotEmpty && !snippet.toLowerCase().contains(title.toLowerCase())) {
       final combined = '[$title] $snippet';
-      return combined.length > 150 ? combined.substring(0, 150) : combined;
+      final limit = maxChars + 30;
+      return combined.length > limit ? combined.substring(0, limit) : combined;
     }
     return snippet;
   }
@@ -866,11 +871,11 @@ class StalkerPortalClient {
   ) {
     final hasAuth = (headersUsed['Authorization'] ?? '').trim().isNotEmpty;
     final hasCookie = (headersUsed['Cookie'] ?? '').trim().isNotEmpty;
-    final snippet = extractDiagnosticSnippet(res);
+    final snippet = extractDiagnosticSnippet(res, maxChars: 160);
     debugPrint(
       '[StalkerPortalClient] Stage 4 $action failed: '
       'HTTP ${res.statusCode} | Auth=${hasAuth ? 'yes' : 'no'} | '
-      'Cookie=${hasCookie ? 'yes' : 'no'} | body[0..120]: $snippet',
+      'Cookie=${hasCookie ? 'yes' : 'no'} | body[0..160]: $snippet',
     );
     if (res.statusCode == 403) {
       return '${classify403Response(res)} '
@@ -891,13 +896,40 @@ class StalkerPortalClient {
     return (json['token'] ?? '').toString().trim();
   }
 
+  static String _summarizeProfilePayload(Map<String, dynamic> profileJson) {
+    final js = profileJson['js'];
+    if (js is! Map) {
+      return 'js=${js ?? 'null'}';
+    }
+    final parts = <String>[];
+    if (js.containsKey('status')) {
+      parts.add('status=${js['status']}');
+    }
+    if (js.containsKey('blocked')) {
+      parts.add('blocked=${js['blocked']}');
+    }
+    final msg = (js['msg'] ?? '').toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (msg.isNotEmpty) {
+      final shortMsg = msg.length > 60 ? '${msg.substring(0, 60)}...' : msg;
+      parts.add('msg=$shortMsg');
+    }
+    if (js.containsKey('random') && (js['random'] ?? '').toString().isNotEmpty) {
+      parts.add('random=yes');
+    }
+    return parts.isEmpty ? 'keys=${js.keys.take(4).join(',')}' : parts.join(', ');
+  }
+
   static bool _isUnauthorizedProfile(Map<String, dynamic> profileJson) {
     final js = profileJson['js'];
+    if (js == null || js == false || (js is List && js.isEmpty)) {
+      return true;
+    }
     if (js is Map) {
       final status = js['status'];
       final msg = (js['msg'] ?? '').toString().toLowerCase();
-      if (status == 0 || status == '0') {
-        if (msg.contains('mac') ||
+      if (status == 0 || status == '0' || status == false) {
+        if (msg.isNotEmpty ||
+            msg.contains('mac') ||
             msg.contains('auth') ||
             msg.contains('block') ||
             msg.contains('deny') ||
@@ -908,7 +940,7 @@ class StalkerPortalClient {
           return true;
         }
       }
-      if (js['blocked'] == 1 || js['blocked'] == '1') {
+      if (js['blocked'] == 1 || js['blocked'] == '1' || js['blocked'] == true) {
         return true;
       }
     }
@@ -965,6 +997,7 @@ class StalkerPortalClient {
           'type': 'stb',
           'action': 'handshake',
           'token': '',
+          'prehash': '0',
           'JsHttpRequest': '1-xml',
         });
 
@@ -1039,6 +1072,7 @@ class StalkerPortalClient {
           'num_banks': '2',
           'sn': deviceIds.sn,
           'stb_type': 'MAG250',
+          'client_type': 'STB',
           'image_version': '218',
           'video_out': 'hdmi',
           'device_id': deviceIds.deviceId,
@@ -2433,6 +2467,7 @@ class StalkerPortalClient {
           'type': 'stb',
           'action': 'handshake',
           'token': '',
+          'prehash': '0',
           'JsHttpRequest': '1-xml',
         });
 
@@ -2546,6 +2581,7 @@ class StalkerPortalClient {
         'num_banks': '2',
         'sn': deviceIds.sn,
         'stb_type': 'MAG250',
+        'client_type': 'STB',
         'image_version': '218',
         'video_out': 'hdmi',
         'device_id': deviceIds.deviceId,
@@ -2559,6 +2595,7 @@ class StalkerPortalClient {
 
       final stage3Sw = Stopwatch()..start();
       bool profileAccepted = false;
+      String profileSummary = '';
       String stage3Error = '';
       int? stage3Status;
       try {
@@ -2587,8 +2624,10 @@ class StalkerPortalClient {
           final dynamic decoded = jsonDecode(bodyText);
           if (decoded is Map) {
             final map = Map<String, dynamic>.from(decoded);
+            profileSummary = _summarizeProfilePayload(map);
             if (_isUnauthorizedProfile(map)) {
-              stage3Error = 'HTTP ${profRes.statusCode} • MAC/Device accepted: No';
+              stage3Error =
+                  'HTTP ${profRes.statusCode} • MAC/Device accepted: No ($profileSummary)';
             } else {
               profileAccepted = true;
               final profToken = _extractToken(map);
@@ -2625,12 +2664,15 @@ class StalkerPortalClient {
         return emit(isRunning: false, summary: stage3Error);
       }
 
+      final summarySuffix =
+          profileSummary.isNotEmpty ? ' ($profileSummary)' : '';
       updateStage(
         2,
         status: StalkerStageStatus.success,
         httpStatus: stage3Status,
         latencyMs: stage3Sw.elapsedMilliseconds,
-        detail: 'HTTP $stage3Status • MAC/Device accepted: Yes • ${stage3Sw.elapsedMilliseconds}ms',
+        detail:
+            'HTTP $stage3Status • MAC/Device accepted: Yes$summarySuffix • ${stage3Sw.elapsedMilliseconds}ms',
       );
 
       if (token.isCancelled) {

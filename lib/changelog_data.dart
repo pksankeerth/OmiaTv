@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.10.15',
+      title: 'Fix: Surface Stalker get_profile Status & Align MAG250 Params',
+      changes: [
+        'Parsed and surfaced get_profile JSON status, blocked, msg, and random fields directly in Step 3 of IPTV Connection Diagnostics and tightened null/false/status=0 rejection checks',
+        'Added prehash=0 to Stalker handshake and client_type=STB to MAG250 get_profile requests across connection and diagnostic flows',
+        'Expanded Stage 4 diagnostic body snippet limit to ~160 chars for Authorization failed. responses',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.10.14',
       title: 'Fix: Stalker Step 4 Auth Cookies, Headers, & Token Fallback',
       changes: [

@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.10.14",
-  "build_number": "289",
-  "buildNumber": 289,
+  "version": "1.10.15",
+  "build_number": "290",
+  "buildNumber": 290,
   "package_name": "omiatv",
   "apkUrl": "https://github.com/pksankeerth/OmiaTv/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/OmiaTv/releases/download/v1.10.14+289/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/OmiaTv/releases/download/v1.10.15+290/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/OmiaTv/releases/latest/download/app-release.apk",
-  "notes": "v1.10.14+289: Fix Stalker Step 4 Authorization failed. on get_genres/get_categories with unified session cookies, headers, and &token= fallback."
+  "notes": "v1.10.15+290: Surface Stalker get_profile status fields, align MAG250 handshake/profile params, and expand Stage 4 error snippet."
 }
