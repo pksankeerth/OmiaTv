@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.10.8',
+      title: 'Fix: Restore Visible Focus Highlight on Leaf Controls',
+      changes: [
+        'Fixed LiquidGlassFocusOverlay container guard to only skip true FocusScope/scroll/tab wrappers, profile carousel container, and full-screen/preview containers (>85% width && >55% height), removing the overly strict descendant check that hid focus highlights on leaf controls',
+        'Tracked the actively highlighted FocusNode so FloxTvFocusable automatically falls back to its native #00D4FF cyan focus border and glow whenever the overlay skips a node or is inactive',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.10.7',
       title: 'Purge Legacy Metadata, Leaf-Only Liquid Glass & LAN Sync OmiaTV Keyboard',
       changes: [

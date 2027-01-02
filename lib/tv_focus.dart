@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'flox_typography.dart';
 import 'widgets/flox_filter_box_dialog.dart';
+import 'widgets/liquid_glass_focus_overlay.dart';
 
 const Color kFloxTvAccent = Color(0xFF00D4FF);
 const Color kFloxTvAccentLight = Color(0xFF38E8FF);
@@ -329,6 +330,7 @@ class _FloxTvFocusableState extends State<FloxTvFocusable> {
   @override
   Widget build(BuildContext context) {
     final radius = widget.borderRadius ?? BorderRadius.circular(12);
+    final focusBorder = widget.focusBorderColor ?? kFloxTvAccent;
     final idleBorder =
         widget.idleBorderColor ?? Colors.white.withValues(alpha: 0.12);
     final focusFill = widget.focusFillColor ?? kFloxTvFocusFill;
@@ -403,41 +405,83 @@ class _FloxTvFocusableState extends State<FloxTvFocusable> {
               valueListenable: _focusedNotifier,
               child: staticChild,
               builder: (context, focused, child) {
-                Widget content;
-                if (widget.builder != null) {
-                  content = wrapInverted(
-                    focused,
-                    widget.builder!(context, focused),
-                  );
-                } else {
-                  content = AnimatedContainer(
-                    duration: const Duration(milliseconds: 50),
-                    curve: Curves.easeOut,
-                    padding: widget.padding,
-                    decoration: BoxDecoration(
-                      gradient: focused && invertText ? kTvFocusGradient : null,
-                      color: focused ? focusFill : idleFill,
-                      borderRadius: radius,
-                      border: Border.all(
-                        color: focused ? Colors.transparent : idleBorder,
-                        width: 1.0,
-                      ),
-                    ),
-                    child: wrapInverted(
+                Widget buildContent(bool showNativeFallback) {
+                  Widget content;
+                  if (widget.builder != null) {
+                    content = wrapInverted(
                       focused,
-                      child ?? const SizedBox.shrink(),
-                    ),
-                  );
+                      widget.builder!(context, focused),
+                    );
+                    if (showNativeFallback) {
+                      content = DecoratedBox(
+                        position: DecorationPosition.foreground,
+                        decoration: BoxDecoration(
+                          borderRadius: radius,
+                          border: Border.all(
+                            color: focusBorder,
+                            width: 2.0,
+                          ),
+                        ),
+                        child: content,
+                      );
+                    }
+                  } else {
+                    content = AnimatedContainer(
+                      duration: const Duration(milliseconds: 50),
+                      curve: Curves.easeOut,
+                      padding: widget.padding,
+                      decoration: BoxDecoration(
+                        gradient:
+                            focused && invertText ? kTvFocusGradient : null,
+                        color: focused ? focusFill : idleFill,
+                        borderRadius: radius,
+                        border: Border.all(
+                          color: focused ? Colors.transparent : idleBorder,
+                          width: 1.0,
+                        ),
+                        boxShadow: showNativeFallback
+                            ? [
+                                BoxShadow(
+                                  color: focusBorder.withValues(alpha: 0.55),
+                                  blurRadius: 14,
+                                  spreadRadius: 1,
+                                ),
+                              ]
+                            : null,
+                      ),
+                      foregroundDecoration: showNativeFallback
+                          ? BoxDecoration(
+                              borderRadius: radius,
+                              border: Border.all(
+                                color: focusBorder,
+                                width: 2.0,
+                              ),
+                            )
+                          : null,
+                      child: wrapInverted(
+                        focused,
+                        child ?? const SizedBox.shrink(),
+                      ),
+                    );
+                  }
+                  if (widget.scaleOnFocus != 1.0) {
+                    content = AnimatedScale(
+                      scale: focused ? widget.scaleOnFocus : 1.0,
+                      duration: const Duration(milliseconds: 50),
+                      curve: Curves.easeOutCubic,
+                      child: content,
+                    );
+                  }
+                  return content;
                 }
-                if (widget.scaleOnFocus != 1.0) {
-                  content = AnimatedScale(
-                    scale: focused ? widget.scaleOnFocus : 1.0,
-                    duration: const Duration(milliseconds: 50),
-                    curve: Curves.easeOutCubic,
-                    child: content,
-                  );
-                }
-                return content;
+
+                if (!focused) return buildContent(false);
+                return ValueListenableBuilder<FocusNode?>(
+                  valueListenable:
+                      LiquidGlassFocusOverlay.activeFocusNodeNotifier,
+                  builder: (_, coveredNode, _) =>
+                      buildContent(coveredNode != _effectiveFocusNode),
+                );
               },
             ),
           ),

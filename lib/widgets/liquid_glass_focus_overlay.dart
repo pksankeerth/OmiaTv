@@ -12,6 +12,15 @@ class LiquidGlassFocusOverlay extends StatefulWidget {
 
   static final ValueNotifier<int> resyncNotifier = ValueNotifier<int>(0);
 
+  /// Tracks the [FocusNode] currently covered by the gliding liquid-glass
+  /// highlight. Null when the overlay is hidden or skips the focused node so
+  /// widgets can fall back cleanly to their native focus border.
+  static final ValueNotifier<FocusNode?> activeFocusNodeNotifier =
+      ValueNotifier<FocusNode?>(null);
+
+  static bool isCovering(FocusNode? node) =>
+      node != null && activeFocusNodeNotifier.value == node;
+
   /// Triggers an immediate post-frame re-measurement (used on scroll & route
   /// transitions so the highlight stays locked to the focused widget).
   static void resync({bool snap = false}) {
@@ -61,6 +70,9 @@ class _LiquidGlassFocusOverlayState extends State<LiquidGlassFocusOverlay>
 
   @override
   void dispose() {
+    if (LiquidGlassFocusOverlay.activeFocusNodeNotifier.value != null) {
+      LiquidGlassFocusOverlay.activeFocusNodeNotifier.value = null;
+    }
     FocusManager.instance.removeListener(_onFocusOrShellChanged);
     FloxNavShell.instance.removeListener(_onFocusOrShellChanged);
     FloxNavShell.instance.playerControlsVisibleNotifier
@@ -88,26 +100,34 @@ class _LiquidGlassFocusOverlayState extends State<LiquidGlassFocusOverlay>
     });
   }
 
+  void _hideOverlay() {
+    if (LiquidGlassFocusOverlay.activeFocusNodeNotifier.value != null) {
+      LiquidGlassFocusOverlay.activeFocusNodeNotifier.value = null;
+    }
+    if (_visible) {
+      setState(() => _visible = false);
+    }
+  }
+
   void _measureAndGlide() {
     final snap = LiquidGlassFocusOverlay._snapNextMeasure;
     LiquidGlassFocusOverlay._snapNextMeasure = false;
 
     final shell = FloxNavShell.instance;
     if (shell.isFullScreenVideo && !shell.playerControlsVisibleNotifier.value) {
-      if (_visible) setState(() => _visible = false);
+      _hideOverlay();
       return;
     }
 
     final primary = FocusManager.instance.primaryFocus;
     final ctx = primary?.context;
     if (primary == null || ctx == null || !ctx.mounted) {
-      if (_visible) setState(() => _visible = false);
+      _hideOverlay();
       return;
     }
 
-    // Never draw a tile cursor over an active text-editing caret, or on a
-    // FocusScopeNode / layout / scroll container. Only leaf interactive items
-    // should receive the gliding glass highlight.
+    // Never draw a tile cursor over an active text-editing caret, or on true
+    // FocusScope / traversal / scroll container wrappers.
     if (primary is FocusScopeNode ||
         ctx.widget is EditableText ||
         ctx.widget is FocusScope ||
@@ -119,51 +139,37 @@ class _LiquidGlassFocusOverlayState extends State<LiquidGlassFocusOverlay>
         ctx.widget is Scrollable ||
         ctx.widget is PageView ||
         ctx.widget is TabBarView) {
-      if (_visible) setState(() => _visible = false);
+      _hideOverlay();
       return;
     }
 
     // Never draw a full-pane glass/border cursor over the Live TV video preview
-    // or any large section/player wrapper (especially HTML5 <video> on Web).
+    // (especially HTML5 <video> on Web), tab body panels, or the Profiles fan
+    // carousel wrapper (whose centered card renders its own cyan border).
     final focusLabel = primary.debugLabel ?? '';
     if (focusLabel.contains('live_tv_preview') ||
         focusLabel.contains('iptv_preview') ||
-        focusLabel.contains('video_preview')) {
-      if (_visible) setState(() => _visible = false);
-      return;
-    }
-
-    // If this FocusNode wraps other focusable descendants, it is a section or
-    // container wrapper rather than a leaf interactive control.
-    final hasFocusableDescendant = primary.descendants.any(
-      (d) => d != primary && d.canRequestFocus,
-    );
-    if (hasFocusableDescendant) {
-      if (_visible) setState(() => _visible = false);
+        focusLabel.contains('video_preview') ||
+        focusLabel.contains('tab_body') ||
+        focusLabel.contains('profile_deck')) {
+      _hideOverlay();
       return;
     }
 
     final renderObj = ctx.findRenderObject();
     if (renderObj is! RenderBox || !renderObj.hasSize || !renderObj.attached) {
-      if (_visible) setState(() => _visible = false);
+      _hideOverlay();
       return;
     }
 
     final size = renderObj.size;
     final screenSize = MediaQuery.sizeOf(context);
     final isExplicitGlassCard = focusLabel.contains('glass_card');
-    final isLargeWrapper = !isExplicitGlassCard &&
-        ((size.width > screenSize.width * 0.65 &&
-                size.height > screenSize.height * 0.28) ||
-            (size.width > screenSize.width * 0.45 &&
-                size.height > screenSize.height * 0.35) ||
-            size.height > screenSize.height * 0.55);
-    if (size.width < 14 ||
-        size.height < 14 ||
-        isLargeWrapper ||
-        (size.width > screenSize.width * 0.92 &&
-            size.height > screenSize.height * 0.84)) {
-      if (_visible) setState(() => _visible = false);
+    final isFullScreenWrapper = !isExplicitGlassCard &&
+        size.width > screenSize.width * 0.85 &&
+        size.height > screenSize.height * 0.55;
+    if (size.width < 14 || size.height < 14 || isFullScreenWrapper) {
+      _hideOverlay();
       return;
     }
 
@@ -176,8 +182,12 @@ class _LiquidGlassFocusOverlayState extends State<LiquidGlassFocusOverlay>
     );
     final nextRect = (topLeft & size).inflate(2.5);
     if (!nextRect.overlaps(Offset.zero & screenSize)) {
-      if (_visible) setState(() => _visible = false);
+      _hideOverlay();
       return;
+    }
+
+    if (LiquidGlassFocusOverlay.activeFocusNodeNotifier.value != primary) {
+      LiquidGlassFocusOverlay.activeFocusNodeNotifier.value = primary;
     }
 
     final nextRadius = _resolveRadius(ctx, size);

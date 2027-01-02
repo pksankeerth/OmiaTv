@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.10.7",
-  "build_number": "282",
-  "buildNumber": 282,
+  "version": "1.10.8",
+  "build_number": "283",
+  "buildNumber": 283,
   "package_name": "omiatv",
   "apkUrl": "https://github.com/pksankeerth/OmiaTv/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/OmiaTv/releases/download/v1.10.7+282/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/OmiaTv/releases/download/v1.10.8+283/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/OmiaTv/releases/latest/download/app-release.apk",
-  "notes": "v1.10.7+282: Purge legacy flox metadata/URLs, restrict liquid-glass focus to leaf items, and open OmiaTV Keyboard on OK/Enter in LAN Sync."
+  "notes": "v1.10.8+283: Restore visible focus highlights on leaf controls in LiquidGlassFocusOverlay with native #00D4FF focus border fallback."
 }
