@@ -3354,6 +3354,10 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
             }
             final resolvedLogo =
                 _IptvChannelLogoHelper.resolveLogoUrl(ch, _suppressedLogoUrls);
+            final isPreviewingRow = _previewChannel != null &&
+                (_previewChannel!.id == ch.id ||
+                    (_previewChannel!.streamUrl.isNotEmpty &&
+                        _previewChannel!.streamUrl == ch.streamUrl));
             return _LiveChannelRow(
               key: ValueKey('ch_row_${ch.id}'),
               channel: ch,
@@ -3362,10 +3366,22 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
               isAutoPromoted: _promotedChannelIds.contains(ch.id),
               resolvedLogoUrl: resolvedLogo,
               focusNode: _focusNodeForChannel(idx, ch.id),
-              isPreviewing: _previewChannel != null &&
-                  (_previewChannel!.id == ch.id ||
-                      (_previewChannel!.streamUrl.isNotEmpty &&
-                          _previewChannel!.streamUrl == ch.streamUrl)),
+              isPreviewing: isPreviewingRow,
+              playbackStateListenable: isPreviewingRow
+                  ? Listenable.merge([
+                      _player.isPlaying,
+                      _player.isBuffering,
+                      _player.errorMessage,
+                      _player.activeOwnerId,
+                    ])
+                  : null,
+              isActivelyPlayingCheck: isPreviewingRow
+                  ? () =>
+                      _player.activeOwnerId.value == _previewOwnerId &&
+                      _player.isPlaying.value &&
+                      !_player.isBuffering.value &&
+                      _player.errorMessage.value == null
+                  : null,
               isFavorite: _favoriteIds.contains(ch.id),
               onLeftArrow: _focusTopBarFromChannelList,
               onUpArrow:
@@ -3400,90 +3416,86 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     final active = _previewChannel ?? _focusedChannel;
     return Container(
       color: Colors.black,
-      child: FloxTvFocusable(
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
         onTap: () {
           if (active != null) {
             _expandToFullscreen(active);
           }
         },
-        builder: (context, focused) => Container(
-          decoration: BoxDecoration(
-            color: Colors.black,
-            border: focused
-                ? Border.all(color: _accentCyan, width: 2.5)
-                : null,
-          ),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (_previewChannel != null)
-                ValueListenableBuilder<String>(
-                  valueListenable: _player.activeOwnerId,
-                  builder: (context, ownerId, _) {
-                    return ValueListenableBuilder<String>(
-                      valueListenable: _player.activeUrl,
-                      builder: (context, activeUrl, __) {
-                        final isPreviewActive = !_isExiting &&
-                            !_previewClosing &&
-                            !_appInBackground &&
-                            _previewChannel != null &&
-                            ownerId == _previewOwnerId &&
-                            activeUrl.trim().isNotEmpty;
-                        if (!isPreviewActive) {
-                          return const ColoredBox(color: Colors.black);
-                        }
-                        return Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            _player.buildVideoSurface(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (_previewChannel != null)
+              ValueListenableBuilder<String>(
+                valueListenable: _player.activeOwnerId,
+                builder: (context, ownerId, _) {
+                  return ValueListenableBuilder<String>(
+                    valueListenable: _player.activeUrl,
+                    builder: (context, activeUrl, __) {
+                      final isPreviewActive = !_isExiting &&
+                          !_previewClosing &&
+                          !_appInBackground &&
+                          _previewChannel != null &&
+                          ownerId == _previewOwnerId &&
+                          activeUrl.trim().isNotEmpty;
+                      if (!isPreviewActive) {
+                        return const ColoredBox(color: Colors.black);
+                      }
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          RepaintBoundary(
+                            child: _player.buildVideoSurface(
                               aspectMode: FloxVideoAspectMode.fit,
                               surfaceKey: ValueKey(
                                 'iptv_preview_${_player.currentGeneration}_${_previewChannel!.id}_${_previewChannel!.streamUrl}',
                               ),
                             ),
-                            ListenableBuilder(
-                              listenable: Listenable.merge([
-                                _player.firstFrameRendered,
-                                _player.errorMessage,
-                              ]),
-                              builder: (context, _) {
-                                final ready =
-                                    _player.firstFrameRendered.value &&
-                                        _player.errorMessage.value == null;
-                                if (ready) return const SizedBox.shrink();
-                                return const ColoredBox(color: Colors.black);
-                              },
-                            ),
-                          ],
-                        );
-                      },
-                    );
-                  },
-                )
-              else
-                Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.live_tv_rounded,
-                        size: 46,
-                        color: Colors.white.withValues(alpha: 0.25),
+                          ),
+                          ListenableBuilder(
+                            listenable: Listenable.merge([
+                              _player.firstFrameRendered,
+                              _player.errorMessage,
+                            ]),
+                            builder: (context, _) {
+                              final ready =
+                                  _player.firstFrameRendered.value &&
+                                      _player.errorMessage.value == null;
+                              if (ready) return const SizedBox.shrink();
+                              return const ColoredBox(color: Colors.black);
+                            },
+                          ),
+                        ],
+                      );
+                    },
+                  );
+                },
+              )
+            else
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.live_tv_rounded,
+                      size: 46,
+                      color: Colors.white.withValues(alpha: 0.25),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      active != null
+                          ? 'Press OK or ▶ on ${cleanChannelDisplayName(active.name, group: active.group, sourceName: active.sourceName)} to preview'
+                          : 'Select a channel to preview',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.65),
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
                       ),
-                      const SizedBox(height: 10),
-                      Text(
-                        active != null
-                            ? 'Press OK or â–¶ on ${cleanChannelDisplayName(active.name, group: active.group, sourceName: active.sourceName)} to preview'
-                            : 'Select a channel to preview',
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.65),
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
+              ),
 
               // Live Subtitle Cues Overlay in Preview Pane
               if (_previewChannel != null)
@@ -3895,7 +3907,6 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
             ],
           ),
         ),
-      ),
     );
   }
 
@@ -3950,6 +3961,8 @@ class _LiveChannelRow extends StatefulWidget {
   final String resolvedLogoUrl;
   final FocusNode? focusNode;
   final bool isPreviewing;
+  final Listenable? playbackStateListenable;
+  final bool Function()? isActivelyPlayingCheck;
   final bool isFavorite;
   final VoidCallback onLeftArrow;
   final VoidCallback? onUpArrow;
@@ -3970,6 +3983,8 @@ class _LiveChannelRow extends StatefulWidget {
     required this.resolvedLogoUrl,
     this.focusNode,
     required this.isPreviewing,
+    this.playbackStateListenable,
+    this.isActivelyPlayingCheck,
     required this.isFavorite,
     required this.onLeftArrow,
     this.onUpArrow,
@@ -4282,23 +4297,48 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
           ),
         ),
         const SizedBox(width: 6),
-        FloxChannelActionRow(
-          isFavorite: widget.isFavorite,
-          isPlaying: widget.isPreviewing,
-          favoriteFocusNode: _favBtnFocus,
-          onToggleFavorite: widget.onToggleFavorite,
-          onPlayTap: widget.onPlayArrowTap,
-          onFullscreenTap: widget.onFullscreenTap,
-          onArrowRightFromLast: widget.onRightArrowToPreview,
-          onArrowUp: widget.onUpArrow,
-          onArrowLeftFromFirst: () {
-            if (mounted &&
-                _effectiveCardFocus.context != null &&
-                _effectiveCardFocus.canRequestFocus) {
-              _effectiveCardFocus.requestFocus();
-            }
-          },
-        ),
+        if (widget.isPreviewing && widget.playbackStateListenable != null)
+          ListenableBuilder(
+            listenable: widget.playbackStateListenable!,
+            builder: (context, _) => FloxChannelActionRow(
+              isFavorite: widget.isFavorite,
+              isPlaying: widget.isPreviewing,
+              isActivelyPlaying:
+                  widget.isActivelyPlayingCheck?.call() ?? false,
+              favoriteFocusNode: _favBtnFocus,
+              onToggleFavorite: widget.onToggleFavorite,
+              onPlayTap: widget.onPlayArrowTap,
+              onFullscreenTap: widget.onFullscreenTap,
+              onArrowRightFromLast: widget.onRightArrowToPreview,
+              onArrowUp: widget.onUpArrow,
+              onArrowLeftFromFirst: () {
+                if (mounted &&
+                    _effectiveCardFocus.context != null &&
+                    _effectiveCardFocus.canRequestFocus) {
+                  _effectiveCardFocus.requestFocus();
+                }
+              },
+            ),
+          )
+        else
+          FloxChannelActionRow(
+            isFavorite: widget.isFavorite,
+            isPlaying: widget.isPreviewing,
+            isActivelyPlaying: false,
+            favoriteFocusNode: _favBtnFocus,
+            onToggleFavorite: widget.onToggleFavorite,
+            onPlayTap: widget.onPlayArrowTap,
+            onFullscreenTap: widget.onFullscreenTap,
+            onArrowRightFromLast: widget.onRightArrowToPreview,
+            onArrowUp: widget.onUpArrow,
+            onArrowLeftFromFirst: () {
+              if (mounted &&
+                  _effectiveCardFocus.context != null &&
+                  _effectiveCardFocus.canRequestFocus) {
+                _effectiveCardFocus.requestFocus();
+              }
+            },
+          ),
       ],
     );
   }

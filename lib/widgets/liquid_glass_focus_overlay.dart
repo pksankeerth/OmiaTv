@@ -111,6 +111,16 @@ class _LiquidGlassFocusOverlayState extends State<LiquidGlassFocusOverlay>
       return;
     }
 
+    // Never draw a full-pane glass/border cursor over the Live TV video preview
+    // or any large section/player wrapper (especially HTML5 <video> on Web).
+    final focusLabel = primary.debugLabel ?? '';
+    if (focusLabel.contains('live_tv_preview') ||
+        focusLabel.contains('iptv_preview') ||
+        focusLabel.contains('video_preview')) {
+      if (_visible) setState(() => _visible = false);
+      return;
+    }
+
     final renderObj = ctx.findRenderObject();
     if (renderObj is! RenderBox || !renderObj.hasSize || !renderObj.attached) {
       if (_visible) setState(() => _visible = false);
@@ -119,8 +129,11 @@ class _LiquidGlassFocusOverlayState extends State<LiquidGlassFocusOverlay>
 
     final size = renderObj.size;
     final screenSize = MediaQuery.sizeOf(context);
+    final isLargeWrapper = size.width > screenSize.width * 0.45 &&
+        size.height > screenSize.height * 0.35;
     if (size.width < 14 ||
         size.height < 14 ||
+        isLargeWrapper ||
         (size.width > screenSize.width * 0.92 &&
             size.height > screenSize.height * 0.84)) {
       if (_visible) setState(() => _visible = false);

@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.10.5",
-  "build_number": "280",
-  "buildNumber": 280,
+  "version": "1.10.6",
+  "build_number": "281",
+  "buildNumber": 281,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.10.5+280/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.10.6+281/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.10.5+280: Unified Cast4K-style VOD Hub layout across providers, Source health/low-count warnings, and inline Stalker Run Diagnostic (TEST) banner."
+  "notes": "v1.10.6+281: Prevent hover freeze on Live TV Web preview pane and sync channel equalizer icon with real playback state."
 }

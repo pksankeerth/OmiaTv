@@ -7,6 +7,7 @@ import '../tv_focus.dart';
 class FloxChannelActionRow extends StatefulWidget {
   final bool isFavorite;
   final bool isPlaying;
+  final bool isActivelyPlaying;
   final VoidCallback onToggleFavorite;
   final VoidCallback onPlayTap;
   final VoidCallback onFullscreenTap;
@@ -29,6 +30,7 @@ class FloxChannelActionRow extends StatefulWidget {
     super.key,
     required this.isFavorite,
     required this.isPlaying,
+    this.isActivelyPlaying = true,
     required this.onToggleFavorite,
     required this.onPlayTap,
     required this.onFullscreenTap,
@@ -138,9 +140,15 @@ class _FloxChannelActionRowState extends State<FloxChannelActionRow> {
               switchOutCurve: Curves.easeIn,
               child: widget.isPlaying
                   ? FloxLiveWaveformIndicator(
-                      key: const ValueKey('waveform_active'),
-                      isPlaying: widget.isPlaying,
-                      color: widget.accentColor,
+                      key: ValueKey(
+                        widget.isActivelyPlaying
+                            ? 'waveform_active'
+                            : 'waveform_stalled',
+                      ),
+                      isPlaying: widget.isActivelyPlaying,
+                      color: widget.isActivelyPlaying
+                          ? widget.accentColor
+                          : Colors.white54,
                     )
                   : Icon(
                       Icons.play_arrow_rounded,

@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.10.6',
+      title: 'Fix: Live TV Preview Hover Freeze (Web) & Playback-Synced Equalizer Icon',
+      changes: [
+        'Excluded the Live TV video preview container and large player wrappers from LiquidGlassFocusOverlay and removed focus-stealing hover wrappers over the HTML5 video element so hovering inside the preview pane never freezes playback on Chrome/Web',
+        'Isolated the Live TV preview video surface inside a RepaintBoundary so overlay controls repaint independently without interrupting the active stream',
+        'Synced the channel row equalizer icon with real playback state (isPlaying && !isBuffering && errorMessage == null), showing a static indicator when paused, buffering, or stalled',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.10.5',
       title: 'Unified Cast4K-Style VOD Hub Layout & Source Health Indicators',
       changes: [
