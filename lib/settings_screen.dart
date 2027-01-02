@@ -13,6 +13,8 @@ import 'flox_media_engine.dart';
 import 'flox_qr_import.dart';
 import 'flox_typography.dart';
 import 'flox_version_service.dart';
+import 'widgets/om_ai_orb_button.dart';
+import 'widgets/om_ai_overlay.dart';
 import 'iptv_ingestion.dart';
 import 'iptv_screen.dart';
 import 'iptv_service.dart';
@@ -3432,6 +3434,15 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                                 ],
                               ],
                             ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        OmAiOrbPillButton(
+                          height: 36,
+                          onTap: () => showOmAiOverlay(
+                            context: context,
+                            currentScreenContext: OmAiScreenContext.home,
+                            routeLabel: 'Settings',
                           ),
                         ),
                       ],

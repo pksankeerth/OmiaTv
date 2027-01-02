@@ -19,23 +19,7 @@ const BoxShadow kFloxTvFocusGlow = BoxShadow(
   blurRadius: 14,
   spreadRadius: 1,
 );
-const List<BoxShadow> kFloxTvDoubleRingShadows = [
-  BoxShadow(
-    color: Color(0x6600D4FF),
-    blurRadius: 14,
-    spreadRadius: 5,
-  ),
-  BoxShadow(
-    color: kFloxTvAccent,
-    blurRadius: 0,
-    spreadRadius: 4.5,
-  ),
-  BoxShadow(
-    color: kFloxTvGapColor,
-    blurRadius: 0,
-    spreadRadius: 2.5,
-  ),
-];
+const List<BoxShadow> kFloxTvDoubleRingShadows = [];
 
 /// Reusable high-contrast `#00D4FF` TV focus wrapper (2.5px border, glow,
 /// subtle cyan tint, and 1.03x scale lift).
@@ -345,7 +329,6 @@ class _FloxTvFocusableState extends State<FloxTvFocusable> {
   @override
   Widget build(BuildContext context) {
     final radius = widget.borderRadius ?? BorderRadius.circular(12);
-    final focusBorder = widget.focusBorderColor ?? kFloxTvAccent;
     final idleBorder =
         widget.idleBorderColor ?? Colors.white.withValues(alpha: 0.12);
     final focusFill = widget.focusFillColor ?? kFloxTvFocusFill;
@@ -436,20 +419,9 @@ class _FloxTvFocusableState extends State<FloxTvFocusable> {
                       color: focused ? focusFill : idleFill,
                       borderRadius: radius,
                       border: Border.all(
-                        color: focused ? focusBorder : idleBorder,
-                        width: focused ? 2.0 : 1.0,
+                        color: focused ? Colors.transparent : idleBorder,
+                        width: 1.0,
                       ),
-                      boxShadow: focused
-                          ? (invertText
-                              ? kFloxTvDoubleRingShadows
-                              : [
-                                  BoxShadow(
-                                    color: focusBorder.withValues(alpha: 0.55),
-                                    blurRadius: 14,
-                                    spreadRadius: 1,
-                                  ),
-                                ])
-                          : null,
                     ),
                     child: wrapInverted(
                       focused,

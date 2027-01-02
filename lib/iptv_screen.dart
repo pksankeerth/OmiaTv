@@ -4064,17 +4064,9 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
                         : const Color(0xFF0C121E),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: borderColor,
-                  width: _focused ? 2.5 : 1.2,
+                  color: _focused ? Colors.transparent : borderColor,
+                  width: 1.2,
                 ),
-                boxShadow: _focused
-                    ? [
-                        BoxShadow(
-                          color: kFloxTvFocusFill.withValues(alpha: 0.42),
-                          blurRadius: 14,
-                        ),
-                      ]
-                    : const [],
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -4370,20 +4362,12 @@ class _RowActionIconButtonState extends State<_RowActionIconButton> {
               borderRadius: BorderRadius.circular(9),
               border: Border.all(
                 color: _focused
-                    ? widget.accentColor
+                    ? Colors.transparent
                     : widget.active
                         ? widget.accentColor.withValues(alpha: 0.65)
                         : Colors.white24,
-                width: _focused ? 2.2 : 1.3,
+                width: 1.3,
               ),
-              boxShadow: _focused
-                  ? [
-                      BoxShadow(
-                        color: widget.accentColor.withValues(alpha: 0.4),
-                        blurRadius: 10,
-                      ),
-                    ]
-                  : null,
             ),
             child: Icon(
               widget.icon,
@@ -4604,14 +4588,13 @@ class _LiveChipPillState extends State<_LiveChipPill> {
               slant: kFloxSlantFactor,
               side: BorderSide(
                 color: _focused
-                    ? Colors.white
+                    ? Colors.transparent
                     : widget.selected
                         ? kFloxTvFocusFill.withValues(alpha: 0.45)
                         : kFloxHairlineBorder,
-                width: _focused ? 2.0 : 1.0,
+                width: 1.0,
               ),
             ),
-            shadows: _focused ? kFloxTvDoubleRingShadows : null,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,

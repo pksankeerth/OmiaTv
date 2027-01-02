@@ -578,12 +578,12 @@ class OmAiOrbPillButton extends StatelessWidget {
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(
                     color: focused
-                        ? kFloxTvAccent
+                        ? Colors.transparent
                         : kFloxTvAccent.withValues(alpha: 0.45),
-                    width: focused ? 2.0 : 1.15,
+                    width: 1.15,
                   ),
                   boxShadow: focused
-                      ? kFloxTvDoubleRingShadows
+                      ? null
                       : [
                           BoxShadow(
                             color:
@@ -720,11 +720,10 @@ class OmAiProfileAvatarButton extends StatelessWidget {
                       ),
                 border: Border.all(
                   color: focused
-                      ? kFloxTvAccent
+                      ? Colors.transparent
                       : Colors.white.withValues(alpha: 0.4),
-                  width: focused ? 2.2 : 1.2,
+                  width: 1.2,
                 ),
-                boxShadow: focused ? kFloxTvDoubleRingShadows : null,
               ),
               alignment: Alignment.center,
               child: Text(

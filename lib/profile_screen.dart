@@ -17,6 +17,7 @@ import 'settings_screen.dart';
 import 'settings_theme_store.dart';
 import 'tv_focus.dart';
 import 'widgets/om_ai_orb_button.dart';
+import 'widgets/om_ai_overlay.dart';
 
 enum _AvatarCategory {
   characters('Characters'),
@@ -1556,6 +1557,15 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
                   ],
                 ),
                 const Spacer(),
+                OmAiOrbPillButton(
+                  height: 36,
+                  onTap: () => showOmAiOverlay(
+                    context: context,
+                    currentScreenContext: OmAiScreenContext.home,
+                    routeLabel: 'Profiles',
+                  ),
+                ),
+                const SizedBox(width: 10),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                   decoration: BoxDecoration(
@@ -1595,18 +1605,28 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 7),
+                      horizontal: 26,
+                      vertical: 14,
+                    ),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF0E1728).withValues(alpha: 0.88),
-                      borderRadius: BorderRadius.circular(999),
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Colors.white.withValues(alpha: 0.11),
+                          auroraCyan.withValues(alpha: 0.08),
+                          const Color(0xFF14F1D9).withValues(alpha: 0.07),
+                        ],
+                      ),
+                      borderRadius: BorderRadius.circular(24),
                       border: Border.all(
-                        color: auroraCyan.withValues(alpha: 0.42),
+                        color: auroraCyan.withValues(alpha: 0.36),
+                        width: 1.2,
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFF9B5CFF)
-                              .withValues(alpha: 0.22),
-                          blurRadius: 16,
+                          color: auroraCyan.withValues(alpha: 0.16),
+                          blurRadius: 24,
                           spreadRadius: 1,
                         ),
                       ],
@@ -1614,28 +1634,18 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        OmAiAnimatedOrb(size: 22),
-                        SizedBox(width: 8),
+                        OmAiAnimatedOrb(size: 28),
+                        SizedBox(width: 12),
                         Text(
-                          '✦ OM AI',
+                          "Hi, who's watching?",
                           style: TextStyle(
-                            color: auroraCyan,
-                            fontSize: 12,
+                            color: Colors.white,
+                            fontSize: 32,
                             fontWeight: FontWeight.w900,
-                            letterSpacing: 1.1,
+                            letterSpacing: 0.3,
                           ),
                         ),
                       ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    "Hi, who's watching?",
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 34,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.4,
                     ),
                   ),
                   const SizedBox(height: 22),
@@ -2228,10 +2238,9 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
                             : Colors.white.withValues(alpha: 0.08),
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
-                          color: focused ? kFloxTvAccent : Colors.white12,
-                          width: focused ? 2.0 : 1.0,
+                          color: focused ? Colors.transparent : Colors.white12,
+                          width: 1.0,
                         ),
-                        boxShadow: focused ? kFloxTvDoubleRingShadows : null,
                       ),
                       child: Icon(
                         Icons.arrow_back_rounded,
@@ -3216,12 +3225,12 @@ class _FloxEditProfileScreenState extends State<FloxEditProfileScreen> {
                       borderRadius: BorderRadius.circular(18),
                       border: Border.all(
                         color: focused
-                            ? const Color(0xFF38BDF8)
+                            ? Colors.transparent
                             : (selected
                                 ? const Color(0xFF38BDF8)
                                     .withValues(alpha: 0.72)
                                 : Colors.white12),
-                        width: focused ? 2.2 : 1.0,
+                        width: 1.0,
                       ),
                     ),
                     child: Text(
@@ -3962,18 +3971,16 @@ class _ManageModalActionRow extends StatelessWidget {
                 ? (focused
                     ? const Color(0xFFFCA5A5)
                     : danger.withValues(alpha: 0.6))
-                : (focused ? kFloxTvAccent : Colors.white12),
-            width: focused ? 2.2 : 1.0,
+                : (focused ? Colors.transparent : Colors.white12),
+            width: 1.0,
           ),
-          boxShadow: focused
-              ? (isDanger
-                  ? [
-                      BoxShadow(
-                        color: danger.withValues(alpha: 0.35),
-                        blurRadius: 12,
-                      ),
-                    ]
-                  : kFloxTvDoubleRingShadows)
+          boxShadow: (focused && isDanger)
+              ? [
+                  BoxShadow(
+                    color: danger.withValues(alpha: 0.35),
+                    blurRadius: 12,
+                  ),
+                ]
               : null,
         ),
         child: Row(

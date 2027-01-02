@@ -980,11 +980,10 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
                         borderRadius: BorderRadius.circular(9),
                         border: Border.all(
                           color: focused
-                              ? kFloxTvFocusFill
+                              ? Colors.transparent
                               : Colors.white.withValues(alpha: 0.14),
-                          width: focused ? 2.0 : 1.0,
+                          width: 1.0,
                         ),
-                        boxShadow: focused ? kFloxTvDoubleRingShadows : null,
                       ),
                       child: Icon(
                         Icons.arrow_back_rounded,
@@ -1259,16 +1258,13 @@ class _FloxSportsHubScreenState extends State<FloxSportsHubScreen>
                                       borderRadius: BorderRadius.circular(10),
                                       border: Border.all(
                                         color: focused
-                                            ? _accentCyan
+                                            ? Colors.transparent
                                             : (_verifiedOnly
                                                 ? _accentCyan
                                                 : Colors.white
                                                     .withValues(alpha: 0.12)),
-                                        width: focused ? 2.0 : 1.0,
+                                        width: 1.0,
                                       ),
-                                      boxShadow: focused
-                                          ? kFloxTvDoubleRingShadows
-                                          : null,
                                     ),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,

@@ -8,6 +8,9 @@ import 'flox_platform_io.dart';
 import 'flox_typography.dart';
 import 'playback_provider_service.dart';
 import 'tv_focus.dart';
+import 'services/om_ai_profile_memory.dart';
+import 'widgets/om_ai_orb_button.dart';
+import 'widgets/om_ai_overlay.dart';
 
 class ResolvedStreamOption {
   final String providerName;
@@ -1215,46 +1218,58 @@ class _FloxChooseSourceScreenState extends State<FloxChooseSourceScreen> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
-              child: FloxTvFocusable(
-                focusNode: _detailsBackNode,
-                borderRadius: BorderRadius.circular(10),
-                onTap: () => Navigator.pop(context),
-                builder: (_, focused) => Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 7,
-                  ),
-                  decoration: BoxDecoration(
-                    color: focused
-                        ? kFloxTvFocusFill
-                        : Colors.white.withValues(alpha: 0.05),
+              child: Row(
+                children: [
+                  FloxTvFocusable(
+                    focusNode: _detailsBackNode,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: focused ? kFloxTvAccent : Colors.white12,
-                      width: focused ? 2.0 : 1.0,
-                    ),
-                    boxShadow: focused ? kFloxTvDoubleRingShadows : null,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.arrow_back_rounded,
-                        color: focused ? kFloxTvInvertedText : Colors.white,
-                        size: 16,
+                    onTap: () => Navigator.pop(context),
+                    builder: (_, focused) => Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
                       ),
-                      const SizedBox(width: 6),
-                      Text(
-                        'Details',
-                        style: TextStyle(
-                          color: focused ? kFloxTvInvertedText : Colors.white,
-                          fontSize: FloxTypography.bodyTitleSize,
-                          fontWeight: FontWeight.w700,
+                      decoration: BoxDecoration(
+                        color: focused
+                            ? kFloxTvFocusFill
+                            : Colors.white.withValues(alpha: 0.05),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: focused ? Colors.transparent : Colors.white12,
+                          width: 1.0,
                         ),
                       ),
-                    ],
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.arrow_back_rounded,
+                            color: focused ? kFloxTvInvertedText : Colors.white,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Details',
+                            style: TextStyle(
+                              color: focused ? kFloxTvInvertedText : Colors.white,
+                              fontSize: FloxTypography.bodyTitleSize,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
+                  const Spacer(),
+                  OmAiOrbPillButton(
+                    height: 34,
+                    onTap: () => showOmAiOverlay(
+                      context: context,
+                      currentScreenContext: OmAiScreenContext.vod,
+                      routeLabel: 'Choose a Source',
+                    ),
+                  ),
+                ],
               ),
             ),
             Padding(

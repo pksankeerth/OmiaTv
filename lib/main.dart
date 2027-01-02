@@ -17,7 +17,7 @@ import 'services/storage_migration_service.dart';
 import 'services/update_service.dart';
 import 'settings_theme_store.dart';
 import 'tv_focus.dart';
-import 'widgets/flox_liquid_glass_focus_overlay.dart';
+import 'widgets/liquid_glass_focus_overlay.dart';
 
 final GlobalKey<NavigatorState> floxRootNavigatorKey =
     GlobalKey<NavigatorState>();
@@ -305,10 +305,7 @@ class _FloxAppState extends State<FloxApp> {
                   }),
                   side: WidgetStateProperty.resolveWith((states) {
                     if (states.contains(WidgetState.focused)) {
-                      return const BorderSide(
-                        color: Color(0xFF38E8FF),
-                        width: 2.0,
-                      );
+                      return BorderSide.none;
                     }
                     return null;
                   }),
@@ -339,10 +336,7 @@ class _FloxAppState extends State<FloxApp> {
                   }),
                   side: WidgetStateProperty.resolveWith((states) {
                     if (states.contains(WidgetState.focused)) {
-                      return const BorderSide(
-                        color: Color(0xFF38E8FF),
-                        width: 2.0,
-                      );
+                      return BorderSide.none;
                     }
                     return null;
                   }),
@@ -379,10 +373,16 @@ class _FloxAppState extends State<FloxApp> {
                     child: Stack(
                       children: [
                         Positioned.fill(
-                          child: child ?? const SizedBox.shrink(),
+                          child: NotificationListener<ScrollNotification>(
+                            onNotification: (_) {
+                              LiquidGlassFocusOverlay.resync(snap: true);
+                              return false;
+                            },
+                            child: child ?? const SizedBox.shrink(),
+                          ),
                         ),
                         const Positioned.fill(
-                          child: FloxLiquidGlassFocusOverlay(),
+                          child: LiquidGlassFocusOverlay(),
                         ),
                         const Positioned(
                           left: 0,

@@ -10,6 +10,9 @@ import '../tv_focus.dart';
 import 'flox_filter_box_dialog.dart';
 import 'flox_quick_filter_chips.dart';
 import 'flox_slanted_ui.dart';
+import '../services/om_ai_profile_memory.dart';
+import 'om_ai_orb_button.dart';
+import 'om_ai_overlay.dart';
 
 /// Dedicated OTT Hub screen sitting directly below Home in the navigation rail.
 /// Houses Indian OTT, Rest of the World OTT, Sports Streaming, and Genre browse
@@ -505,6 +508,15 @@ class _FloxOttHubScreenState extends State<FloxOttHubScreen> {
                       onMoveRight: () => _tryFocus(_fontSizeButtonNode),
                       onMoveDown: () => _tryFocus(_activeSectionChipNode),
                       onChanged: _onParentalChanged,
+                    ),
+                    const SizedBox(width: 8),
+                    OmAiOrbPillButton(
+                      height: 34,
+                      onTap: () => showOmAiOverlay(
+                        context: context,
+                        currentScreenContext: OmAiScreenContext.home,
+                        routeLabel: 'OTT Hub',
+                      ),
                     ),
                     const SizedBox(width: 8),
                     FloxFontSizeFilterChip(

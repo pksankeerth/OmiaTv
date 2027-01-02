@@ -13,6 +13,16 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.10.2',
+      title: 'Global Liquid-Glass Gliding Focus, App-Wide OM AI & Profiles Greeting',
+      changes: [
+        'Added unified root-level LiquidGlassFocusOverlay with smooth 185ms easeOutCubic gliding, scroll/route re-sync, and automatic hide during fullscreen playback when controls are auto-hidden',
+        'Removed duplicate hard boxy focus borders across Home, VOD Hub, Live TV, SportsHub, Filter chips, Settings, Profiles, and OM AI cards',
+        'Added OM AI entry button across all remaining screens and inside the auto-hiding Live TV & VOD player controls (ducking/pausing active playback while OM AI is open and resuming cleanly on close), plus Fire TV quick-intent chips',
+        'Upgraded the Profiles screen with a frosted liquid-glass "Hi, who\'s watching?" greeting header and top-bar OM AI access',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.10.1',
       title: 'Fix: Stalker MAG250 Header Parity & Non-Blocking Stage-by-Stage TEST Diagnostics',
       changes: [

@@ -13,6 +13,9 @@ import 'tv_focus.dart';
 import 'widgets/flox_filter_box_dialog.dart';
 import 'widgets/flox_slanted_ui.dart';
 import 'widgets/tv_click_to_edit_field.dart';
+import 'services/om_ai_profile_memory.dart';
+import 'widgets/om_ai_orb_button.dart';
+import 'widgets/om_ai_overlay.dart';
 
 export 'services/addons_registry.dart';
 
@@ -1274,6 +1277,15 @@ class _AddonsManagerScreenState extends State<AddonsManagerScreen> {
                             color: Colors.white.withValues(alpha: 0.55),
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        OmAiOrbPillButton(
+                          height: 36,
+                          onTap: () => showOmAiOverlay(
+                            context: context,
+                            currentScreenContext: OmAiScreenContext.home,
+                            routeLabel: 'Addons',
                           ),
                         ),
                       ],

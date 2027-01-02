@@ -5180,18 +5180,11 @@ class FloxVodPosterCard extends StatelessWidget {
             color: const Color(0xFF121826),
             borderRadius: BorderRadius.circular(15),
             border: Border.all(
-              color: focused ? cyan : Colors.white.withValues(alpha: 0.12),
-              width: focused ? 3.5 : 1.0,
+              color: focused
+                  ? Colors.transparent
+                  : Colors.white.withValues(alpha: 0.12),
+              width: 1.0,
             ),
-            boxShadow: focused
-                ? const [
-                    BoxShadow(
-                      color: Color(0x8C00D4FF),
-                      blurRadius: 16,
-                      spreadRadius: 1,
-                    ),
-                  ]
-                : const [],
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(12),

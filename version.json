@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.10.1",
-  "build_number": "276",
-  "buildNumber": 276,
+  "version": "1.10.2",
+  "build_number": "277",
+  "buildNumber": 277,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.10.1+276/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.10.2+277/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.10.1+276: Full Stalker/MAG250 header parity and non-blocking stage-by-stage TEST diagnostics."
+  "notes": "v1.10.2+277: Global liquid-glass gliding focus highlight, app-wide OM AI icon (incl. players), and Profiles greeting."
 }

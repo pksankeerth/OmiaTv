@@ -6570,14 +6570,13 @@ class _HeroActionPillState extends State<_HeroActionPill> {
                   slant: kFloxSlantFactor,
                   side: BorderSide(
                     color: _focused
-                        ? Colors.white
+                        ? Colors.transparent
                         : (widget.isPrimary
                             ? kFloxTvAccentLight
                             : kFloxHairlineBorder),
-                    width: _focused ? 1.8 : 1.0,
+                    width: 1.0,
                   ),
                 ),
-                shadows: _focused ? const [kFloxTvFocusGlow] : null,
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -7363,14 +7362,13 @@ class _FloatingPillButtonState extends State<_FloatingPillButton> {
                   slant: kFloxSlantFactor,
                   side: BorderSide(
                     color: isFocused
-                        ? Colors.white
+                        ? Colors.transparent
                         : (widget.isHighlighted
                             ? kFloxTvAccent
                             : kFloxHairlineBorder),
-                    width: isFocused ? 1.8 : 1.0,
+                    width: 1.0,
                   ),
                 ),
-                shadows: isFocused ? const [kFloxTvFocusGlow] : null,
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,

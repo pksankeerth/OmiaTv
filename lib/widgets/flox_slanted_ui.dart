@@ -143,10 +143,9 @@ class FloxCurvedPanel extends StatelessWidget {
         color: backgroundColor ?? kFloxGlassSurface,
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(
-          color: focused ? kFloxTvAccent : kFloxHairlineBorder,
-          width: focused ? 2.5 : 1.0,
+          color: focused ? Colors.transparent : kFloxHairlineBorder,
+          width: 1.0,
         ),
-        boxShadow: focused ? const [kFloxTvFocusGlow] : null,
       ),
       child: child,
     );
@@ -297,19 +296,10 @@ class _FloxSlantedPillState extends State<FloxSlantedPill> {
               decoration: ShapeDecoration(
                 color: fillColor,
                 shape: FloxSlantedRoundedBorder(
-                  side: borderSide,
+                  side: _focused ? BorderSide.none : borderSide,
                   radius: widget.radius,
                   slant: widget.slant,
                 ),
-                shadows: _focused
-                    ? const [
-                        BoxShadow(
-                          color: Color(0x8800D4FF),
-                          blurRadius: 14,
-                          spreadRadius: 1,
-                        ),
-                      ]
-                    : null,
               ),
               child: IconTheme.merge(
                 data: IconThemeData(color: fgColor),
@@ -360,21 +350,12 @@ class FloxSlantedCardFrame extends StatelessWidget {
           color: backgroundColor ?? kFloxGlassSurfaceSubtle,
           borderRadius: BorderRadius.circular(radius),
           border: Border.all(
-            color: focused ? kFloxTvAccent : kFloxHairlineBorder,
-            width: focused ? 3.5 : 1.0,
+            color: focused ? Colors.transparent : kFloxHairlineBorder,
+            width: 1.0,
           ),
-          boxShadow: focused
-              ? const [
-                  BoxShadow(
-                    color: Color(0x8C00D4FF),
-                    blurRadius: 18,
-                    spreadRadius: 2,
-                  ),
-                ]
-              : null,
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(radius - (focused ? 2.5 : 1.0)),
+          borderRadius: BorderRadius.circular(radius - 1.0),
           child: child,
         ),
       ),

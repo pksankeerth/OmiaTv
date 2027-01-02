@@ -7,6 +7,9 @@ import 'profile_screen.dart';
 import 'services/update_service.dart';
 import 'tv_focus.dart';
 import 'vod_screen.dart';
+import 'services/om_ai_profile_memory.dart';
+import 'widgets/om_ai_orb_button.dart';
+import 'widgets/om_ai_overlay.dart';
 
 enum OmiaGuideAction {
   switchProfile,
@@ -451,6 +454,18 @@ class _OmiaGuideScreenState extends State<OmiaGuideScreen> {
                           icon: Icons.settings_outlined,
                           label: 'Settings',
                           onTap: () => _runAction(OmiaGuideAction.openSettings),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FocusTraversalOrder(
+                        order: const NumericFocusOrder(5),
+                        child: OmAiOrbPillButton(
+                          height: 34,
+                          onTap: () => showOmAiOverlay(
+                            context: context,
+                            currentScreenContext: OmAiScreenContext.home,
+                            routeLabel: 'OmiaTV Guide',
+                          ),
                         ),
                       ),
                     ],

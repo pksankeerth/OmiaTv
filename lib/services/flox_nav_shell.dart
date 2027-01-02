@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../widgets/liquid_glass_focus_overlay.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -90,6 +91,13 @@ class FloxNavShell extends ChangeNotifier {
 
   final ValueNotifier<int> hintPulseNotifier = ValueNotifier<int>(0);
   final ValueNotifier<int> hintHideNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<bool> playerControlsVisibleNotifier =
+      ValueNotifier<bool>(true);
+
+  void setPlayerControlsVisible(bool visible) {
+    if (playerControlsVisibleNotifier.value == visible) return;
+    playerControlsVisibleNotifier.value = visible;
+  }
 
   FocusNode? _savedFocusNode;
   bool _isExitDialogOpen = false;
@@ -135,6 +143,7 @@ class FloxNavShell extends ChangeNotifier {
       _fullScreenVideoDepth--;
       if (_fullScreenVideoDepth == 0) {
         _isFullScreenLive = false;
+        playerControlsVisibleNotifier.value = true;
       }
       notifyListeners();
       if (_fullScreenVideoDepth == 0) {
@@ -491,6 +500,7 @@ class FloxNavRouteObserver extends NavigatorObserver {
     }
     FloxNavShell.instance.updateSubRouteDepth(subDepth);
     FloxNavShell.instance.updateModalPopupOpen(hasModalPopup);
+    LiquidGlassFocusOverlay.resync();
     if (!hasModalPopup && !FloxNavShell.instance.isFullScreenVideo) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!FloxNavShell.instance.isFullScreenVideo) {

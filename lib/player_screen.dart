@@ -15,6 +15,7 @@ import 'services/content_rating_service.dart';
 import 'services/flox_nav_shell.dart';
 import 'services/hybrid_source_engine.dart';
 import 'services/live_channel_aggregator.dart';
+import 'services/om_ai_profile_memory.dart';
 import 'services/parental_control_service.dart';
 import 'services/playback_context_store.dart';
 import 'services/seek_thumbnail_service.dart';
@@ -31,6 +32,7 @@ import 'widgets/flox_seek_bar.dart';
 import 'widgets/flox_slanted_ui.dart';
 import 'widgets/live_clock_widget.dart';
 import 'widgets/om_ai_orb_button.dart';
+import 'widgets/om_ai_overlay.dart';
 import 'widgets/seek_preview_card.dart';
 
 class FloxPlayerEpisodeItem {
@@ -316,6 +318,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   final FocusNode _osdAspectFocusNode = FocusNode(debugLabel: 'OsdAspectButton');
   final FocusNode _osdSplitViewFocusNode = FocusNode(debugLabel: 'OsdSplitViewButton');
   final FocusNode _osdPipFocusNode = FocusNode(debugLabel: 'OsdPipButton');
+  final FocusNode _osdOmAiFocusNode = FocusNode(debugLabel: 'OsdOmAiButton');
   final FocusNode _osdVlcFocusNode = FocusNode(debugLabel: 'OsdVlcButton');
   final FocusNode _topLeftBackFocus = FocusNode(debugLabel: 'TopLeftBackButton');
   final FocusNode _quickSyncHudFocusNode = FocusNode(debugLabel: 'QuickSyncHud');
@@ -638,6 +641,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     _osdAspectFocusNode.dispose();
     _osdSplitViewFocusNode.dispose();
     _osdPipFocusNode.dispose();
+    _osdOmAiFocusNode.dispose();
     _osdVlcFocusNode.dispose();
     _topLeftBackFocus.dispose();
     _quickSyncHudFocusNode.dispose();
@@ -1168,6 +1172,38 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     }
   }
 
+  Future<void> _openPlayerOmAiOverlay() async {
+    _osdTimer?.cancel();
+    _showingModalSheet = true;
+    final prevVolume = _isMuted ? 0.0 : _volume;
+    final wasPlaying = !_userPaused && _player.isPlaying.value;
+    try {
+      if (_isLiveMode) {
+        await _player.setVolume(0.0);
+      } else if (wasPlaying) {
+        await _player.pause();
+      }
+      if (!mounted) return;
+      await showOmAiOverlay(
+        context: context,
+        currentScreenContext:
+            _isLiveMode ? OmAiScreenContext.liveTv : OmAiScreenContext.vod,
+        routeLabel: _isLiveMode ? 'Live TV Player' : 'Video Player',
+        returnFocusNode: _osdOmAiFocusNode,
+      );
+    } finally {
+      _showingModalSheet = false;
+      if (mounted) {
+        if (_isLiveMode) {
+          await _player.setVolume(prevVolume);
+        } else if (wasPlaying && !_userPaused) {
+          await _player.play();
+        }
+        _scheduleOsdHide();
+      }
+    }
+  }
+
   void _hideOsdNow() {
     _osdTimer?.cancel();
     if (_showOsd && mounted) {
@@ -1176,6 +1212,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
         _seekBarPreview = null;
       });
     }
+    FloxNavShell.instance.setPlayerControlsVisible(false);
     _seekThumbnailController.cancelPending();
     FloxNavShell.instance.hideBottomHint();
     if (_rootFocus.canRequestFocus) {
@@ -1202,6 +1239,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     if (!_showOsd && mounted) {
       setState(() => _showOsd = true);
     }
+    FloxNavShell.instance.setPlayerControlsVisible(true);
     FloxNavShell.instance.pulseBottomHint();
     if ((wasHidden || requestControlsFocus) && _resumePromptMs == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -5111,6 +5149,32 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                   ),
                 ),
                 const SizedBox(width: 12),
+                FocusTraversalOrder(
+                  order: const NumericFocusOrder(0.5),
+                  child: OmAiOrbPillButton(
+                    focusNode: _osdOmAiFocusNode,
+                    height: 36,
+                    onTap: _openPlayerOmAiOverlay,
+                    onMoveLeft: () {
+                      if (_topLeftBackFocus.canRequestFocus) {
+                        _topLeftBackFocus.requestFocus();
+                      }
+                    },
+                    onMoveDown: () {
+                      final target = (_showSeekBar &&
+                              _player.duration.value > Duration.zero &&
+                              _osdSeekBarFocusNode.canRequestFocus)
+                          ? _osdSeekBarFocusNode
+                          : (_osdPlayFocusNode.canRequestFocus
+                              ? _osdPlayFocusNode
+                              : _firstUtilityFocusNode);
+                      if (target.canRequestFocus) {
+                        target.requestFocus();
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
                 if (!kIsWeb &&
                     defaultTargetPlatform == TargetPlatform.android &&
                     !_isTvDevice &&

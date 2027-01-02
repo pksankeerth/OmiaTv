@@ -13,6 +13,9 @@ import 'services/content_rating_service.dart';
 import 'services/flox_nav_shell.dart';
 import 'services/media_taxonomy.dart';
 import 'services/parental_control_service.dart';
+import 'services/om_ai_profile_memory.dart';
+import 'widgets/om_ai_orb_button.dart';
+import 'widgets/om_ai_overlay.dart';
 import 'services/playback_context_store.dart';
 import 'services/watchlist_repository.dart';
 import 'tv_focus.dart';
@@ -1182,6 +1185,15 @@ class _FloxWatchlistScreenState extends State<FloxWatchlistScreen> {
                 onMoveLeft: () => _focusNode(_continueTabNode),
               ),
             ],
+            const SizedBox(width: 10),
+            OmAiOrbPillButton(
+              height: 36,
+              onTap: () => showOmAiOverlay(
+                context: context,
+                currentScreenContext: OmAiScreenContext.vod,
+                routeLabel: 'Watchlist',
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 12),

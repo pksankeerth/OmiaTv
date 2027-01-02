@@ -783,6 +783,51 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
                   ),
                 ],
               ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  FocusTraversalOrder(
+                    order: const NumericFocusOrder(4),
+                    child: _OmAiActionPill(
+                      icon: Icons.sports_cricket_rounded,
+                      label: 'Live Cricket',
+                      accent: const Color(0xFF14F1D9),
+                      onTap: () => _routeVoiceOrSearch('Live Cricket'),
+                    ),
+                  ),
+                  FocusTraversalOrder(
+                    order: const NumericFocusOrder(5),
+                    child: _OmAiActionPill(
+                      icon: Icons.auto_awesome_rounded,
+                      label: 'Sci-Fi Picks',
+                      accent: kFloxTvAccent,
+                      onTap: () => _routeVoiceOrSearch('Sci-Fi Picks'),
+                    ),
+                  ),
+                  FocusTraversalOrder(
+                    order: const NumericFocusOrder(6),
+                    child: _OmAiActionPill(
+                      icon: Icons.settings_rounded,
+                      label: 'Settings',
+                      accent: const Color(0xFF9B5CFF),
+                      onTap: () {
+                        _close();
+                        unawaited(
+                          OmAiGlobalController.instance.executeToolCall(
+                            const OmAiToolCall(
+                              name: 'navigate_to',
+                              args: {'screen': 'settings'},
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
@@ -1361,10 +1406,9 @@ class _OmAiActionPill extends StatelessWidget {
           color: focused ? kFloxTvFocusFill : Colors.white.withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
-            color: focused ? kFloxTvAccent : accent.withValues(alpha: 0.45),
-            width: focused ? 2.0 : 1.0,
+            color: focused ? Colors.transparent : accent.withValues(alpha: 0.45),
+            width: 1.0,
           ),
-          boxShadow: focused ? kFloxTvDoubleRingShadows : null,
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -1417,10 +1461,9 @@ class _OmAiChoiceChip extends StatelessWidget {
               : accent.withValues(alpha: 0.12),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: focused ? kFloxTvAccent : accent.withValues(alpha: 0.4),
-            width: focused ? 2.0 : 1.0,
+            color: focused ? Colors.transparent : accent.withValues(alpha: 0.4),
+            width: 1.0,
           ),
-          boxShadow: focused ? kFloxTvDoubleRingShadows : null,
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -1476,10 +1519,9 @@ class _OmAiDestinationCard extends StatelessWidget {
               : const Color(0xFF10192D).withValues(alpha: 0.9),
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: focused ? kFloxTvAccent : accent.withValues(alpha: 0.45),
-            width: focused ? 2.2 : 1.2,
+            color: focused ? Colors.transparent : accent.withValues(alpha: 0.45),
+            width: 1.2,
           ),
-          boxShadow: focused ? kFloxTvDoubleRingShadows : null,
         ),
         child: Row(
           children: [

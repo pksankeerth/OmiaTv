@@ -13,6 +13,9 @@ import 'flox_media_engine.dart';
 import 'flox_services_rail.dart';
 import 'flox_typography.dart';
 import 'iptv_ingestion.dart';
+import 'services/om_ai_profile_memory.dart';
+import 'widgets/om_ai_orb_button.dart';
+import 'widgets/om_ai_overlay.dart';
 import 'iptv_service.dart';
 import 'playback_provider_service.dart';
 import 'profile_storage.dart';
@@ -5546,37 +5549,50 @@ class _FloxDetailsScreenState extends State<FloxDetailsScreen> {
                       ),
                     ),
                   ),
-                  child: FloxInnerBackHomeHeader(
-                    backFocusNode: _backFocusNode,
-                    onMoveDown: () => safeRequestFocus(
-                      _primaryPlayFocusNode,
-                      isMounted: () => !_isDisposed && mounted,
-                    ),
-                    onBack: () {
-                      if (FloxTvBackCoordinator.tryDismissActiveTextInput(
-                        context,
-                      )) {
-                        return;
-                      }
-                      unawaited(_stopBackgroundTrailer());
-                      final nav = Navigator.of(context);
-                      if (nav.canPop()) {
-                        nav.pop();
-                        return;
-                      }
-                      final rootNav =
-                          Navigator.of(context, rootNavigator: true);
-                      if (rootNav.canPop()) {
-                        rootNav.pop();
-                        return;
-                      }
-                      nav.popUntil((route) => route.isFirst);
-                    },
-                    onHome: () {
-                      unawaited(_stopBackgroundTrailer());
-                      Navigator.of(context, rootNavigator: true)
-                          .popUntil((route) => route.isFirst);
-                    },
+                  child: Row(
+                    children: [
+                      FloxInnerBackHomeHeader(
+                        backFocusNode: _backFocusNode,
+                        onMoveDown: () => safeRequestFocus(
+                          _primaryPlayFocusNode,
+                          isMounted: () => !_isDisposed && mounted,
+                        ),
+                        onBack: () {
+                          if (FloxTvBackCoordinator.tryDismissActiveTextInput(
+                            context,
+                          )) {
+                            return;
+                          }
+                          unawaited(_stopBackgroundTrailer());
+                          final nav = Navigator.of(context);
+                          if (nav.canPop()) {
+                            nav.pop();
+                            return;
+                          }
+                          final rootNav =
+                              Navigator.of(context, rootNavigator: true);
+                          if (rootNav.canPop()) {
+                            rootNav.pop();
+                            return;
+                          }
+                          nav.popUntil((route) => route.isFirst);
+                        },
+                        onHome: () {
+                          unawaited(_stopBackgroundTrailer());
+                          Navigator.of(context, rootNavigator: true)
+                              .popUntil((route) => route.isFirst);
+                        },
+                      ),
+                      const Spacer(),
+                      OmAiOrbPillButton(
+                        height: 36,
+                        onTap: () => showOmAiOverlay(
+                          context: context,
+                          currentScreenContext: OmAiScreenContext.vod,
+                          routeLabel: 'Details',
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

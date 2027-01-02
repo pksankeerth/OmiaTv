@@ -11,6 +11,9 @@ import 'services/watchlist_repository.dart';
 import 'tv_focus.dart';
 import 'vod_screen.dart' show FloxVodPosterCard, VodMetaBadge;
 import 'widgets/flox_poster_artwork.dart';
+import 'services/om_ai_profile_memory.dart';
+import 'widgets/om_ai_orb_button.dart';
+import 'widgets/om_ai_overlay.dart';
 
 /// Two-column Series / Movie Details Screen with Poster Art on the left and
 /// Title, Season/Episode Counts, Genre Tags, Synopsis, `Season X` pill selector,
@@ -757,23 +760,37 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
                     children: [
                       FocusTraversalOrder(
                         order: const NumericFocusOrder(10),
-                        child: _DetailsActionButton(
-                          icon: Icons.arrow_back_rounded,
-                          label: 'Back',
-                          onPressed: () {
-                            final nav = Navigator.of(context);
-                            if (nav.canPop()) {
-                              nav.pop();
-                              return;
-                            }
-                            final rootNav =
-                                Navigator.of(context, rootNavigator: true);
-                            if (rootNav.canPop()) {
-                              rootNav.pop();
-                              return;
-                            }
-                            nav.popUntil((route) => route.isFirst);
-                          },
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _DetailsActionButton(
+                              icon: Icons.arrow_back_rounded,
+                              label: 'Back',
+                              onPressed: () {
+                                final nav = Navigator.of(context);
+                                if (nav.canPop()) {
+                                  nav.pop();
+                                  return;
+                                }
+                                final rootNav =
+                                    Navigator.of(context, rootNavigator: true);
+                                if (rootNav.canPop()) {
+                                  rootNav.pop();
+                                  return;
+                                }
+                                nav.popUntil((route) => route.isFirst);
+                              },
+                            ),
+                            const SizedBox(width: 8),
+                            OmAiOrbPillButton(
+                              height: 36,
+                              onTap: () => showOmAiOverlay(
+                                context: context,
+                                currentScreenContext: OmAiScreenContext.vod,
+                                routeLabel: 'VOD Details',
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                       const SizedBox(height: 14),

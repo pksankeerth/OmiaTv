@@ -113,13 +113,12 @@ class FloxFontSizeFilterChip extends StatelessWidget {
               borderRadius: radius,
               border: Border.all(
                 color: focused
-                    ? kFloxTvAccent
+                    ? Colors.transparent
                     : (!isDefault
                         ? kFloxTvAccent.withValues(alpha: 0.55)
                         : Colors.white24),
-                width: focused ? 2.0 : 1.0,
+                width: 1.0,
               ),
-              boxShadow: focused ? kFloxTvDoubleRingShadows : null,
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -473,10 +472,9 @@ class FloxRatingsFilterChip extends StatelessWidget {
                       : const Color(0xFF131824),
                   borderRadius: radius,
                   border: Border.all(
-                    color: focused ? kFloxTvAccent : Colors.white24,
-                    width: focused ? 2.0 : 1.0,
+                    color: focused ? Colors.transparent : Colors.white24,
+                    width: 1.0,
                   ),
-                  boxShadow: focused ? kFloxTvDoubleRingShadows : null,
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
