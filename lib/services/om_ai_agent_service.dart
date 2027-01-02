@@ -13,20 +13,36 @@ class OmAiToolCall {
   const OmAiToolCall({required this.name, required this.args});
 }
 
+/// Quick follow-up action chip displayed inside the OM AI conversational
+/// reply card.
+class OmAiFollowUpChip {
+  final String label;
+  final OmAiToolCall toolCall;
+
+  const OmAiFollowUpChip({
+    required this.label,
+    required this.toolCall,
+  });
+}
+
 /// Result of processing a natural-language user prompt through [OmAiAgentService].
 class OmAiAgentResponse {
   final bool missingApiKey;
   final bool isError;
+  final bool isConversational;
   final String replyText;
   final String spokenText;
   final OmAiToolCall? toolCall;
+  final List<OmAiFollowUpChip> followUpChips;
 
   const OmAiAgentResponse({
     this.missingApiKey = false,
     this.isError = false,
+    this.isConversational = false,
     required this.replyText,
     required this.spokenText,
     this.toolCall,
+    this.followUpChips = const [],
   });
 }
 
@@ -139,10 +155,124 @@ class OmAiAgentService {
     return (await resolveApiKey()).isNotEmpty;
   }
 
+  String _timeOfDayGreeting() {
+    final hour = DateTime.now().hour;
+    if (hour < 12) return 'Good morning';
+    if (hour < 17) return 'Good afternoon';
+    return 'Good evening';
+  }
+
+  Future<OmAiAgentResponse?> _tryBuildConversationalReply(
+    String cleanPrompt,
+    String profileId,
+    OmAiScreenContext screenContext,
+  ) async {
+    final normalized = cleanPrompt
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    const smallTalkExact = <String>{
+      'hi',
+      'hello',
+      'hey',
+      'yo',
+      'hi om ai',
+      'hello om ai',
+      'hey om ai',
+      'good morning',
+      'good afternoon',
+      'good evening',
+      'how are you',
+      'how are you doing',
+      'how r u',
+      'hi how are you',
+      'hi how are you doing',
+      'hello how are you',
+      'hey how are you',
+      'whats up',
+      'what is up',
+      'what can you do',
+      'who are you',
+      'help',
+    };
+
+    final isSmallTalk = smallTalkExact.contains(normalized) ||
+        normalized.startsWith('hi ') && normalized.contains('how are you') ||
+        normalized.startsWith('hello ') && normalized.contains('how are you') ||
+        normalized.startsWith('hey ') && normalized.contains('how are you');
+    if (!isSmallTalk) return null;
+
+    final profile = FloxProfileStorage.activeProfileNotifier.value;
+    final rawName = (profile?.name ?? profileId).trim();
+    final name = rawName.isEmpty ? 'there' : rawName;
+    final greeting = _timeOfDayGreeting();
+
+    final vibe = await OmAiProfileMemory.instance.getVibeSuggestion(
+      profileId: profileId,
+      context: screenContext,
+    );
+    final pivot = await OmAiProfileMemory.instance.getMoodPivotSuggestion(
+      profileId: profileId,
+      context: screenContext,
+    );
+    final vibeHint = '${vibe.label} & ${pivot.label}';
+
+    final String reply;
+    if (normalized.contains('what can you do') ||
+        normalized.contains('who are you') ||
+        normalized == 'help') {
+      reply =
+          '$greeting, $name! I’m OM AI. Ask me to find movies, series, actors, live TV, or sports — or try your $vibeHint picks.';
+    } else if (normalized.contains('how are you') ||
+        normalized.contains('how r u') ||
+        normalized.contains('whats up') ||
+        normalized.contains('what is up')) {
+      reply =
+          '$greeting, $name! Doing great and ready to stream. Want to jump into $vibeHint or pick up where you left off?';
+    } else {
+      reply =
+          '$greeting, $name! Ready whenever you are — shall we check $vibeHint or search something new?';
+    }
+
+    final chips = <OmAiFollowUpChip>[
+      const OmAiFollowUpChip(
+        label: 'Live Cricket',
+        toolCall: OmAiToolCall(
+          name: 'search_all_sources',
+          args: {'query': 'Cricket', 'category': 'sports'},
+        ),
+      ),
+      const OmAiFollowUpChip(
+        label: 'Sci-Fi Picks',
+        toolCall: OmAiToolCall(
+          name: 'search_all_sources',
+          args: {'query': 'Sci-Fi', 'category': 'movies', 'genre': 'Sci-Fi'},
+        ),
+      ),
+      const OmAiFollowUpChip(
+        label: 'Continue Watching',
+        toolCall: OmAiToolCall(
+          name: 'navigate_to',
+          args: {'screen': 'watchlist'},
+        ),
+      ),
+    ];
+
+    return OmAiAgentResponse(
+      isConversational: true,
+      replyText: reply,
+      spokenText: reply,
+      followUpChips: chips,
+    );
+  }
+
   Future<OmAiAgentResponse> processQuery({
     required String prompt,
     required OmAiScreenContext screenContext,
     String? routeLabel,
+    String? profileId,
   }) async {
     final cleanPrompt = prompt.trim();
     if (cleanPrompt.isEmpty) {
@@ -150,6 +280,20 @@ class OmAiAgentService {
         replyText: 'Say or type a command for Om AI.',
         spokenText: '',
       );
+    }
+
+    final activeProfileId =
+        (profileId != null && profileId.trim().isNotEmpty)
+            ? profileId.trim()
+            : FloxProfileStorage.activeProfileId;
+
+    final conversational = await _tryBuildConversationalReply(
+      cleanPrompt,
+      activeProfileId,
+      screenContext,
+    );
+    if (conversational != null) {
+      return conversational;
     }
 
     final apiKey = await resolveApiKey();
@@ -163,6 +307,9 @@ class OmAiAgentService {
       );
     }
 
+    final profileName =
+        (FloxProfileStorage.activeProfileNotifier.value?.name ?? activeProfileId)
+            .trim();
     final activeRoute = (routeLabel != null && routeLabel.trim().isNotEmpty)
         ? routeLabel.trim()
         : screenContext.label;
@@ -178,6 +325,7 @@ class OmAiAgentService {
 
     final systemPrompt = '''
 You are OM AI, the built-in voice and navigation assistant for OmiaTV.
+Active profile: ${profileName.isEmpty ? 'Viewer' : profileName}. Time: ${_timeOfDayGreeting()}.
 Current screen: $activeRoute (${screenContext.wireName}).
 Configured IPTV playlists: ${iptvNames.isEmpty ? 'none' : iptvNames}.
 Enabled debrid/media services: ${enabledServices.isEmpty ? 'none' : enabledServices}.

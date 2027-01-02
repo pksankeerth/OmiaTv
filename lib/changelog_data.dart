@@ -13,6 +13,16 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.21',
+      title: 'Animated OM AI Voice States, Auto-Submit & Personal TTS Replies',
+      changes: [
+        'Added 4-state VoiceState machine (idle, listening, thinking, speaking) with live soundwave bars, orbiting shimmer, and calm rhythmic TTS waveform',
+        'Fixed Web/Desktop infinite Listening loop with a 1.7s silence auto-submit timer, onStatus/finalResult completion handling, and immediate tap-to-submit',
+        'Added Web window.speechSynthesis TTS adapter alongside native flutter_tts and a Mute/Unmute Voice Reply toggle',
+        'Added personal profile-aware conversational replies with time-of-day greeting, vibe tags, and quick follow-up action chips',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.20',
       title: 'Live TV Fast-Start Buffering, Smart Quality Ranking & Stale Filter Guard',
       changes: [

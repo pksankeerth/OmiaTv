@@ -15,13 +15,13 @@ class OmAiOrbPainter extends CustomPainter {
   final double phase;
   final double energy;
   final bool focused;
-  final bool listening;
+  final VoiceState voiceState;
 
   const OmAiOrbPainter({
     required this.phase,
     required this.energy,
     required this.focused,
-    required this.listening,
+    this.voiceState = VoiceState.idle,
   });
 
   @override
@@ -34,33 +34,44 @@ class OmAiOrbPainter extends CustomPainter {
     const cyan = Color(0xFF00D4FF);
     const violet = Color(0xFF9B5CFF);
     const gold = Color(0xFFFFD166);
+    const aqua = Color(0xFF38E8FF);
+
+    final isListening = voiceState == VoiceState.listening;
+    final isThinking = voiceState == VoiceState.thinking;
+    final isSpeaking = voiceState == VoiceState.speaking;
 
     // Outer ambient luminous aura.
+    final auraColor = isListening
+        ? violet
+        : (isThinking ? gold : (isSpeaking ? aqua : cyan));
     final auraPaint = Paint()
       ..shader = RadialGradient(
         colors: [
-          (listening ? violet : cyan).withValues(alpha: focused ? 0.55 : 0.34),
+          auraColor.withValues(alpha: focused ? 0.55 : 0.36),
           violet.withValues(alpha: focused ? 0.25 : 0.14),
           Colors.transparent,
         ],
       ).createShader(Rect.fromCircle(center: center, radius: r * 1.9));
     canvas.drawCircle(center, r * 1.9, auraPaint);
 
-    if (listening) {
-      // Morph into a live reactive multi-bar waveform while listening.
+    if (isListening || isSpeaking) {
+      // Listening: energetic reactive soundwave bars; Speaking: calm rhythmic wave.
       final barCount = 5;
       final barWidth = math.max(1.8, size.width * 0.085);
       final gap = barWidth * 0.9;
       final totalWidth = barCount * barWidth + (barCount - 1) * gap;
       final startX = center.dx - totalWidth / 2 + barWidth / 2;
-      final barColors = [cyan, violet, gold, violet, cyan];
+      final barColors = isSpeaking
+          ? [aqua, cyan, violet, cyan, aqua]
+          : [cyan, violet, gold, violet, cyan];
+      final effectiveEnergy = isSpeaking
+          ? 0.55
+          : (energy > 0.04 ? energy.clamp(0.18, 1.0) : 0.58);
+      final speed = isSpeaking ? 2.4 : 4.2;
       for (int i = 0; i < barCount; i++) {
-        final wave = math
-            .sin((phase * math.pi * 4) + i * 0.95)
-            .abs();
-        final amp = (0.32 + (energy.clamp(0.15, 1.0) * 0.68)) *
-            (0.45 + 0.55 * wave);
-        final barH = size.height * 0.72 * amp;
+        final wave = math.sin((phase * math.pi * speed) + i * 0.95).abs();
+        final amp = (0.30 + effectiveEnergy * 0.70) * (0.42 + 0.58 * wave);
+        final barH = size.height * (isSpeaking ? 0.60 : 0.74) * amp;
         final x = startX + i * (barWidth + gap);
         final rect = RRect.fromRectAndRadius(
           Rect.fromCenter(
@@ -70,10 +81,31 @@ class OmAiOrbPainter extends CustomPainter {
           ),
           Radius.circular(barWidth),
         );
-        canvas.drawRRect(
-          rect,
-          Paint()..color = barColors[i],
-        );
+        canvas.drawRRect(rect, Paint()..color = barColors[i]);
+      }
+      return;
+    }
+
+    if (isThinking) {
+      // Orbiting gradient shimmer dots around a soft pulsing core.
+      final coreGlow = Paint()
+        ..shader = RadialGradient(
+          colors: [
+            Colors.white.withValues(alpha: 0.85),
+            cyan.withValues(alpha: 0.45),
+            Colors.transparent,
+          ],
+        ).createShader(Rect.fromCircle(center: center, radius: r * 0.65));
+      canvas.drawCircle(center, r * 0.65, coreGlow);
+
+      final dotColors = [cyan, violet, gold];
+      final orbitR = r * 0.92;
+      for (int i = 0; i < 3; i++) {
+        final angle = phase * math.pi * 2 * 1.6 + (i * math.pi * 2 / 3);
+        final dx = center.dx + math.cos(angle) * orbitR;
+        final dy = center.dy + math.sin(angle) * orbitR;
+        final dotR = math.max(2.0, size.width * 0.105);
+        canvas.drawCircle(Offset(dx, dy), dotR, Paint()..color = dotColors[i]);
       }
       return;
     }
@@ -145,7 +177,7 @@ class OmAiOrbPainter extends CustomPainter {
       oldDelegate.phase != phase ||
       oldDelegate.energy != energy ||
       oldDelegate.focused != focused ||
-      oldDelegate.listening != listening;
+      oldDelegate.voiceState != voiceState;
 }
 
 /// Standalone animated living orb used both inside the top-right header pill
@@ -154,12 +186,14 @@ class OmAiAnimatedOrb extends StatefulWidget {
   final double size;
   final bool focused;
   final bool forceListening;
+  final VoiceState? overrideState;
 
   const OmAiAnimatedOrb({
     super.key,
     this.size = 22,
     this.focused = false,
     this.forceListening = false,
+    this.overrideState,
   });
 
   @override
@@ -187,10 +221,11 @@ class _OmAiAnimatedOrbState extends State<OmAiAnimatedOrb>
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
-      valueListenable: OmAiVoiceService.instance.isListening,
-      builder: (_, listeningSvc, _) {
-        final listening = widget.forceListening || listeningSvc;
+    return ValueListenableBuilder<VoiceState>(
+      valueListenable: OmAiVoiceService.instance.voiceState,
+      builder: (_, svcState, _) {
+        final effectiveState = widget.overrideState ??
+            (widget.forceListening ? VoiceState.listening : svcState);
         return ValueListenableBuilder<double>(
           valueListenable: OmAiVoiceService.instance.soundLevel,
           builder: (_, energy, _) => AnimatedBuilder(
@@ -201,7 +236,7 @@ class _OmAiAnimatedOrbState extends State<OmAiAnimatedOrb>
                 phase: _controller.value,
                 energy: energy,
                 focused: widget.focused,
-                listening: listening,
+                voiceState: effectiveState,
               ),
             ),
           ),

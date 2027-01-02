@@ -74,6 +74,7 @@ Future<void> showOmAiOverlay({
   }
 
   await OmAiVoiceService.instance.stopListening();
+  await OmAiVoiceService.instance.stopSpeaking();
   restoreFloxFocusNode(previousFocus);
 }
 
@@ -126,6 +127,7 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
     _activeStepContext = widget.screenContext;
     _showingStep2 = widget.startAtStep2;
     unawaited(_refreshSuggestions());
+    unawaited(OmAiVoiceService.instance.loadPreferences());
     unawaited(OmAiVoiceService.instance.checkAvailability());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -228,23 +230,29 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
   }
 
   void _handleVoiceTap() {
-    if (OmAiVoiceService.instance.isListening.value) {
-      unawaited(OmAiVoiceService.instance.stopListening());
-      return;
+    final svc = OmAiVoiceService.instance;
+    switch (svc.voiceState.value) {
+      case VoiceState.listening:
+        unawaited(svc.submitActiveListeningNow());
+      case VoiceState.speaking:
+        unawaited(svc.stopSpeaking());
+      case VoiceState.thinking:
+        break;
+      case VoiceState.idle:
+        unawaited(
+          svc.startListening(
+            onFinalTranscript: (transcript) {
+              if (!mounted) return;
+              _searchCtrl.text = transcript;
+              _routeVoiceOrSearch(transcript);
+            },
+            onUnavailable: () {
+              if (!mounted) return;
+              safeRequestFocus(_searchFieldFocus, isMounted: () => mounted);
+            },
+          ),
+        );
     }
-    unawaited(
-      OmAiVoiceService.instance.startListening(
-        onFinalTranscript: (transcript) {
-          if (!mounted) return;
-          _searchCtrl.text = transcript;
-          _routeVoiceOrSearch(transcript);
-        },
-        onUnavailable: () {
-          if (!mounted) return;
-          safeRequestFocus(_searchFieldFocus, isMounted: () => mounted);
-        },
-      ),
-    );
   }
 
   void _routeVoiceOrSearch(String raw) {
@@ -253,9 +261,21 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
     unawaited(_runGeminiAgent(query));
   }
 
+  Future<void> _executeFollowUpChip(OmAiFollowUpChip chip) async {
+    await OmAiVoiceService.instance.stopSpeaking();
+    _close();
+    if (widget.onToolCall != null &&
+        chip.toolCall.name == 'search_all_sources') {
+      widget.onToolCall!(chip.toolCall);
+      return;
+    }
+    await OmAiGlobalController.instance.executeToolCall(chip.toolCall);
+  }
+
   Future<void> _runGeminiAgent(String query) async {
     if (!mounted) return;
     _lastPrompt = query;
+    OmAiVoiceService.instance.setThinking();
     setState(() {
       _isThinking = true;
       _agentResponse = null;
@@ -265,10 +285,12 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
       prompt: query,
       screenContext: _activeStepContext,
       routeLabel: widget.routeLabel,
+      profileId: widget.profileId,
     );
     if (!mounted) return;
 
     if (response.missingApiKey) {
+      OmAiVoiceService.instance.setIdle();
       setState(() => _isThinking = false);
       final tool = OmAiToolCall(
         name: 'search_all_sources',
@@ -290,6 +312,8 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
 
     if (response.spokenText.isNotEmpty) {
       unawaited(OmAiVoiceService.instance.speak(response.spokenText));
+    } else {
+      OmAiVoiceService.instance.setIdle();
     }
 
     final tool = response.toolCall;
@@ -461,6 +485,23 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
         const SizedBox(width: 10),
         FocusTraversalOrder(
           order: const NumericFocusOrder(4),
+          child: ValueListenableBuilder<bool>(
+            valueListenable: OmAiVoiceService.instance.voiceReplyMuted,
+            builder: (_, muted, _) => _OmAiActionPill(
+              icon: muted
+                  ? Icons.volume_off_rounded
+                  : Icons.volume_up_rounded,
+              label: muted ? 'Muted' : 'Voice On',
+              accent: muted ? const Color(0xFFFFD166) : kFloxTvAccent,
+              onTap: () => unawaited(
+                OmAiVoiceService.instance.setVoiceReplyMuted(!muted),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        FocusTraversalOrder(
+          order: const NumericFocusOrder(5),
           child: _OmAiActionPill(
             focusNode: _closeBtnFocus,
             icon: Icons.close_rounded,
@@ -595,73 +636,88 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
                 children: [
                   FocusTraversalOrder(
                     order: const NumericFocusOrder(1),
-                    child: ValueListenableBuilder<bool>(
-                      valueListenable: OmAiVoiceService.instance.isListening,
-                      builder: (_, listening, _) =>
+                    child: ValueListenableBuilder<VoiceState>(
+                      valueListenable: OmAiVoiceService.instance.voiceState,
+                      builder: (_, vState, _) =>
                           ValueListenableBuilder<bool?>(
                         valueListenable:
                             OmAiVoiceService.instance.speechSupported,
-                        builder: (_, supported, _) => FloxTvFocusable(
-                          focusNode: _voiceBtnFocus,
-                          borderRadius: BorderRadius.circular(999),
-                          scaleOnFocus: 1.04,
-                          onTap: _handleVoiceTap,
-                          builder: (_, focused) => AnimatedContainer(
-                            duration: const Duration(milliseconds: 140),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 13,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: focused
-                                  ? kFloxTvFocusFill
-                                  : (listening
-                                      ? const Color(0xFF9B5CFF)
-                                          .withValues(alpha: 0.28)
-                                      : Colors.white.withValues(alpha: 0.10)),
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
+                        builder: (_, supported, _) {
+                          final isListening = vState == VoiceState.listening;
+                          final isThinking = vState == VoiceState.thinking;
+                          final isSpeaking = vState == VoiceState.speaking;
+                          final isActive = vState != VoiceState.idle;
+                          final stateAccent = switch (vState) {
+                            VoiceState.listening => const Color(0xFF9B5CFF),
+                            VoiceState.thinking => const Color(0xFFFFD166),
+                            VoiceState.speaking => const Color(0xFF38E8FF),
+                            VoiceState.idle => kFloxTvAccent,
+                          };
+                          final stateLabel = switch (vState) {
+                            VoiceState.listening => 'Listening…',
+                            VoiceState.thinking => 'Thinking…',
+                            VoiceState.speaking => 'Speaking',
+                            VoiceState.idle => 'Mic',
+                          };
+                          return FloxTvFocusable(
+                            focusNode: _voiceBtnFocus,
+                            borderRadius: BorderRadius.circular(999),
+                            scaleOnFocus: 1.04,
+                            onTap: _handleVoiceTap,
+                            builder: (_, focused) => AnimatedContainer(
+                              duration: const Duration(milliseconds: 180),
+                              curve: Curves.easeOutCubic,
+                              padding: EdgeInsets.symmetric(
+                                horizontal: isActive ? 15 : 13,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
                                 color: focused
-                                    ? kFloxTvAccent
-                                    : (listening
-                                        ? const Color(0xFF9B5CFF)
-                                        : kFloxTvAccent.withValues(alpha: 0.45)),
-                                width: focused ? 2.0 : 1.1,
+                                    ? kFloxTvFocusFill
+                                    : (isActive
+                                        ? stateAccent.withValues(alpha: 0.24)
+                                        : Colors.white.withValues(alpha: 0.10)),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: focused ? kFloxTvAccent : stateAccent,
+                                  width: focused ? 2.0 : (isActive ? 1.5 : 1.1),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (isListening || isThinking || isSpeaking)
+                                    OmAiAnimatedOrb(
+                                      size: 20,
+                                      focused: focused,
+                                      overrideState: vState,
+                                    )
+                                  else
+                                    Icon(
+                                      supported == false
+                                          ? Icons.mic_off_rounded
+                                          : Icons.mic_rounded,
+                                      size: 17,
+                                      color: focused
+                                          ? kFloxTvInvertedText
+                                          : kFloxTvAccent,
+                                    ),
+                                  const SizedBox(width: 7),
+                                  Text(
+                                    stateLabel,
+                                    style: TextStyle(
+                                      color: focused
+                                          ? kFloxTvInvertedText
+                                          : Colors.white,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (listening)
-                                  const OmAiAnimatedOrb(
-                                    size: 20,
-                                    forceListening: true,
-                                  )
-                                else
-                                  Icon(
-                                    supported == false
-                                        ? Icons.mic_off_rounded
-                                        : Icons.mic_rounded,
-                                    size: 17,
-                                    color: focused
-                                        ? kFloxTvInvertedText
-                                        : kFloxTvAccent,
-                                  ),
-                                const SizedBox(width: 7),
-                                Text(
-                                  listening ? 'Listening…' : 'Mic',
-                                  style: TextStyle(
-                                    color: focused
-                                        ? kFloxTvInvertedText
-                                        : Colors.white,
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -698,14 +754,14 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
                 ],
               ),
               const SizedBox(height: 8),
-              ValueListenableBuilder<bool>(
-                valueListenable: OmAiVoiceService.instance.isListening,
-                builder: (_, listening, _) => ValueListenableBuilder<String>(
+              ValueListenableBuilder<VoiceState>(
+                valueListenable: OmAiVoiceService.instance.voiceState,
+                builder: (_, vState, _) => ValueListenableBuilder<String>(
                   valueListenable: OmAiVoiceService.instance.liveTranscript,
                   builder: (_, words, _) => ValueListenableBuilder<bool?>(
                     valueListenable: OmAiVoiceService.instance.speechSupported,
                     builder: (_, supported, _) {
-                      if (listening) {
+                      if (vState == VoiceState.listening) {
                         return Text(
                           words.isEmpty
                               ? 'Listening… speak a movie, show, actor, channel, or sport'
@@ -713,6 +769,30 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
+                            color: Color(0xFF38E8FF),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        );
+                      }
+                      if (vState == VoiceState.thinking) {
+                        return const Text(
+                          'Thinking… processing your request',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Color(0xFFFFD166),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        );
+                      }
+                      if (vState == VoiceState.speaking) {
+                        return const Text(
+                          'Speaking reply… tap the orb to stop',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
                             color: Color(0xFF38E8FF),
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -784,91 +864,117 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
         : (res.isError ? const Color(0xFFFF5C8A) : kFloxTvAccent);
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       decoration: BoxDecoration(
         color: accent.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: accent.withValues(alpha: 0.45)),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            res.missingApiKey
-                ? Icons.key_rounded
-                : (res.isError
-                    ? Icons.error_outline_rounded
-                    : Icons.auto_awesome_rounded),
-            color: accent,
-            size: 18,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              res.replyText,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
+          Row(
+            children: [
+              if (res.isConversational)
+                const OmAiAnimatedOrb(size: 22)
+              else
+                Icon(
+                  res.missingApiKey
+                      ? Icons.key_rounded
+                      : (res.isError
+                          ? Icons.error_outline_rounded
+                          : Icons.auto_awesome_rounded),
+                  color: accent,
+                  size: 18,
+                ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  res.replyText,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
-            ),
-          ),
-          if (res.missingApiKey) ...[
-            const SizedBox(width: 8),
-            _OmAiActionPill(
-              icon: Icons.settings_rounded,
-              label: 'Add Key',
-              accent: accent,
-              onTap: () async {
-                final navCtx = context;
-                _close();
-                if (navCtx.mounted) {
-                  await showFloxGeminiKeyDialog(navCtx);
-                }
-              },
-            ),
-          ] else if (res.isError) ...[
-            if (_lastPrompt.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              _OmAiActionPill(
-                icon: Icons.refresh_rounded,
-                label: 'Retry',
-                accent: accent,
-                onTap: () => unawaited(_runGeminiAgent(_lastPrompt)),
-              ),
+              if (res.missingApiKey) ...[
+                const SizedBox(width: 8),
+                _OmAiActionPill(
+                  icon: Icons.settings_rounded,
+                  label: 'Add Key',
+                  accent: accent,
+                  onTap: () async {
+                    final navCtx = context;
+                    _close();
+                    if (navCtx.mounted) {
+                      await showFloxGeminiKeyDialog(navCtx);
+                    }
+                  },
+                ),
+              ] else if (res.isError) ...[
+                if (_lastPrompt.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  _OmAiActionPill(
+                    icon: Icons.refresh_rounded,
+                    label: 'Retry',
+                    accent: accent,
+                    onTap: () => unawaited(_runGeminiAgent(_lastPrompt)),
+                  ),
+                ],
+                const SizedBox(width: 6),
+                _OmAiActionPill(
+                  icon: Icons.search_rounded,
+                  label: 'Search',
+                  accent: kFloxTvAccent,
+                  onTap: () {
+                    final q = _searchCtrl.text.trim().isNotEmpty
+                        ? _searchCtrl.text.trim()
+                        : _lastPrompt;
+                    _close();
+                    if (q.isNotEmpty) {
+                      unawaited(
+                        OmAiGlobalController.instance.executeToolCall(
+                          OmAiToolCall(
+                            name: 'search_all_sources',
+                            args: {'query': q, 'category': 'all'},
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                ),
+              ] else if (res.toolCall?.name == 'help_with_setting') ...[
+                const SizedBox(width: 8),
+                _OmAiActionPill(
+                  icon: Icons.settings_rounded,
+                  label: 'Open Settings',
+                  accent: accent,
+                  onTap: () {
+                    final tool = res.toolCall!;
+                    _close();
+                    unawaited(
+                        OmAiGlobalController.instance.executeToolCall(tool));
+                  },
+                ),
+              ],
             ],
-            const SizedBox(width: 6),
-            _OmAiActionPill(
-              icon: Icons.search_rounded,
-              label: 'Search',
-              accent: kFloxTvAccent,
-              onTap: () {
-                final q = _searchCtrl.text.trim().isNotEmpty
-                    ? _searchCtrl.text.trim()
-                    : _lastPrompt;
-                _close();
-                if (q.isNotEmpty) {
-                  unawaited(
-                    OmAiGlobalController.instance.executeToolCall(
-                      OmAiToolCall(
-                        name: 'search_all_sources',
-                        args: {'query': q, 'category': 'all'},
-                      ),
-                    ),
-                  );
-                }
-              },
-            ),
-          ] else if (res.toolCall?.name == 'help_with_setting') ...[
-            const SizedBox(width: 8),
-            _OmAiActionPill(
-              icon: Icons.settings_rounded,
-              label: 'Open Settings',
-              accent: accent,
-              onTap: () {
-                final tool = res.toolCall!;
-                _close();
-                unawaited(OmAiGlobalController.instance.executeToolCall(tool));
-              },
+          ),
+          if (res.followUpChips.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final chip in res.followUpChips)
+                  _OmAiActionPill(
+                    icon: Icons.bolt_rounded,
+                    label: chip.label,
+                    accent: kFloxTvAccent,
+                    onTap: () => unawaited(_executeFollowUpChip(chip)),
+                  ),
+              ],
             ),
           ],
         ],
