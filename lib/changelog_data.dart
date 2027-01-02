@@ -13,6 +13,13 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.23',
+      title: 'Fix: Missing Imports for Web & APK CI Builds',
+      changes: [
+        'Added missing ../profile_storage.dart import in OmAiGlobalController and package:flutter/foundation.dart (kIsWeb) import in IptvScreen to resolve Run #328 build-apk and build-web compile errors',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.22',
       title: 'Liquid-Glass OM AI Voice Orb, SportsHub & Settings Routing, and Web Polish',
       changes: [

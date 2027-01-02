@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../flox_multiview_screen.dart';
+import '../profile_storage.dart';
 import '../search_screen.dart';
 import '../settings_screen.dart';
 import '../widgets/flox_catchup_screen.dart';
