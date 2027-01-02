@@ -13,6 +13,22 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.10.12',
+      title: 'Fix: Stalker Catalog HTML Detection, Cookies, & Diagnostic Snippets',
+      changes: [
+        'Updated StalkerPortalClient Stage 4 diagnostics (get_genres / get_categories) to refresh headers with persisted handshake/get_profile cookies and fail with exact HTML/non-JSON diagnostic snippets instead of reporting HTTP 200 with 0 items',
+        'Included the ~120-char trimmed response body or page <title> snippet across Stalker handshake, get_profile, get_genres, get_categories, and live channel HTML fallback errors',
+      ],
+    ),
+    FloxChangelogRelease(
+      version: 'v1.10.11',
+      title: 'Fix: Remove Global Floating Focus Overlay & Use Local Cyan Borders',
+      changes: [
+        'Unmounted the global floating LiquidGlassFocusOverlay from the app root and converted it to a passthrough no-op so giant or misaligned cyan boxes never appear over carousels, Live TV, SportsHub, VOD Hub, Parental, or Settings',
+        'Preserved crisp local #00D4FF focus borders and glow directly on individual interactive widgets, profile cards, channel rows, posters, and player controls',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.10.10',
       title: 'Fix: Liquid Glass Glide Animation & Seekr Verified Status/Filter',
       changes: [

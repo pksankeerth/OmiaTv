@@ -570,7 +570,7 @@ class StalkerPortalClient {
         isHtmlResponse(res);
   }
 
-  /// Extracts a compact single-line diagnostic snippet (up to 200 chars) from [res].
+  /// Extracts a compact single-line diagnostic snippet (up to 120 chars) from [res].
   static String extractDiagnosticSnippet(http.Response res) {
     final raw = utf8.decode(res.bodyBytes, allowMalformed: true);
     final singleLine = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -581,10 +581,10 @@ class StalkerPortalClient {
     ).firstMatch(singleLine);
     final title = titleMatch?.group(1)?.trim() ?? '';
     final snippet =
-        singleLine.length > 200 ? singleLine.substring(0, 200) : singleLine;
+        singleLine.length > 120 ? singleLine.substring(0, 120) : singleLine;
     if (title.isNotEmpty && !snippet.toLowerCase().contains(title.toLowerCase())) {
       final combined = '[$title] $snippet';
-      return combined.length > 220 ? combined.substring(0, 220) : combined;
+      return combined.length > 150 ? combined.substring(0, 150) : combined;
     }
     return snippet;
   }
@@ -830,6 +830,7 @@ class StalkerPortalClient {
     final sw = Stopwatch()..start();
 
     bool sawHtml = false;
+    http.Response? lastHtmlRes;
     bool sawForbiddenHtml = false;
     String lastForbiddenDetail = '';
     bool sawUnauthorized = false;
@@ -892,6 +893,7 @@ class StalkerPortalClient {
         }
         if (isHtmlResponse(res)) {
           sawHtml = true;
+          lastHtmlRes = res;
           continue;
         }
         final trimmed = utf8.decode(res.bodyBytes, allowMalformed: true).trim();
@@ -1013,7 +1015,9 @@ class StalkerPortalClient {
     }
     if (sawHtml) {
       return StalkerHandshakeResult.failure(
-        'Server returned HTML instead of Stalker API JSON',
+        lastHtmlRes != null
+            ? describeHttpFailure(lastHtmlRes)
+            : 'Server returned HTML instead of Stalker API JSON',
         returnedHtml: true,
         latencyMs: sw.elapsedMilliseconds,
       );
@@ -1161,7 +1165,7 @@ class StalkerPortalClient {
       if (isHtmlResponse(res)) {
         return (
           rows: const <Map<String, Object?>>[],
-          error: 'Server returned HTML instead of Stalker API JSON',
+          error: describeHttpFailure(res),
         );
       }
       final json = tryParseStalkerJson(res);
@@ -2341,7 +2345,7 @@ class StalkerPortalClient {
             continue;
           }
           if (isHtmlResponse(res)) {
-            lastHsError = 'HTML returned instead of JSON (HTTP ${res.statusCode})';
+            lastHsError = describeHttpFailure(res);
             continue;
           }
           final bodyText = utf8.decode(res.bodyBytes, allowMalformed: true).trim();
@@ -2456,7 +2460,7 @@ class StalkerPortalClient {
         } else if (profRes.statusCode < 200 || profRes.statusCode >= 300) {
           stage3Error = 'HTTP ${profRes.statusCode}';
         } else if (isHtmlResponse(profRes)) {
-          stage3Error = 'HTML returned instead of JSON (HTTP ${profRes.statusCode})';
+          stage3Error = describeHttpFailure(profRes);
         } else {
           final bodyText = utf8.decode(profRes.bodyBytes, allowMalformed: true).trim();
           final dynamic decoded = jsonDecode(bodyText);
@@ -2519,6 +2523,13 @@ class StalkerPortalClient {
       String stage4Error = '';
 
       try {
+        final genreHeaders = buildHeaders(
+          mac: normMac,
+          token: hsToken,
+          customHeader: customHeader,
+          referer: referer,
+          cookies: cookieJar,
+        );
         final genreUri = buildActionUri(resolvedEndpoint, const {
           'type': 'itv',
           'action': 'get_genres',
@@ -2526,7 +2537,7 @@ class StalkerPortalClient {
         });
         final gRes = await _getWithRedirects(
           genreUri,
-          headers: authedHeaders,
+          headers: genreHeaders,
           normalizedMac: normMac,
           cookieJar: cookieJar,
           timeout: stageTimeout,
@@ -2537,16 +2548,30 @@ class StalkerPortalClient {
         if (gRes.statusCode == 403) {
           _logForbiddenResponse('diag_get_genres', genreUri, gRes);
           stage4Error = classify403Response(gRes);
-        } else if (gRes.statusCode >= 200 && gRes.statusCode < 300 && !isHtmlResponse(gRes)) {
-          final gDecoded = jsonDecode(utf8.decode(gRes.bodyBytes, allowMalformed: true).trim());
-          if (gDecoded is Map && gDecoded['js'] is List) {
+        } else if (gRes.statusCode == 401) {
+          stage4Error = describeHttpFailure(gRes);
+        } else if (isHtmlResponse(gRes)) {
+          stage4Error = describeHttpFailure(gRes);
+        } else if (gRes.statusCode < 200 || gRes.statusCode >= 300) {
+          stage4Error = 'get_genres HTTP ${gRes.statusCode}';
+        } else {
+          final gDecoded = tryParseStalkerJson(gRes);
+          if (gDecoded == null) {
+            stage4Error =
+                'get_genres returned non-JSON: ${extractDiagnosticSnippet(gRes)}';
+          } else if (gDecoded['js'] is List) {
             liveGenreCount = (gDecoded['js'] as List).length;
           }
-        } else if (gRes.statusCode >= 400) {
-          stage4Error = 'get_genres HTTP ${gRes.statusCode}';
         }
 
         if (stage4Error.isEmpty && !token.isCancelled) {
+          final vodHeaders = buildHeaders(
+            mac: normMac,
+            token: hsToken,
+            customHeader: customHeader,
+            referer: referer,
+            cookies: cookieJar,
+          );
           final vodUri = buildActionUri(resolvedEndpoint, const {
             'type': 'vod',
             'action': 'get_categories',
@@ -2554,7 +2579,7 @@ class StalkerPortalClient {
           });
           final vRes = await _getWithRedirects(
             vodUri,
-            headers: authedHeaders,
+            headers: vodHeaders,
             normalizedMac: normMac,
             cookieJar: cookieJar,
             timeout: stageTimeout,
@@ -2564,9 +2589,18 @@ class StalkerPortalClient {
           if (vRes.statusCode == 403) {
             _logForbiddenResponse('diag_get_categories', vodUri, vRes);
             stage4Error = classify403Response(vRes);
-          } else if (vRes.statusCode >= 200 && vRes.statusCode < 300 && !isHtmlResponse(vRes)) {
-            final vDecoded = jsonDecode(utf8.decode(vRes.bodyBytes, allowMalformed: true).trim());
-            if (vDecoded is Map && vDecoded['js'] is List) {
+          } else if (vRes.statusCode == 401) {
+            stage4Error = describeHttpFailure(vRes);
+          } else if (isHtmlResponse(vRes)) {
+            stage4Error = describeHttpFailure(vRes);
+          } else if (vRes.statusCode < 200 || vRes.statusCode >= 300) {
+            stage4Error = 'get_categories HTTP ${vRes.statusCode}';
+          } else {
+            final vDecoded = tryParseStalkerJson(vRes);
+            if (vDecoded == null) {
+              stage4Error =
+                  'get_categories returned non-JSON: ${extractDiagnosticSnippet(vRes)}';
+            } else if (vDecoded['js'] is List) {
               vodCatCount = (vDecoded['js'] as List).length;
             }
           }
