@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.10.7',
+      title: 'Purge Legacy Metadata, Leaf-Only Liquid Glass & LAN Sync OmiaTV Keyboard',
+      changes: [
+        'Purged legacy flox package_name and GitHub release URLs in version.json, web/version.json, and FloxVersionService to pksankeerth/OmiaTv',
+        'Restricted LiquidGlassFocusOverlay to leaf interactive widgets so FocusScopes, scroll containers, carousels, and the Live TV preview pane never draw giant outer glass boxes',
+        'Added the built-in OmiaTV Keyboard overlay and wired OK/Enter/Select/ActivateIntent on TvClickToEditField (including Settings -> Devices & Backup -> LAN Sync inputs) with clean focus restoration',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.10.6',
       title: 'Fix: Live TV Preview Hover Freeze (Web) & Playback-Synced Equalizer Icon',
       changes: [

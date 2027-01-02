@@ -105,8 +105,20 @@ class _LiquidGlassFocusOverlayState extends State<LiquidGlassFocusOverlay>
       return;
     }
 
-    // Never draw a tile cursor over an active text-editing caret.
-    if (ctx.widget is EditableText) {
+    // Never draw a tile cursor over an active text-editing caret, or on a
+    // FocusScopeNode / layout / scroll container. Only leaf interactive items
+    // should receive the gliding glass highlight.
+    if (primary is FocusScopeNode ||
+        ctx.widget is EditableText ||
+        ctx.widget is FocusScope ||
+        ctx.widget is FocusTraversalGroup ||
+        ctx.widget is ListView ||
+        ctx.widget is GridView ||
+        ctx.widget is CustomScrollView ||
+        ctx.widget is SingleChildScrollView ||
+        ctx.widget is Scrollable ||
+        ctx.widget is PageView ||
+        ctx.widget is TabBarView) {
       if (_visible) setState(() => _visible = false);
       return;
     }
@@ -121,6 +133,16 @@ class _LiquidGlassFocusOverlayState extends State<LiquidGlassFocusOverlay>
       return;
     }
 
+    // If this FocusNode wraps other focusable descendants, it is a section or
+    // container wrapper rather than a leaf interactive control.
+    final hasFocusableDescendant = primary.descendants.any(
+      (d) => d != primary && d.canRequestFocus,
+    );
+    if (hasFocusableDescendant) {
+      if (_visible) setState(() => _visible = false);
+      return;
+    }
+
     final renderObj = ctx.findRenderObject();
     if (renderObj is! RenderBox || !renderObj.hasSize || !renderObj.attached) {
       if (_visible) setState(() => _visible = false);
@@ -129,8 +151,13 @@ class _LiquidGlassFocusOverlayState extends State<LiquidGlassFocusOverlay>
 
     final size = renderObj.size;
     final screenSize = MediaQuery.sizeOf(context);
-    final isLargeWrapper = size.width > screenSize.width * 0.45 &&
-        size.height > screenSize.height * 0.35;
+    final isExplicitGlassCard = focusLabel.contains('glass_card');
+    final isLargeWrapper = !isExplicitGlassCard &&
+        ((size.width > screenSize.width * 0.65 &&
+                size.height > screenSize.height * 0.28) ||
+            (size.width > screenSize.width * 0.45 &&
+                size.height > screenSize.height * 0.35) ||
+            size.height > screenSize.height * 0.55);
     if (size.width < 14 ||
         size.height < 14 ||
         isLargeWrapper ||

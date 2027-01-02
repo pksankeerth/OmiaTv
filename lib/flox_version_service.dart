@@ -86,8 +86,8 @@ class FloxVersionService {
   FloxVersionService._();
   static final FloxVersionService instance = FloxVersionService._();
 
-  static const String appVersion = '1.10.6';
-  static const String appBuildNumber = '281';
+  static const String appVersion = '1.10.7';
+  static const String appBuildNumber = '282';
   static const String gitSha =
       String.fromEnvironment('GIT_SHA', defaultValue: 'dev');
 
@@ -105,7 +105,7 @@ class FloxVersionService {
         buildNumber.isNotEmpty ? '$version+$buildNumber' : version;
     return 'Build: v$display · $shortGitSha';
   }
-  static const String publicReleasesRepo = 'pksankeerth/flox';
+  static const String publicReleasesRepo = 'pksankeerth/OmiaTv';
   static const String downloadShortCode = '1699207';
   static const String downloadShortUrl = 'aftv.news/1699207';
   static const String directLatestApkUrl =

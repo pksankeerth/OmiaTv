@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../flox_typography.dart';
+import '../settings_theme_store.dart';
 import '../tv_focus.dart';
+import 'omiatv_keyboard_dialog.dart';
 
 /// Shared Fire TV / D-Pad Click-to-Edit text input widget.
 ///
@@ -145,6 +147,33 @@ class _TvClickToEditFieldState extends State<TvClickToEditField> {
     }
   }
 
+  Future<void> _openKeyboardOrEdit() async {
+    if (FloxExtendedSettingsStore.useFloxKeyboard && !_isEditing) {
+      final result = await OmiaTvKeyboardDialog.show(
+        context,
+        initialValue: _controller.text,
+        label: widget.label,
+        hint: widget.hint,
+        obscureText: widget.obscureText,
+        keyboardType: widget.keyboardType,
+      );
+      if (!mounted) return;
+      if (result != null) {
+        _controller.text = result;
+        _controller.selection = TextSelection.collapsed(offset: result.length);
+        widget.onChanged?.call(result);
+        widget.onSubmitted?.call(result);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          safeRequestFocus(_navFocusNode, isMounted: () => mounted);
+        }
+      });
+      return;
+    }
+    _enterEditMode();
+  }
+
   void _enterEditMode() {
     if (_isEditing) {
       safeRequestFocus(_inputFocusNode, isMounted: () => mounted);
@@ -220,7 +249,7 @@ class _TvClickToEditFieldState extends State<TvClickToEditField> {
     }
 
     if (event is KeyDownEvent && isTvSelectKey(key)) {
-      _enterEditMode();
+      _openKeyboardOrEdit();
       return KeyEventResult.handled;
     }
     if (event is KeyDownEvent || event is KeyRepeatEvent) {
@@ -272,29 +301,38 @@ class _TvClickToEditFieldState extends State<TvClickToEditField> {
   Widget build(BuildContext context) {
     final isHighlighted = _navFocused || _inputFocused || _isEditing;
 
-    return Focus(
-      focusNode: _navFocusNode,
-      autofocus: false,
-      onFocusChange: (focused) {
-        if (mounted && _navFocused != focused) {
-          setState(() => _navFocused = focused);
-        }
-        if (focused) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted || !context.mounted) return;
-            safeEnsureVisible(
-              context,
-              alignment: 0.2,
-              duration: const Duration(milliseconds: 120),
-              curve: Curves.easeOut,
-            );
-          });
-        }
+    return Actions(
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            _openKeyboardOrEdit();
+            return null;
+          },
+        ),
       },
-      onKeyEvent: _handleKeyEvent,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _enterEditMode,
+      child: Focus(
+        focusNode: _navFocusNode,
+        autofocus: false,
+        onFocusChange: (focused) {
+          if (mounted && _navFocused != focused) {
+            setState(() => _navFocused = focused);
+          }
+          if (focused) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted || !context.mounted) return;
+              safeEnsureVisible(
+                context,
+                alignment: 0.2,
+                duration: const Duration(milliseconds: 120),
+                curve: Curves.easeOut,
+              );
+            });
+          }
+        },
+        onKeyEvent: _handleKeyEvent,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _openKeyboardOrEdit,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 120),
           decoration: BoxDecoration(
@@ -343,15 +381,17 @@ class _TvClickToEditFieldState extends State<TvClickToEditField> {
                       )
                     : null,
                 suffixIcon: widget.suffix ??
-                    (isHighlighted
-                        ? Icon(
-                            _isEditing
-                                ? Icons.keyboard_hide_rounded
-                                : Icons.keyboard_rounded,
-                            size: 16,
-                            color: kFloxTvAccent,
-                          )
-                        : null),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _openKeyboardOrEdit,
+                      child: Icon(
+                        _isEditing
+                            ? Icons.keyboard_hide_rounded
+                            : Icons.keyboard_rounded,
+                        size: 16,
+                        color: isHighlighted ? kFloxTvAccent : Colors.white54,
+                      ),
+                    ),
                 labelStyle: TextStyle(
                   color: isHighlighted
                       ? kFloxTvAccent
@@ -390,6 +430,7 @@ class _TvClickToEditFieldState extends State<TvClickToEditField> {
           ),
         ),
       ),
+    ),
     );
   }
 }
