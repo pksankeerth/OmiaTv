@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.23",
-  "build_number": "272",
-  "buildNumber": 272,
+  "version": "1.9.24",
+  "build_number": "273",
+  "buildNumber": 273,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.23+272/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.24+273/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.23+272: Fix missing imports in OmAiGlobalController and IptvScreen for build-apk and build-web."
+  "notes": "v1.9.24+273: Respect active PIN/parental unlock state (isAdultUnlocked) for adult queries in OM AI."
 }

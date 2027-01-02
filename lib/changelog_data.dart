@@ -13,6 +13,13 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.24',
+      title: 'Fix: OM AI Respects Active PIN / Parental Unlock State',
+      changes: [
+        'Checked ParentalControlService.instance.isAdultUnlocked in OmAiAgentService before returning Settings redirect for adult/18+ queries so unlocked sessions route directly to matching Live TV/VOD search results',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.23',
       title: 'Fix: Missing Imports for Web & APK CI Builds',
       changes: [

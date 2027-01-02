@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../profile_storage.dart';
 import 'om_ai_profile_memory.dart';
+import 'parental_control_service.dart';
 import 'settings_store.dart';
 
 /// Structured tool call returned by Gemini Function Calling for OmiaTV.
@@ -205,6 +206,40 @@ class OmAiAgentService {
         (normalized.startsWith('hey ') && normalized.contains('how are you'));
 
     if (!isSmallTalk) {
+      // 0. Adult / restricted content queries: check active session unlock state.
+      final isAdultQuery = RegExp(
+        r'\b(adult|xxx|18|nsfw|erotic|mature)\b',
+      ).hasMatch(normalized);
+      if (isAdultQuery) {
+        if (ParentalControlService.instance.isAdultUnlocked) {
+          final cat = (normalized.contains('live') ||
+                  normalized.contains('channel') ||
+                  normalized.contains('tv'))
+              ? 'live_tv'
+              : ((normalized.contains('vod') || normalized.contains('movie'))
+                  ? 'iptv_vod'
+                  : 'all');
+          return OmAiAgentResponse(
+            replyText: 'Searching unlocked sources for $cleanPrompt.',
+            spokenText: 'Searching unlocked sources for $cleanPrompt.',
+            toolCall: OmAiToolCall(
+              name: 'search_all_sources',
+              args: {'query': cleanPrompt, 'category': cat},
+            ),
+          );
+        }
+        const lockedMsg =
+            'Adult content filtering is managed in your sources and privacy settings.';
+        return const OmAiAgentResponse(
+          replyText: lockedMsg,
+          spokenText: lockedMsg,
+          toolCall: OmAiToolCall(
+            name: 'help_with_setting',
+            args: {'pane': 'profiles', 'question': lockedMsg},
+          ),
+        );
+      }
+
       // 1. Live Sports -> SportsHub (Speak & Confirm before navigating), unless
       //    user explicitly asked for a specific channel or "search live tv".
       final specificChannelHints = <String>[
@@ -469,6 +504,7 @@ class OmAiAgentService {
     final systemPrompt = '''
 You are OM AI, the built-in voice and navigation assistant for OmiaTV.
 Active profile: ${profileName.isEmpty ? 'Viewer' : profileName}. Time: ${_timeOfDayGreeting()}.
+Parental access: ${ParentalControlService.instance.isAdultUnlocked ? 'UNLOCKED (adult/18+ allowed — search directly)' : 'LOCKED (PIN required in Settings)'}.
 Current screen: $activeRoute (${screenContext.wireName}).
 Configured IPTV playlists: ${iptvNames.isEmpty ? 'none' : iptvNames}.
 Enabled debrid/media services: ${enabledServices.isEmpty ? 'none' : enabledServices}.
