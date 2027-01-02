@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.10.12",
-  "build_number": "287",
-  "buildNumber": 287,
+  "version": "1.10.13",
+  "build_number": "288",
+  "buildNumber": 288,
   "package_name": "omiatv",
   "apkUrl": "https://github.com/pksankeerth/OmiaTv/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/OmiaTv/releases/download/v1.10.12+287/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/OmiaTv/releases/download/v1.10.13+288/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/OmiaTv/releases/latest/download/app-release.apk",
-  "notes": "v1.10.12+287: Fix Stalker catalog HTML detection, cookie/token header refresh, and response snippet diagnostics."
+  "notes": "v1.10.13+288: Remove global floating LiquidGlassFocusOverlay in favor of local focus borders."
 }

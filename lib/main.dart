@@ -17,7 +17,6 @@ import 'services/storage_migration_service.dart';
 import 'services/update_service.dart';
 import 'settings_theme_store.dart';
 import 'tv_focus.dart';
-import 'widgets/liquid_glass_focus_overlay.dart';
 
 final GlobalKey<NavigatorState> floxRootNavigatorKey =
     GlobalKey<NavigatorState>();
@@ -373,20 +372,7 @@ class _FloxAppState extends State<FloxApp> {
                     child: Stack(
                       children: [
                         Positioned.fill(
-                          child: NotificationListener<ScrollNotification>(
-                            onNotification: (notification) {
-                              if (notification is ScrollUpdateNotification &&
-                                  (notification.scrollDelta ?? 0.0).abs() >
-                                      0.5) {
-                                LiquidGlassFocusOverlay.resync(snap: true);
-                              }
-                              return false;
-                            },
-                            child: child ?? const SizedBox.shrink(),
-                          ),
-                        ),
-                        const Positioned.fill(
-                          child: LiquidGlassFocusOverlay(),
+                          child: child ?? const SizedBox.shrink(),
                         ),
                         const Positioned(
                           left: 0,

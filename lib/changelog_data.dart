@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.10.13',
+      title: 'Fix: Remove Global Floating Focus Overlay',
+      changes: [
+        'Unmounted the global floating LiquidGlassFocusOverlay from the app root and navigation shell, leaving it as a passthrough no-op so no floating or misaligned cyan boxes appear on Web or Fire TV',
+        'Preserved crisp local #00D4FF focus borders, FocusNode traversal, and D-pad/keyboard navigation across Profiles, Live TV, SportsHub, VOD Hub, Parental, Settings, and player controls',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.10.12',
       title: 'Fix: Stalker Catalog HTML Detection, Cookies, & Diagnostic Snippets',
       changes: [

@@ -1,5 +1,4 @@
 import 'dart:async';
-import '../widgets/liquid_glass_focus_overlay.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -500,7 +499,6 @@ class FloxNavRouteObserver extends NavigatorObserver {
     }
     FloxNavShell.instance.updateSubRouteDepth(subDepth);
     FloxNavShell.instance.updateModalPopupOpen(hasModalPopup);
-    LiquidGlassFocusOverlay.resync();
     if (!hasModalPopup && !FloxNavShell.instance.isFullScreenVideo) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!FloxNavShell.instance.isFullScreenVideo) {
