@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.10.15",
-  "build_number": "290",
-  "buildNumber": 290,
+  "version": "1.10.16",
+  "build_number": "291",
+  "buildNumber": 291,
   "package_name": "omiatv",
   "apkUrl": "https://github.com/pksankeerth/OmiaTv/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/OmiaTv/releases/download/v1.10.15+290/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/OmiaTv/releases/download/v1.10.16+291/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/OmiaTv/releases/latest/download/app-release.apk",
-  "notes": "v1.10.15+290: Surface Stalker get_profile status fields, align MAG250 handshake/profile params, and expand Stage 4 error snippet."
+  "notes": "v1.10.16+291: Add optional Stalker SN/device_id fields in Edit Source and flag get_profile device conflicts in diagnostics."
 }

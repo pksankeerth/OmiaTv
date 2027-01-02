@@ -248,12 +248,19 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
     final userCtrl = TextEditingController(text: src.username);
     final passCtrl = TextEditingController(text: src.password);
     final expCtrl = TextEditingController(text: src.expirationDate);
+    final isStalker = src.loginType == IptvSourceLoginType.stalkerLogin;
+    final snCtrl = TextEditingController(text: src.serialNumber);
+    final devIdCtrl = TextEditingController(text: src.deviceId);
+    final devId2Ctrl = TextEditingController(text: src.deviceId2);
 
     final nameFocus = FocusNode();
     final urlFocus = FocusNode();
     final userFocus = FocusNode();
     final passFocus = FocusNode();
     final saveFocus = FocusNode();
+    final snFocus = FocusNode();
+    final devIdFocus = FocusNode();
+    final devId2Focus = FocusNode();
 
     await showFloxDialogWithFocusRestore<void>(
       context: context,
@@ -339,9 +346,37 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
                       controller: expCtrl,
                       focusNode: saveFocus,
                       prevFocusNode: passFocus,
-                      textInputAction: TextInputAction.done,
+                      nextFocusNode: isStalker ? snFocus : null,
+                      textInputAction:
+                          isStalker ? TextInputAction.next : TextInputAction.done,
                       labelText: 'Expiration Date (or N/A)',
                     ),
+                    if (isStalker) ...[
+                      const SizedBox(height: 10),
+                      FloxTvDialogTextField(
+                        controller: snCtrl,
+                        focusNode: snFocus,
+                        prevFocusNode: saveFocus,
+                        nextFocusNode: devIdFocus,
+                        labelText: 'Serial Number (SN)',
+                      ),
+                      const SizedBox(height: 10),
+                      FloxTvDialogTextField(
+                        controller: devIdCtrl,
+                        focusNode: devIdFocus,
+                        prevFocusNode: snFocus,
+                        nextFocusNode: devId2Focus,
+                        labelText: 'Device ID (optional)',
+                      ),
+                      const SizedBox(height: 10),
+                      FloxTvDialogTextField(
+                        controller: devId2Ctrl,
+                        focusNode: devId2Focus,
+                        prevFocusNode: devIdFocus,
+                        textInputAction: TextInputAction.done,
+                        labelText: 'Device ID 2 (optional)',
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -385,10 +420,27 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
                     final nextServerUrl = sanitized.serverUrl.isNotEmpty
                         ? sanitized.serverUrl
                         : urlCtrl.text.trim();
+                    final nextSn = isStalker
+                        ? snCtrl.text.trim()
+                        : src.serialNumber;
+                    final nextDevId = isStalker
+                        ? devIdCtrl.text.trim()
+                        : src.deviceId;
+                    final nextDevId2 = isStalker
+                        ? devId2Ctrl.text.trim()
+                        : src.deviceId2;
+                    final stalkerDeviceChanged = isStalker &&
+                        (nextSn != src.serialNumber.trim() ||
+                            nextDevId != src.deviceId.trim() ||
+                            nextDevId2 != src.deviceId2.trim());
+                    if (stalkerDeviceChanged) {
+                      StalkerPortalClient.clearHandshakeCache();
+                    }
                     final credsChanged =
                         nextServerUrl != src.serverOrUrl.trim() ||
                             sanitized.username != src.username.trim() ||
-                            sanitized.password != src.password.trim();
+                            sanitized.password != src.password.trim() ||
+                            stalkerDeviceChanged;
                     FloxSettingsStore.iptvSources[idx] = src.copyWith(
                       name: nameCtrl.text.trim().isEmpty
                           ? src.name
@@ -396,6 +448,9 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
                       serverOrUrl: nextServerUrl,
                       username: sanitized.username,
                       password: sanitized.password,
+                      serialNumber: nextSn,
+                      deviceId: nextDevId,
+                      deviceId2: nextDevId2,
                       expirationDate: expCtrl.text.trim().isEmpty
                           ? 'N/A'
                           : expCtrl.text.trim(),
@@ -445,11 +500,17 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
     userCtrl.dispose();
     passCtrl.dispose();
     expCtrl.dispose();
+    snCtrl.dispose();
+    devIdCtrl.dispose();
+    devId2Ctrl.dispose();
     nameFocus.dispose();
     urlFocus.dispose();
     userFocus.dispose();
     passFocus.dispose();
     saveFocus.dispose();
+    snFocus.dispose();
+    devIdFocus.dispose();
+    devId2Focus.dispose();
   }
 
   Future<void> _showAddUsernameOnServerDialog(IptvPlaylistSource src) async {
@@ -3254,6 +3315,10 @@ class _IptvDiagnosticsDialogState extends State<_IptvDiagnosticsDialog> {
         sourceName: src.name,
         rawUrl: src.serverOrUrl,
         macAddress: src.macAddress,
+        serialNumber: src.serialNumber,
+        deviceId: src.deviceId,
+        deviceId2: src.deviceId2,
+        signature: src.signature,
         customHeader: src.customHeader,
         cancelToken: _cancelToken,
         stageTimeout: const Duration(seconds: 7),

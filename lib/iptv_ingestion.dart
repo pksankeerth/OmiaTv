@@ -4634,6 +4634,10 @@ class FloxIptvIngestionService {
           final hs = await StalkerPortalClient.connectAndHandshake(
             rawUrl: src.serverOrUrl,
             macAddress: src.macAddress,
+            serialNumber: src.serialNumber,
+            deviceId: src.deviceId,
+            deviceId2: src.deviceId2,
+            signature: src.signature,
             customHeader: src.customHeader,
             timeoutPerEndpoint: const Duration(seconds: 10),
           );

@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.10.16',
+      title: 'Feat/Fix: Optional Stalker SN/Device ID Fields & Conflict Flagging',
+      changes: [
+        'Added optional serialNumber (SN), deviceId, deviceId2, and signature fields to IptvPlaylistSource (persisted locally and via Cloud Sync) and exposed Serial Number (SN), Device ID (optional), and Device ID 2 (optional) inputs in Settings -> Sources -> Edit Playlist for Stalker sources',
+        'Updated StalkerPortalClient handshake and get_profile to use user-supplied SN, Device ID, Device ID 2, and signature when provided, falling back to deterministic MAG250 generation otherwise',
+        'Flagged get_profile status=1 and conflict/mismatch/blocked/invalid messages as Step 3 failures with a red error icon in IPTV Connection Diagnostics',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.10.15',
       title: 'Fix: Surface Stalker get_profile Status & Align MAG250 Params',
       changes: [

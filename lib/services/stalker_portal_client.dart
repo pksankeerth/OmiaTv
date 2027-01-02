@@ -139,8 +139,16 @@ class StalkerPortalClient {
     return (cmd: trimmed, seriesNumber: '');
   }
 
-  static String _handshakeCacheKey(String rawUrl, String macAddress) =>
-      '${rawUrl.trim().toLowerCase()}::${normalizeMac(macAddress)}';
+  static String _handshakeCacheKey(
+    String rawUrl,
+    String macAddress, {
+    String serialNumber = '',
+    String deviceId = '',
+    String deviceId2 = '',
+    String signature = '',
+  }) =>
+      '${rawUrl.trim().toLowerCase()}::${normalizeMac(macAddress)}'
+      '::${serialNumber.trim()}::${deviceId.trim()}::${deviceId2.trim()}::${signature.trim()}';
 
   /// Clears all cached Stalker handshakes (e.g. after user WebView verification).
   static void clearHandshakeCache() {
@@ -152,11 +160,22 @@ class StalkerPortalClient {
   static Future<StalkerHandshakeResult> getOrRefreshHandshake({
     required String rawUrl,
     required String macAddress,
+    String serialNumber = '',
+    String deviceId = '',
+    String deviceId2 = '',
+    String signature = '',
     String customHeader = '',
     bool forceRefresh = false,
     Duration timeoutPerEndpoint = const Duration(seconds: 8),
   }) async {
-    final key = _handshakeCacheKey(rawUrl, macAddress);
+    final key = _handshakeCacheKey(
+      rawUrl,
+      macAddress,
+      serialNumber: serialNumber,
+      deviceId: deviceId,
+      deviceId2: deviceId2,
+      signature: signature,
+    );
     if (!forceRefresh) {
       final cached = _handshakeCache[key];
       if (cached != null &&
@@ -168,14 +187,24 @@ class StalkerPortalClient {
     final fresh = await connectAndHandshake(
       rawUrl: rawUrl,
       macAddress: macAddress,
+      serialNumber: serialNumber,
+      deviceId: deviceId,
+      deviceId2: deviceId2,
+      signature: signature,
       customHeader: customHeader,
       timeoutPerEndpoint: timeoutPerEndpoint,
     );
     if (fresh.ok) {
       _handshakeCache[key] = (result: fresh, fetchedAt: DateTime.now());
       if (fresh.resolvedEndpoint.isNotEmpty) {
-        _handshakeCache[_handshakeCacheKey(fresh.resolvedEndpoint, macAddress)] =
-            (result: fresh, fetchedAt: DateTime.now());
+        _handshakeCache[_handshakeCacheKey(
+          fresh.resolvedEndpoint,
+          macAddress,
+          serialNumber: serialNumber,
+          deviceId: deviceId,
+          deviceId2: deviceId2,
+          signature: signature,
+        )] = (result: fresh, fetchedAt: DateTime.now());
       }
     }
     return fresh;
@@ -260,21 +289,35 @@ class StalkerPortalClient {
   }
 
   /// Derives deterministic MAG250 `sn`, `device_id`, `device_id2`, and
-  /// `signature` values from [normalizedMac] so every `get_profile` call is
-  /// consistent.
+  /// `signature` values from [normalizedMac] unless explicit custom overrides
+  /// are provided.
   static ({String sn, String deviceId, String deviceId2, String signature})
-      deriveDeviceIds(String normalizedMac) {
+      deriveDeviceIds(
+    String normalizedMac, {
+    String serialNumber = '',
+    String deviceId = '',
+    String deviceId2 = '',
+    String signature = '',
+  }) {
     final mac = normalizeMac(normalizedMac);
     final macHash = _sha256UpperHex(mac);
-    final sn = macHash.substring(0, 13);
-    final deviceId = _sha256UpperHex('$mac:device_id');
-    final deviceId2 = _sha256UpperHex('$sn:$mac');
-    final signature = _sha256UpperHex('$sn$mac$deviceId$deviceId2');
+    final customSn = serialNumber.trim();
+    final customDevId = deviceId.trim();
+    final customDevId2 = deviceId2.trim();
+    final customSig = signature.trim();
+    final sn = customSn.isNotEmpty ? customSn : macHash.substring(0, 13);
+    final effDeviceId =
+        customDevId.isNotEmpty ? customDevId : _sha256UpperHex('$mac:device_id');
+    final effDeviceId2 =
+        customDevId2.isNotEmpty ? customDevId2 : _sha256UpperHex('$sn:$mac');
+    final effSignature = customSig.isNotEmpty
+        ? customSig
+        : _sha256UpperHex('$sn$mac$effDeviceId$effDeviceId2');
     return (
       sn: sn,
-      deviceId: deviceId,
-      deviceId2: deviceId2,
-      signature: signature,
+      deviceId: effDeviceId,
+      deviceId2: effDeviceId2,
+      signature: effSignature,
     );
   }
 
@@ -927,18 +970,25 @@ class StalkerPortalClient {
     if (js is Map) {
       final status = js['status'];
       final msg = (js['msg'] ?? '').toString().toLowerCase();
-      if (status == 0 || status == '0' || status == false) {
-        if (msg.isNotEmpty ||
-            msg.contains('mac') ||
-            msg.contains('auth') ||
-            msg.contains('block') ||
-            msg.contains('deny') ||
-            msg.contains('denied') ||
-            msg.contains('expire') ||
-            msg.contains('unauthorized') ||
-            msg.contains('not allowed')) {
-          return true;
-        }
+      if (msg.contains('conflict') ||
+          msg.contains('mismatch') ||
+          msg.contains('blocked') ||
+          msg.contains('invalid') ||
+          msg.contains('mac') ||
+          msg.contains('auth') ||
+          msg.contains('block') ||
+          msg.contains('deny') ||
+          msg.contains('denied') ||
+          msg.contains('expire') ||
+          msg.contains('unauthorized') ||
+          msg.contains('not allowed')) {
+        return true;
+      }
+      if (status == 1 || status == '1' || status == true) {
+        return true;
+      }
+      if ((status == 0 || status == '0' || status == false) && msg.isNotEmpty) {
+        return true;
       }
       if (js['blocked'] == 1 || js['blocked'] == '1' || js['blocked'] == true) {
         return true;
@@ -953,6 +1003,10 @@ class StalkerPortalClient {
   static Future<StalkerHandshakeResult> connectAndHandshake({
     required String rawUrl,
     required String macAddress,
+    String serialNumber = '',
+    String deviceId = '',
+    String deviceId2 = '',
+    String signature = '',
     String customHeader = '',
     Duration timeoutPerEndpoint = const Duration(seconds: 8),
   }) async {
@@ -993,13 +1047,17 @@ class StalkerPortalClient {
           referer: referer,
           cookies: cookieJar,
         );
-        final handshakeUri = buildActionUri(endpoint, const {
+        final handshakeParams = <String, String>{
           'type': 'stb',
           'action': 'handshake',
           'token': '',
           'prehash': '0',
           'JsHttpRequest': '1-xml',
-        });
+        };
+        if (serialNumber.trim().isNotEmpty) {
+          handshakeParams['sn'] = serialNumber.trim();
+        }
+        final handshakeUri = buildActionUri(endpoint, handshakeParams);
 
         http.Response res;
         try {
@@ -1062,7 +1120,13 @@ class StalkerPortalClient {
         );
 
         Map<String, dynamic>? profileData;
-        final deviceIds = deriveDeviceIds(normMac);
+        final deviceIds = deriveDeviceIds(
+          normMac,
+          serialNumber: serialNumber,
+          deviceId: deviceId,
+          deviceId2: deviceId2,
+          signature: signature,
+        );
         final profileUri = buildActionUri(endpoint, {
           'type': 'stb',
           'action': 'get_profile',
@@ -2269,6 +2333,10 @@ class StalkerPortalClient {
     required String sourceName,
     required String rawUrl,
     required String macAddress,
+    String serialNumber = '',
+    String deviceId = '',
+    String deviceId2 = '',
+    String signature = '',
     String customHeader = '',
     StalkerCancelToken? cancelToken,
     Duration stageTimeout = const Duration(seconds: 7),
@@ -2463,13 +2531,17 @@ class StalkerPortalClient {
           referer: referer,
           cookies: cookieJar,
         );
-        final hsUri = buildActionUri(endpoint, const {
+        final hsParams = <String, String>{
           'type': 'stb',
           'action': 'handshake',
           'token': '',
           'prehash': '0',
           'JsHttpRequest': '1-xml',
-        });
+        };
+        if (serialNumber.trim().isNotEmpty) {
+          hsParams['sn'] = serialNumber.trim();
+        }
+        final hsUri = buildActionUri(endpoint, hsParams);
 
         try {
           final res = await _getWithRedirects(
@@ -2571,7 +2643,13 @@ class StalkerPortalClient {
         referer: referer,
         cookies: cookieJar,
       );
-      final deviceIds = deriveDeviceIds(normMac);
+      final deviceIds = deriveDeviceIds(
+        normMac,
+        serialNumber: serialNumber,
+        deviceId: deviceId,
+        deviceId2: deviceId2,
+        signature: signature,
+      );
       final profileUri = buildActionUri(resolvedEndpoint, {
         'type': 'stb',
         'action': 'get_profile',

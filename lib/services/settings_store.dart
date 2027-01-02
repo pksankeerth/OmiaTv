@@ -33,6 +33,10 @@ class IptvPlaylistSource {
   final String username;
   final String password;
   final String macAddress;
+  final String serialNumber;
+  final String deviceId;
+  final String deviceId2;
+  final String signature;
   final String customHeader;
   final String epgUrl;
   bool isEnabled;
@@ -59,6 +63,10 @@ class IptvPlaylistSource {
     this.username = '',
     this.password = '',
     this.macAddress = '',
+    this.serialNumber = '',
+    this.deviceId = '',
+    this.deviceId2 = '',
+    this.signature = '',
     this.customHeader = '',
     this.epgUrl = '',
     this.isEnabled = true,
@@ -84,6 +92,10 @@ class IptvPlaylistSource {
     String? username,
     String? password,
     String? macAddress,
+    String? serialNumber,
+    String? deviceId,
+    String? deviceId2,
+    String? signature,
     String? customHeader,
     String? epgUrl,
     bool? isEnabled,
@@ -102,6 +114,10 @@ class IptvPlaylistSource {
       username: username ?? this.username,
       password: password ?? this.password,
       macAddress: macAddress ?? this.macAddress,
+      serialNumber: serialNumber ?? this.serialNumber,
+      deviceId: deviceId ?? this.deviceId,
+      deviceId2: deviceId2 ?? this.deviceId2,
+      signature: signature ?? this.signature,
       customHeader: customHeader ?? this.customHeader,
       epgUrl: epgUrl ?? this.epgUrl,
       isEnabled: isEnabled ?? this.isEnabled,
@@ -183,6 +199,10 @@ class IptvPlaylistSource {
         'username': username,
         'password': password,
         'macAddress': macAddress,
+        'serialNumber': serialNumber,
+        'deviceId': deviceId,
+        'deviceId2': deviceId2,
+        'signature': signature,
         'customHeader': customHeader,
         'epgUrl': epgUrl,
         'isEnabled': isEnabled,
@@ -227,6 +247,10 @@ class IptvPlaylistSource {
       username: (m['username'] ?? '').toString(),
       password: (m['password'] ?? '').toString(),
       macAddress: (m['macAddress'] ?? '').toString(),
+      serialNumber: (m['serialNumber'] ?? '').toString(),
+      deviceId: (m['deviceId'] ?? '').toString(),
+      deviceId2: (m['deviceId2'] ?? '').toString(),
+      signature: (m['signature'] ?? '').toString(),
       customHeader: (m['customHeader'] ?? '').toString(),
       epgUrl: (m['epgUrl'] ?? '').toString(),
       isEnabled: m['isEnabled'] != false,

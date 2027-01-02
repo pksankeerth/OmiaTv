@@ -2292,6 +2292,10 @@ class FloxIptvDatabase {
         final hs = await StalkerPortalClient.getOrRefreshHandshake(
           rawUrl: src.serverOrUrl,
           macAddress: src.macAddress,
+          serialNumber: src.serialNumber,
+          deviceId: src.deviceId,
+          deviceId2: src.deviceId2,
+          signature: src.signature,
           customHeader: src.customHeader,
         );
         if (!hs.ok) {
@@ -2616,6 +2620,10 @@ class FloxIptvDatabase {
         final hs = await StalkerPortalClient.getOrRefreshHandshake(
           rawUrl: src.serverOrUrl,
           macAddress: src.macAddress,
+          serialNumber: src.serialNumber,
+          deviceId: src.deviceId,
+          deviceId2: src.deviceId2,
+          signature: src.signature,
           customHeader: src.customHeader,
         );
         if (!hs.ok) {
@@ -3389,6 +3397,10 @@ class FloxIptvDatabase {
             final hs = await StalkerPortalClient.connectAndHandshake(
               rawUrl: src.serverOrUrl,
               macAddress: src.macAddress,
+              serialNumber: src.serialNumber,
+              deviceId: src.deviceId,
+              deviceId2: src.deviceId2,
+              signature: src.signature,
               customHeader: src.customHeader,
               timeoutPerEndpoint: timeout,
             );
@@ -4212,6 +4224,10 @@ class FloxIptvDatabase {
           final hs = await StalkerPortalClient.connectAndHandshake(
             rawUrl: src.serverOrUrl,
             macAddress: src.macAddress,
+            serialNumber: src.serialNumber,
+            deviceId: src.deviceId,
+            deviceId2: src.deviceId2,
+            signature: src.signature,
             customHeader: src.customHeader,
           );
           final lockKey = src.id.isNotEmpty ? src.id : src.name;
@@ -4504,6 +4520,10 @@ class FloxIptvDatabase {
             hs = await StalkerPortalClient.connectAndHandshake(
               rawUrl: src.serverOrUrl,
               macAddress: src.macAddress,
+              serialNumber: src.serialNumber,
+              deviceId: src.deviceId,
+              deviceId2: src.deviceId2,
+              signature: src.signature,
               customHeader: src.customHeader,
             );
             stalkerHandshakes[lockKey] = hs;
