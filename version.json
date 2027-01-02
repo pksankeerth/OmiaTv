@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.24",
-  "build_number": "273",
-  "buildNumber": 273,
+  "version": "1.9.25",
+  "build_number": "274",
+  "buildNumber": 274,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.24+273/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.25+274/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.24+273: Respect active PIN/parental unlock state (isAdultUnlocked) for adult queries in OM AI."
+  "notes": "v1.9.25+274: Dedicated Viewing Restrictions / Account PIN (salted/hashed + synced) for mature titles, IPTV Unlock parental controls toggle, and in-place OM AI PIN prompt."
 }

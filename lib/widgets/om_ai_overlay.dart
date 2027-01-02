@@ -10,6 +10,7 @@ import '../services/om_ai_agent_service.dart';
 import '../services/om_ai_global_controller.dart';
 import '../services/om_ai_profile_memory.dart';
 import '../services/om_ai_voice_service.dart';
+import '../services/parental_control_service.dart';
 import '../settings_screen.dart';
 import '../tv_focus.dart';
 import 'om_ai_orb_button.dart';
@@ -336,6 +337,38 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
 
     final tool = response.toolCall;
     if (tool != null && !response.missingApiKey && !response.isError) {
+      if (tool.name == 'unlock_parental_pin') {
+        final unlocked = await ParentalControlService.instance
+            .promptUnlockViewingRestrictions(
+          context,
+          reason:
+              'Enter 4-digit Viewing Restrictions PIN to search mature content',
+        );
+        if (!mounted) return;
+        if (!unlocked) {
+          setState(() {
+            _agentResponse = const OmAiAgentResponse(
+              replyText: 'Viewing Restrictions remain locked.',
+              spokenText: 'Viewing Restrictions remain locked.',
+            );
+          });
+          return;
+        }
+        final searchTool = OmAiToolCall(
+          name: 'search_all_sources',
+          args: {
+            'query': (tool.args['query'] ?? query).toString(),
+            'category': (tool.args['category'] ?? 'all').toString(),
+          },
+        );
+        _close();
+        if (widget.onToolCall != null) {
+          widget.onToolCall!(searchTool);
+          return;
+        }
+        await OmAiGlobalController.instance.executeToolCall(searchTool);
+        return;
+      }
       if (tool.name == 'help_with_setting' ||
           (tool.name == 'manage_provider' &&
               (tool.args['action'] ?? '').toString() == 'list')) {

@@ -4629,11 +4629,80 @@ class _FloxSettingsScreenState extends State<FloxSettingsScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
+                ValueListenableBuilder<int>(
+                  valueListenable:
+                      ParentalControlService.instance.viewingPinRevision,
+                  builder: (_, _, _) {
+                    final hasViewingPin = ParentalControlService
+                        .instance.hasViewingRestrictionsPin;
+                    return _ProfileActionTile(
+                      icon: hasViewingPin
+                          ? Icons.verified_user_rounded
+                          : Icons.shield_moon_outlined,
+                      title: 'Viewing Restrictions / Account PIN',
+                      subtitle: hasViewingPin
+                          ? 'Active • Separate 4-digit PIN for 18+ titles, IPTV & OM AI'
+                          : 'Off • Tap to set a dedicated 4-digit Viewing Restrictions PIN',
+                      onTap: () async {
+                        final svc = ParentalControlService.instance;
+                        await svc.loadViewingRestrictionsPin();
+                        if (!mounted) return;
+                        if (svc.hasViewingRestrictionsPin) {
+                          final verified =
+                              await ParentalControlService.showParentalPinModal(
+                            context,
+                            title: 'Verify Viewing Restrictions PIN',
+                            subtitle:
+                                'Enter current 4-digit Viewing Restrictions PIN',
+                            customVerifier: svc.verifyViewingRestrictionsPin,
+                          );
+                          if (verified == null || !mounted) return;
+                          final action = await showFloxTvPickerModal<String>(
+                            context: context,
+                            title: 'Viewing Restrictions PIN',
+                            currentValue: 'change',
+                            options: const [
+                              FloxTvOption(
+                                value: 'change',
+                                label: 'Change 4-Digit PIN',
+                              ),
+                              FloxTvOption(
+                                value: 'remove',
+                                label: 'Remove Viewing Restrictions PIN',
+                                labelColor: Color(0xFFF87171),
+                              ),
+                            ],
+                          );
+                          if (action == null || !mounted) return;
+                          if (action == 'remove') {
+                            await svc.clearViewingRestrictionsPin();
+                            if (mounted) setState(() {});
+                            return;
+                          }
+                        }
+                        if (!mounted) return;
+                        final newPin =
+                            await ParentalControlService.showParentalPinModal(
+                          context,
+                          title: svc.hasViewingRestrictionsPin
+                              ? 'New Viewing Restrictions PIN'
+                              : 'Set Viewing Restrictions PIN',
+                          subtitle:
+                              'Choose a 4-digit PIN for mature/18+ content authorization',
+                        );
+                        if (newPin == null || newPin.length != 4) return;
+                        await svc.setViewingRestrictionsPin(newPin);
+                        if (mounted) setState(() {});
+                      },
+                    );
+                  },
+                ),
+                const SizedBox(height: 10),
                 _ProfileActionTile(
                   icon: (FloxProfileStorage.activeProfileNotifier.value?.hasPin ?? false)
                       ? Icons.lock_rounded
                       : Icons.lock_open_rounded,
-                  title: 'Parental Lock (4-Digit PIN)',
+                  title: 'Profile Lock (4-Digit PIN)',
                   subtitle: (FloxProfileStorage.activeProfileNotifier.value?.hasPin ?? false)
                       ? 'PIN active • Tap to change or remove 4-digit PIN'
                       : 'Off • Tap to set a 4-digit PIN for restricted titles',

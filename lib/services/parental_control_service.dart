@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../profile_storage.dart';
 import '../tv_focus.dart';
 
@@ -6,21 +8,113 @@ import '../tv_focus.dart';
 ///
 /// Enforces strict app-wide parental guidance whenever `isAdultUnlocked == false`
 /// or whenever the active profile defines `maxRating` or `blockedGenres`:
-/// - Profiles without a PIN always enter with `isAdultUnlocked = false`.
-/// - Profiles with a PIN only unlock `isAdultUnlocked = true` after PIN entry.
-/// - Switching profiles immediately resets `isAdultUnlocked` to match the
-///   newly selected profile's authentication state.
+/// - Profiles without a PIN always enter with `isAdultUnlocked = false` when a
+///   Viewing Restrictions PIN is configured.
+/// - Switching profiles immediately resets the session-scoped unlock state.
 class ParentalControlService {
   ParentalControlService._() {
     FloxProfileStorage.activeProfileNotifier.addListener(_onProfileChanged);
     _syncFromProfile(FloxProfileStorage.activeProfileNotifier.value);
+    unawaited(loadViewingRestrictionsPin());
   }
 
   static final ParentalControlService instance = ParentalControlService._();
 
+  static const String _viewingPinSaltKey = 'omiatv_viewing_pin_salt_v1';
+  static const String _viewingPinHashKey = 'omiatv_viewing_pin_hash_v1';
+
   final ValueNotifier<bool> isAdultUnlockedNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<int> viewingPinRevision = ValueNotifier<int>(0);
+
+  String _viewingPinSalt = '';
+  String _viewingPinHash = '';
+  bool _viewingPinLoaded = false;
+  bool _sessionViewingUnlocked = false;
 
   bool get isAdultUnlocked => isAdultUnlockedNotifier.value;
+  bool get hasViewingRestrictionsPin =>
+      _viewingPinSalt.isNotEmpty && _viewingPinHash.isNotEmpty;
+  String get viewingPinSalt => _viewingPinSalt;
+  String get viewingPinHash => _viewingPinHash;
+
+  Future<void> loadViewingRestrictionsPin() async {
+    if (_viewingPinLoaded) return;
+    _viewingPinLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _viewingPinSalt = (prefs.getString(_viewingPinSaltKey) ?? '').trim();
+      _viewingPinHash = (prefs.getString(_viewingPinHashKey) ?? '').trim();
+      _syncFromProfile(_activeProfile);
+      viewingPinRevision.value++;
+    } catch (_) {}
+  }
+
+  Future<void> setViewingRestrictionsPin(String newPin) async {
+    final clean = newPin.trim();
+    if (clean.length != 4) return;
+    final salt = FloxProfileStorage.generatePinSalt(
+      'viewing_restrictions_${DateTime.now().millisecondsSinceEpoch}',
+    );
+    final hash = FloxProfileStorage.computeSaltedPinHash(clean, salt);
+    _viewingPinSalt = salt;
+    _viewingPinHash = hash;
+    _viewingPinLoaded = true;
+    _sessionViewingUnlocked = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_viewingPinSaltKey, salt);
+      await prefs.setString(_viewingPinHashKey, hash);
+    } catch (_) {}
+    _syncFromProfile(_activeProfile);
+    viewingPinRevision.value++;
+  }
+
+  Future<void> clearViewingRestrictionsPin() async {
+    _viewingPinSalt = '';
+    _viewingPinHash = '';
+    _viewingPinLoaded = true;
+    _sessionViewingUnlocked = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_viewingPinSaltKey);
+      await prefs.remove(_viewingPinHashKey);
+    } catch (_) {}
+    _syncFromProfile(_activeProfile);
+    viewingPinRevision.value++;
+  }
+
+  Future<void> applySyncedViewingPin({
+    required String salt,
+    required String hash,
+  }) async {
+    final s = salt.trim();
+    final h = hash.trim();
+    if (s.isEmpty || h.isEmpty) return;
+    _viewingPinSalt = s;
+    _viewingPinHash = h;
+    _viewingPinLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_viewingPinSaltKey, s);
+      await prefs.setString(_viewingPinHashKey, h);
+    } catch (_) {}
+    _syncFromProfile(_activeProfile);
+    viewingPinRevision.value++;
+  }
+
+  bool verifyViewingRestrictionsPin(String enteredPin) {
+    final clean = enteredPin.trim();
+    if (clean.isEmpty) return false;
+    if (hasViewingRestrictionsPin) {
+      return FloxProfileStorage.computeSaltedPinHash(clean, _viewingPinSalt) ==
+          _viewingPinHash;
+    }
+    final profile = _activeProfile;
+    if (profile != null && profile.hasPin) {
+      return FloxProfileStorage.verifyProfilePin(profile, clean);
+    }
+    return false;
+  }
 
   FloxProfile? get _activeProfile =>
       FloxProfileStorage.activeProfileNotifier.value;
@@ -193,6 +287,7 @@ class ParentalControlService {
   );
 
   void _onProfileChanged() {
+    _sessionViewingUnlocked = false;
     _syncFromProfile(FloxProfileStorage.activeProfileNotifier.value);
   }
 
@@ -203,20 +298,26 @@ class ParentalControlService {
     }
   }
 
-  static bool _computeUnlocked(FloxProfile? profile) {
+  bool _computeUnlocked(FloxProfile? profile) {
     if (profile == null) return false;
     if (profile.role == ProfileRole.kid) return false;
+    if (hasViewingRestrictionsPin) {
+      return _sessionViewingUnlocked;
+    }
     if (!profile.hasPin) return true;
-    return profile.isAdultUnlocked;
+    return _sessionViewingUnlocked || profile.isAdultUnlocked;
   }
 
   void syncFromProfile(FloxProfile? profile) => _syncFromProfile(profile);
 
   void setAdultUnlocked(bool unlocked) {
+    _sessionViewingUnlocked = unlocked;
     final profile = FloxProfileStorage.activeProfileNotifier.value;
     final effective = profile == null || profile.role == ProfileRole.kid
         ? false
-        : (!profile.hasPin ? true : unlocked);
+        : (hasViewingRestrictionsPin
+            ? unlocked
+            : (!profile.hasPin ? true : unlocked));
     if (isAdultUnlockedNotifier.value != effective) {
       isAdultUnlockedNotifier.value = effective;
     }
@@ -428,6 +529,53 @@ class ParentalControlService {
     return false;
   }
 
+  /// Prompts for the Viewing Restrictions PIN (or falls back to Profile PIN /
+  /// in-place PIN setup if none is configured yet) and unlocks the session.
+  Future<bool> promptUnlockViewingRestrictions(
+    BuildContext context, {
+    String reason = 'Enter 4-digit Viewing Restrictions PIN to unlock mature content',
+  }) async {
+    await loadViewingRestrictionsPin();
+    if (!context.mounted) return false;
+    if (isKidProfile) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Blocked by Kid profile maturity limit.'),
+        ),
+      );
+      return false;
+    }
+    if (isAdultUnlocked) return true;
+
+    final profile = _activeProfile;
+    if (!hasViewingRestrictionsPin && (profile == null || !profile.hasPin)) {
+      final createdPin = await showParentalPinModal(
+        context,
+        title: 'Set Viewing Restrictions PIN',
+        subtitle:
+            'Create a 4-digit Viewing Restrictions PIN to authorize mature content',
+      );
+      if (createdPin == null || createdPin.length != 4) return false;
+      await setViewingRestrictionsPin(createdPin);
+      setAdultUnlocked(true);
+      return true;
+    }
+
+    final entered = await showParentalPinModal(
+      context,
+      title: hasViewingRestrictionsPin
+          ? 'Viewing Restrictions PIN'
+          : 'Parental Control PIN',
+      subtitle: reason,
+      customVerifier: verifyViewingRestrictionsPin,
+    );
+    if (entered != null) {
+      setAdultUnlocked(true);
+      return true;
+    }
+    return false;
+  }
+
   /// Checks parental access for a title/category and prompts the D-pad 4-digit
   /// PIN modal if locked. Returns `true` if allowed to proceed.
   Future<bool> ensureParentalAccess(
@@ -447,40 +595,10 @@ class ParentalControlService {
     )) {
       return true;
     }
-    final profile = _activeProfile;
-    if (isKidProfile) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Blocked by Kid profile maturity limit.'),
-          ),
-        );
-      }
-      return false;
-    }
-    if (profile == null || !profile.hasPin) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Blocked by Parental Controls. Set a 4-digit PIN in Settings > Profiles.',
-            ),
-          ),
-        );
-      }
-      return false;
-    }
-    final entered = await showParentalPinModal(
+    return promptUnlockViewingRestrictions(
       context,
-      title: 'Parental Control PIN',
-      subtitle: 'Enter 4-digit PIN to access restricted content',
-      verifyAgainstProfile: profile,
+      reason: 'Enter 4-digit PIN to access restricted content',
     );
-    if (entered != null) {
-      setAdultUnlocked(true);
-      return true;
-    }
-    return false;
   }
 
   /// D-pad-friendly 4-digit numeric keypad modal (top-first `#00D4FF` focus).
@@ -489,6 +607,7 @@ class ParentalControlService {
     String title = 'Parental Control PIN',
     String? subtitle,
     FloxProfile? verifyAgainstProfile,
+    bool Function(String pin)? customVerifier,
   }) {
     return showFloxDialogWithFocusRestore<String>(
       context: context,
@@ -496,6 +615,7 @@ class ParentalControlService {
         title: title,
         subtitle: subtitle,
         verifyAgainstProfile: verifyAgainstProfile,
+        customVerifier: customVerifier,
       ),
     );
   }
@@ -505,11 +625,13 @@ class _ParentalPinKeypadDialog extends StatefulWidget {
   final String title;
   final String? subtitle;
   final FloxProfile? verifyAgainstProfile;
+  final bool Function(String pin)? customVerifier;
 
   const _ParentalPinKeypadDialog({
     required this.title,
     this.subtitle,
     this.verifyAgainstProfile,
+    this.customVerifier,
   });
 
   @override
@@ -544,8 +666,12 @@ class _ParentalPinKeypadDialogState extends State<_ParentalPinKeypadDialog> {
     });
     if (_pin.length == 4) {
       final profile = widget.verifyAgainstProfile;
-      if (profile == null ||
-          FloxProfileStorage.verifyProfilePin(profile, _pin)) {
+      final verifier = widget.customVerifier;
+      final ok = verifier != null
+          ? verifier(_pin)
+          : (profile == null ||
+              FloxProfileStorage.verifyProfilePin(profile, _pin));
+      if (ok) {
         Navigator.of(context).pop(_pin);
       } else {
         setState(() {

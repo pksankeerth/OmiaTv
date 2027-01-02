@@ -503,6 +503,14 @@ class FloxFirebaseVaultService extends ChangeNotifier {
           FloxExtendedSettingsStore.iptvParentalUnlocked =
               pc['iptvParentalUnlocked'] == true;
         }
+        final vSalt = (pc['viewingPinSalt'] ?? '').toString().trim();
+        final vHash = (pc['viewingPinHash'] ?? '').toString().trim();
+        if (vSalt.isNotEmpty && vHash.isNotEmpty) {
+          await ParentalControlService.instance.applySyncedViewingPin(
+            salt: vSalt,
+            hash: vHash,
+          );
+        }
       }
 
       if (appData['extendedSettings'] is Map) {
@@ -652,6 +660,10 @@ class FloxFirebaseVaultService extends ChangeNotifier {
               FloxExtendedSettingsStore.iptvParentalUnlocked,
           'activeProfileHasPin': activeProfile?.hasPin ?? false,
           'activeProfileIsKids': activeProfile?.role == ProfileRole.kid,
+          if (ParentalControlService.instance.hasViewingRestrictionsPin) ...{
+            'viewingPinSalt': ParentalControlService.instance.viewingPinSalt,
+            'viewingPinHash': ParentalControlService.instance.viewingPinHash,
+          },
         },
         'defaultPlayerModeIndex': FloxSettingsStore.defaultPlayer.index,
         'hardwareDecoding': FloxSettingsStore.hardwareDecoding,

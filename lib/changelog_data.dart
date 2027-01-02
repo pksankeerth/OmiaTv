@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.25',
+      title: 'Dedicated Viewing Restrictions / Account PIN for Mature Titles & OM AI',
+      changes: [
+        'Added a separate 4-digit Viewing Restrictions / Account PIN (salted & hashed in local storage and Firebase Cloud Sync) independent of Profile PINs',
+        'Wired Settings -> Sources -> Unlock parental controls toggle and Settings -> Parental -> Viewing Restrictions PIN management to require and verify the Viewing Restrictions PIN',
+        'Added in-place Viewing Restrictions PIN prompt inside OM AI and playback/browsing guards when locked, with session-scoped unlock that re-locks on profile switch or toggle off',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.24',
       title: 'Fix: OM AI Respects Active PIN / Parental Unlock State',
       changes: [

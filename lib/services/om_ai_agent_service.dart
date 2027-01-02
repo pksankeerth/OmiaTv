@@ -211,14 +211,14 @@ class OmAiAgentService {
         r'\b(adult|xxx|18|nsfw|erotic|mature)\b',
       ).hasMatch(normalized);
       if (isAdultQuery) {
+        final cat = (normalized.contains('live') ||
+                normalized.contains('channel') ||
+                normalized.contains('tv'))
+            ? 'live_tv'
+            : ((normalized.contains('vod') || normalized.contains('movie'))
+                ? 'iptv_vod'
+                : 'all');
         if (ParentalControlService.instance.isAdultUnlocked) {
-          final cat = (normalized.contains('live') ||
-                  normalized.contains('channel') ||
-                  normalized.contains('tv'))
-              ? 'live_tv'
-              : ((normalized.contains('vod') || normalized.contains('movie'))
-                  ? 'iptv_vod'
-                  : 'all');
           return OmAiAgentResponse(
             replyText: 'Searching unlocked sources for $cleanPrompt.',
             spokenText: 'Searching unlocked sources for $cleanPrompt.',
@@ -229,13 +229,13 @@ class OmAiAgentService {
           );
         }
         const lockedMsg =
-            'Adult content filtering is managed in your sources and privacy settings.';
-        return const OmAiAgentResponse(
+            'Viewing Restrictions are locked. Enter your 4-digit PIN to search mature content.';
+        return OmAiAgentResponse(
           replyText: lockedMsg,
           spokenText: lockedMsg,
           toolCall: OmAiToolCall(
-            name: 'help_with_setting',
-            args: {'pane': 'profiles', 'question': lockedMsg},
+            name: 'unlock_parental_pin',
+            args: {'query': cleanPrompt, 'category': cat},
           ),
         );
       }

@@ -7,6 +7,7 @@ import 'flox_typography.dart';
 import 'iptv_ingestion.dart';
 import 'iptv_service.dart';
 import 'profile_storage.dart';
+import 'services/parental_control_service.dart';
 import 'settings_screen.dart';
 import 'settings_theme_store.dart';
 import 'tv_focus.dart';
@@ -2599,7 +2600,20 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
           subtitle: 'Allow viewing & toggling restricted groups in this session',
           value: FloxExtendedSettingsStore.iptvParentalUnlocked,
           onChanged: (v) async {
-            FloxExtendedSettingsStore.iptvParentalUnlocked = v;
+            if (v) {
+              final ok = await ParentalControlService.instance
+                  .promptUnlockViewingRestrictions(
+                context,
+                reason:
+                    'Enter 4-digit Viewing Restrictions PIN to unlock parental controls',
+              );
+              if (!ok || !mounted) return;
+              FloxExtendedSettingsStore.iptvParentalUnlocked = true;
+              ParentalControlService.instance.setAdultUnlocked(true);
+            } else {
+              FloxExtendedSettingsStore.iptvParentalUnlocked = false;
+              ParentalControlService.instance.setAdultUnlocked(false);
+            }
             await _saveSettings();
           },
         ),
