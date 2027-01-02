@@ -828,6 +828,89 @@ class _OmAiOverlayPanelState extends State<_OmAiOverlayPanel> {
                   ),
                 ],
               ),
+              ValueListenableBuilder<AppUpdateInfo?>(
+                valueListenable:
+                    FloxVersionService.instance.availableUpdateNotifier,
+                builder: (_, updateInfo, _) {
+                  return ValueListenableBuilder<String>(
+                    valueListenable:
+                        FloxVersionService.instance.skippedUpdateVersionNotifier,
+                    builder: (_, skippedVersion, _) {
+                      if (updateInfo == null ||
+                          updateInfo.displayVersion.trim() ==
+                              skippedVersion.trim()) {
+                        return const SizedBox.shrink();
+                      }
+                      final ver = updateInfo.displayVersion;
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF00D4FF)
+                                .withValues(alpha: 0.10),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: const Color(0xFF00D4FF)
+                                  .withValues(alpha: 0.36),
+                            ),
+                          ),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            alignment: WrapAlignment.center,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              const Icon(
+                                Icons.system_update_rounded,
+                                size: 16,
+                                color: Color(0xFF38E8FF),
+                              ),
+                              Text(
+                                'Update available: v$ver',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              _OmAiActionPill(
+                                icon: Icons.download_rounded,
+                                label: 'Update',
+                                accent: const Color(0xFF14F1D9),
+                                onTap: () {
+                                  _close();
+                                  unawaited(
+                                    OmAiGlobalController.instance
+                                        .executeToolCall(
+                                      const OmAiToolCall(
+                                        name: 'check_for_updates',
+                                        args: {},
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                              _OmAiActionPill(
+                                icon: Icons.notifications_off_outlined,
+                                label: 'Skip',
+                                accent: Colors.white70,
+                                onTap: () => unawaited(
+                                  FloxVersionService.instance
+                                      .skipUpdateVersion(ver),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
             ],
           ),
         ),

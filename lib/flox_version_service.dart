@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'changelog_data.dart';
 import 'flox_logo.dart';
@@ -85,8 +86,8 @@ class FloxVersionService {
   FloxVersionService._();
   static final FloxVersionService instance = FloxVersionService._();
 
-  static const String appVersion = '1.10.2';
-  static const String appBuildNumber = '277';
+  static const String appVersion = '1.10.3';
+  static const String appBuildNumber = '278';
   static const String gitSha =
       String.fromEnvironment('GIT_SHA', defaultValue: 'dev');
 
@@ -142,10 +143,19 @@ class FloxVersionService {
   static bool _startupPromptChecked = false;
   static const Duration _periodicCheckInterval = Duration(minutes: 20);
   static const Duration _resumeThrottleInterval = Duration(minutes: 2);
+  static const Duration _updateModalCooldown = Duration(hours: 24);
+  static const String _kSkippedUpdateVersionKey =
+      'omiatv_skipped_update_version';
+  static const String _kSnoozedUpdateUntilKey =
+      'omiatv_update_modal_snooze_until_ms';
 
   final ValueNotifier<AppUpdateInfo?> availableUpdateNotifier =
       ValueNotifier<AppUpdateInfo?>(null);
+  final ValueNotifier<String> skippedUpdateVersionNotifier =
+      ValueNotifier<String>('');
   final Set<String> _notifiedToastVersions = <String>{};
+  int _snoozedUntilMs = 0;
+  bool _updatePrefsLoaded = false;
   Timer? _periodicUpdateTimer;
   _VersionLifecycleObserver? _lifecycleObserver;
   DateTime? _lastBackgroundCheckAt;
@@ -185,6 +195,50 @@ class FloxVersionService {
       WidgetsBinding.instance.removeObserver(_lifecycleObserver!);
       _lifecycleObserver = null;
     }
+  }
+
+  Future<void> _ensureUpdatePrefsLoaded() async {
+    if (_updatePrefsLoaded) return;
+    _updatePrefsLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      skippedUpdateVersionNotifier.value =
+          prefs.getString(_kSkippedUpdateVersionKey) ?? '';
+      _snoozedUntilMs = prefs.getInt(_kSnoozedUpdateUntilKey) ?? 0;
+    } catch (_) {}
+  }
+
+  bool isVersionSkipped(String displayVersion) {
+    final target = displayVersion.trim();
+    if (target.isEmpty) return false;
+    return skippedUpdateVersionNotifier.value.trim() == target;
+  }
+
+  bool isUpdateModalSnoozed() {
+    if (_snoozedUntilMs <= 0) return false;
+    return DateTime.now().millisecondsSinceEpoch < _snoozedUntilMs;
+  }
+
+  Future<void> skipUpdateVersion(String displayVersion) async {
+    final target = displayVersion.trim();
+    if (target.isEmpty) return;
+    skippedUpdateVersionNotifier.value = target;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kSkippedUpdateVersionKey, target);
+    } catch (_) {}
+  }
+
+  Future<void> snoozeUpdatePrompt({
+    Duration duration = _updateModalCooldown,
+  }) async {
+    final untilMs =
+        DateTime.now().add(duration).millisecondsSinceEpoch;
+    _snoozedUntilMs = untilMs;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_kSnoozedUpdateUntilKey, untilMs);
+    } catch (_) {}
   }
 
   bool shouldShowUpdateToast(AppUpdateInfo info) {
@@ -229,6 +283,7 @@ class FloxVersionService {
     if (_inFlightBackgroundCheck != null) return _inFlightBackgroundCheck!;
     final future = () async {
       try {
+        await _ensureUpdatePrefsLoaded();
         final release = await checkForOtaUpdate(manual: manual);
         _lastBackgroundCheckAt = DateTime.now();
         return _syncAvailableUpdate(release, manual: manual);
@@ -695,8 +750,13 @@ class FloxVersionService {
     }
     _startupPromptChecked = true;
 
+    await _ensureUpdatePrefsLoaded();
     final release = await checkForOtaUpdate();
     if (release == null || !release.hasNewer || !context.mounted) {
+      return;
+    }
+    _syncAvailableUpdate(release);
+    if (isVersionSkipped(release.displayVersion) || isUpdateModalSnoozed()) {
       return;
     }
     await showUpdateModal(context, release: release);
@@ -875,6 +935,23 @@ class FloxVersionService {
                             mainAxisAlignment: MainAxisAlignment.end,
                             children: [
                               FloxSlantedPill(
+                                label: 'Skip',
+                                fontSize: 13,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 11,
+                                ),
+                                inactiveColor: kFloxGlassSurfaceSubtle,
+                                onTap: isInstalling
+                                    ? null
+                                    : () {
+                                        unawaited(
+                                            skipUpdateVersion(targetTag));
+                                        Navigator.of(dialogCtx).pop();
+                                      },
+                              ),
+                              const SizedBox(width: 10),
+                              FloxSlantedPill(
                                 label: 'Later',
                                 fontSize: 13,
                                 padding: const EdgeInsets.symmetric(
@@ -884,7 +961,10 @@ class FloxVersionService {
                                 inactiveColor: kFloxGlassSurfaceSubtle,
                                 onTap: isInstalling
                                     ? null
-                                    : () => Navigator.of(dialogCtx).pop(),
+                                    : () {
+                                        unawaited(snoozeUpdatePrompt());
+                                        Navigator.of(dialogCtx).pop();
+                                      },
                               ),
                               const SizedBox(width: 12),
                               FloxSlantedPill(

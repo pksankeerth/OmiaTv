@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'addons_screen.dart';
+import 'flox_qr_import.dart';
 import 'flox_typography.dart';
+import 'iptv_ingestion.dart';
 import 'playback_provider_service.dart';
 import 'profile_storage.dart';
 import 'services/parental_control_service.dart';
@@ -11,6 +14,7 @@ import 'settings_screen.dart';
 import 'settings_theme_store.dart';
 import 'tv_focus.dart';
 import 'widgets/flox_filter_box_dialog.dart';
+import 'widgets/flox_search_bar.dart';
 import 'widgets/flox_slanted_ui.dart';
 import 'widgets/tv_click_to_edit_field.dart';
 
@@ -80,13 +84,17 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
   _AddonSourceTab _sourceTab = _AddonSourceTab.communityAvailable;
   _AddonTypeTab _typeTab = _AddonTypeTab.all;
 
-  final String _searchQuery = '';
+  String _searchQuery = '';
+  final TextEditingController _searchCtrl = TextEditingController();
 
   bool _isFetchingCommunity = false;
   bool _isLoadingMoreCommunity = false;
   bool _isBatchInstalling = false;
   int _batchCompleted = 0;
   int _batchTotal = 0;
+  bool _isUpdatingAll = false;
+  int _updateCompleted = 0;
+  int _updateTotal = 0;
   final Set<String> _installingIds = <String>{};
   final Set<FloxAddonManageCategory> _hydratedCategories =
       <FloxAddonManageCategory>{};
@@ -105,8 +113,11 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
   final FocusNode _manageFocusNode = FocusNode(debugLabel: 'addons_manage_pill');
   final FocusNode _sourceFocusNode = FocusNode(debugLabel: 'addons_source_pill');
   final FocusNode _typeFocusNode = FocusNode(debugLabel: 'addons_type_pill');
+  final FocusNode _searchFocusNode = FocusNode(debugLabel: 'addons_search_field');
   final FocusNode _installAllFocusNode =
       FocusNode(debugLabel: 'addons_install_all_btn');
+  final FocusNode _updateAllFocusNode =
+      FocusNode(debugLabel: 'addons_update_all_btn');
   final FocusNode _addAddonFocusNode =
       FocusNode(debugLabel: 'addons_add_custom_btn');
   final FocusNode _overflowFocusNode =
@@ -148,7 +159,10 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
     _manageFocusNode.dispose();
     _sourceFocusNode.dispose();
     _typeFocusNode.dispose();
+    _searchFocusNode.dispose();
+    _searchCtrl.dispose();
     _installAllFocusNode.dispose();
+    _updateAllFocusNode.dispose();
     _addAddonFocusNode.dispose();
     _overflowFocusNode.dispose();
     _metadataFocusNode.dispose();
@@ -533,16 +547,25 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
       _manageCategory == FloxAddonManageCategory.stremioAddons &&
       _sourceTab == _AddonSourceTab.communityAvailable;
 
+  bool _matchesSearch(FloxExtensionItem item, String q) {
+    if (q.isEmpty) return true;
+    final hay =
+        '${item.name} ${item.description} ${item.categoryLabel} ${item.badges.join(' ')} ${item.types.join(' ')}'
+            .toLowerCase();
+    return hay.contains(q);
+  }
+
   List<FloxExtensionItem> get _filteredItems {
+    final q = _searchQuery.trim().toLowerCase();
     if (_isLiveStremioCommunityMode && _liveStremioItems.isNotEmpty) {
       _syncLiveItemsWithRegistry();
       return _liveStremioItems
           .where(StremioAddonsCatalogService.isAddonAllowed)
           .where((item) => _matchesType(item, _typeTab))
+          .where((item) => _matchesSearch(item, q))
           .toList();
     }
     final base = _rawItemsForCategory(_manageCategory);
-    final q = _searchQuery.trim().toLowerCase();
     return base.where((item) {
       final matchesSource = switch (_sourceTab) {
         _AddonSourceTab.installed => item.isInstalled,
@@ -550,14 +573,118 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
       };
       if (!matchesSource) return false;
       if (!_matchesType(item, _typeTab)) return false;
-      if (q.isNotEmpty) {
-        final hay =
-            '${item.name} ${item.description} ${item.categoryLabel} ${item.badges.join(' ')} ${item.types.join(' ')}'
-                .toLowerCase();
-        if (!hay.contains(q)) return false;
-      }
+      if (!_matchesSearch(item, q)) return false;
       return true;
     }).toList();
+  }
+
+  List<FloxExtensionItem> get _installedAddonsForUpdate {
+    final seen = <String>{};
+    final out = <FloxExtensionItem>[];
+    for (final list in [
+      AddonsRegistry.sharedStremioAddons,
+      AddonsRegistry.sharedTorrentEngines,
+      AddonsRegistry.sharedCloudStreamRepos,
+    ]) {
+      for (final item in list) {
+        if (!item.isInstalled) continue;
+        final key = '${item.id}|${_canonicalUrl(item.url)}';
+        if (seen.add(key)) out.add(item);
+      }
+    }
+    return out;
+  }
+
+  Future<void> _updateAllInstalledAddons() async {
+    if (_isUpdatingAll) return;
+    final targets = _installedAddonsForUpdate;
+    if (targets.isEmpty) {
+      _showToast('No installed addons to update.');
+      return;
+    }
+
+    setState(() {
+      _isUpdatingAll = true;
+      _updateCompleted = 0;
+      _updateTotal = targets.length;
+    });
+
+    int updatedCount = 0;
+    int upToDateCount = 0;
+    int failedCount = 0;
+
+    for (final item in targets) {
+      final normUrl = FloxExtensionItem.normalizeAddonUrl(item.url);
+      if (!normUrl.startsWith('http')) {
+        upToDateCount++;
+        if (mounted) {
+          setState(() => _updateCompleted++);
+        }
+        continue;
+      }
+      try {
+        final res = await FloxIptvIngestionService.resilientGet(
+          FloxIptvIngestionService.proxiedUri(normUrl).toString(),
+          timeout: const Duration(seconds: 6),
+        );
+        if (res.statusCode == 200) {
+          final data = jsonDecode(
+            utf8.decode(res.bodyBytes, allowMalformed: true),
+          );
+          if (data is Map<String, dynamic>) {
+            final meta = FloxExtensionItem.parseStremioManifestMetadata(
+              data,
+              fallbackId: item.id,
+              fallbackName: item.name,
+              fallbackVersion: item.version,
+              fallbackDescription: item.description,
+            );
+            final changed = meta.version != item.version ||
+                meta.description != item.description ||
+                meta.resources.join(',') != item.resources.join(',') ||
+                meta.types.join(',') != item.types.join(',');
+            item.version = meta.version;
+            item.description = meta.description;
+            if (meta.badges.isNotEmpty) item.badges = meta.badges;
+            if (meta.resources.isNotEmpty) item.resources = meta.resources;
+            if (meta.types.isNotEmpty) item.types = meta.types;
+            if (meta.idPrefixes.isNotEmpty) item.idPrefixes = meta.idPrefixes;
+            if (AddonsRegistry.sharedCloudStreamRepos.contains(item)) {
+              item.pluginNames =
+                  await FloxQrImportService.fetchCloudStreamPluginsFromRepo(
+                normUrl,
+              );
+            }
+            if (changed) {
+              updatedCount++;
+            } else {
+              upToDateCount++;
+            }
+          } else {
+            failedCount++;
+          }
+        } else {
+          failedCount++;
+        }
+      } catch (_) {
+        failedCount++;
+      }
+      if (mounted) {
+        setState(() => _updateCompleted++);
+      }
+    }
+
+    await FloxProfileStorage.saveAddons();
+    AddonsRegistry.notifyChanged();
+    if (!mounted) return;
+    setState(() => _isUpdatingAll = false);
+
+    final parts = <String>[
+      'Updated $updatedCount ${updatedCount == 1 ? 'addon' : 'addons'}',
+      '$upToDateCount already up to date',
+      if (failedCount > 0) '$failedCount failed',
+    ];
+    _showToast(parts.join(' • '), isError: failedCount > 0 && updatedCount == 0);
   }
 
   List<FloxExtensionItem> get _filteredUninstalledItems =>
@@ -1044,15 +1171,18 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
     final choice = await _showPickerModal<String>(
       title: 'ADDONS BACKUP & CATALOG TOOLS',
       options: const [
+        (value: 'update_all', label: 'Update All Installed Addons'),
         (value: 'refresh', label: 'Refresh Live Community Catalog'),
         (value: 'export', label: 'Export Addons Backup (JSON)'),
         (value: 'import', label: 'Import Addons Backup (JSON)'),
       ],
-      selected: 'refresh',
+      selected: 'update_all',
     );
     if (choice == null || !mounted) return;
 
-    if (choice == 'refresh') {
+    if (choice == 'update_all') {
+      await _updateAllInstalledAddons();
+    } else if (choice == 'refresh') {
       setState(() => _sourceTab = _AddonSourceTab.communityAvailable);
       await _ensureCommunityCatalogLoaded(forceRefresh: true);
       _showToast('Community catalog refreshed for ${_manageLabel(_manageCategory)}.');
@@ -1195,18 +1325,25 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
     final showLoadMore = _isLiveStremioCommunityMode && _hasMoreCommunity;
     final listCount = 1 + (items.isEmpty ? 1 : items.length) + (showLoadMore ? 1 : 0);
 
+    final installedTotal = _installedAddonsForUpdate.length;
     final hasInstallAll = uninstalledCount > 0;
+    final hasUpdateAll = installedTotal > 0;
     final topBarNodes = <FocusNode>[
       _manageFocusNode,
       _sourceFocusNode,
       _typeFocusNode,
+      _searchFocusNode,
+      if (hasUpdateAll) _updateAllFocusNode,
       if (hasInstallAll) _installAllFocusNode,
       _addAddonFocusNode,
       _overflowFocusNode,
     ];
-    final installAllIdx = hasInstallAll ? 3 : -1;
-    final addAddonIdx = hasInstallAll ? 4 : 3;
-    final overflowIdx = hasInstallAll ? 5 : 4;
+    final searchIdx = 3;
+    int nextIdx = 4;
+    final updateAllIdx = hasUpdateAll ? nextIdx++ : -1;
+    final installAllIdx = hasInstallAll ? nextIdx++ : -1;
+    final addAddonIdx = nextIdx++;
+    final overflowIdx = nextIdx;
 
     final hasHeaderNav =
         widget.showHeaderNav && (widget.onBack != null || widget.onHome != null);
@@ -1339,6 +1476,55 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
                 ),
                 onTap: _pickTypeTab,
               ),
+              FloxSearchBar(
+                width: 230,
+                height: 36,
+                controller: _searchCtrl,
+                focusNode: _searchFocusNode,
+                hintText: 'Search addons',
+                accentColor: accent,
+                onMoveUp: widget.onMoveUpToTopTabs,
+                onMoveLeft: () => _moveFocusTo(
+                  topBarNodes[searchIdx - 1],
+                  alignment: 0.0,
+                ),
+                onMoveRight: () => _moveFocusTo(
+                  topBarNodes[searchIdx + 1],
+                  alignment: 0.0,
+                ),
+                onMoveDown: () => _focusFirstCategoryOrList(
+                  showCategoryChips,
+                  items,
+                ),
+                onChanged: (v) {
+                  if (mounted) {
+                    setState(() => _searchQuery = v.trim());
+                  }
+                },
+                onClear: () {
+                  if (mounted) {
+                    setState(() => _searchQuery = '');
+                  }
+                },
+              ),
+              if (hasUpdateAll)
+                _PrimaryPillButton(
+                  focusNode: _updateAllFocusNode,
+                  label: _isUpdatingAll
+                      ? 'Updating $_updateCompleted/$_updateTotal...'
+                      : 'Update All ($installedTotal)',
+                  icon: Icons.system_update_alt_rounded,
+                  fillColor: _mint,
+                  foregroundColor: const Color(0xFF06121E),
+                  onKeyEvent: (_, event) => _handleTopBarKey(
+                    topBarNodes,
+                    updateAllIdx,
+                    event,
+                    showCategoryChips: showCategoryChips,
+                    items: items,
+                  ),
+                  onTap: _isUpdatingAll ? () {} : _updateAllInstalledAddons,
+                ),
               if (hasInstallAll)
                 _PrimaryPillButton(
                   focusNode: _installAllFocusNode,
@@ -1462,17 +1648,21 @@ class _FloxAddonsManagerPaneState extends State<FloxAddonsManagerPane> {
             ),
           ],
 
-          if (_isFetchingCommunity || _isBatchInstalling) ...[
+          if (_isFetchingCommunity || _isBatchInstalling || _isUpdatingAll) ...[
             const SizedBox(height: 8),
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
               child: LinearProgressIndicator(
-                value: _isBatchInstalling && _batchTotal > 0
-                    ? (_batchCompleted / _batchTotal)
-                    : null,
+                value: _isUpdatingAll && _updateTotal > 0
+                    ? (_updateCompleted / _updateTotal)
+                    : (_isBatchInstalling && _batchTotal > 0
+                        ? (_batchCompleted / _batchTotal)
+                        : null),
                 minHeight: 4,
                 backgroundColor: Colors.white12,
-                color: _isBatchInstalling ? _purple : accent,
+                color: _isUpdatingAll
+                    ? _mint
+                    : (_isBatchInstalling ? _purple : accent),
               ),
             ),
           ],

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../flox_multiview_screen.dart';
+import '../flox_version_service.dart';
 import '../profile_storage.dart';
 import '../search_screen.dart';
 import '../settings_screen.dart';
@@ -239,6 +240,29 @@ class OmAiGlobalController extends ChangeNotifier {
               settings: const RouteSettings(name: 'Settings:Sources'),
               builder: (_) => const FloxSettingsScreen(
                 initialCategoryIndex: 1,
+              ),
+            ),
+          );
+        }
+
+      case 'check_for_updates':
+        final ctx = nav?.context;
+        final info = await FloxVersionService.instance
+            .checkForBackgroundUpdate(manual: true);
+        if (info != null && ctx != null && ctx.mounted) {
+          unawaited(
+            FloxVersionService.instance.showUpdateModal(
+              ctx,
+              release: info.release,
+            ),
+          );
+        } else {
+          _popToHomeShell(nav);
+          nav?.push(
+            MaterialPageRoute(
+              settings: const RouteSettings(name: 'Settings:About'),
+              builder: (_) => const FloxSettingsScreen(
+                initialCategoryIndex: 6,
               ),
             ),
           );

@@ -323,6 +323,37 @@ class OmAiAgentService {
           normalized.contains('backup') ||
           normalized.contains('updates') ||
           normalized.contains('gemini key');
+      if (normalized.contains('check for update') ||
+          normalized.contains('check update') ||
+          normalized.contains('update available') ||
+          normalized.contains('app update') ||
+          normalized.contains('new version') ||
+          normalized.contains('update omiatv')) {
+        return const OmAiAgentResponse(
+          isConversational: true,
+          replyText:
+              'I can check for the latest OmiaTV release or open About & Updates in Settings.',
+          spokenText:
+              'I can check for updates or open About and Updates in Settings.',
+          followUpChips: [
+            OmAiFollowUpChip(
+              label: 'Check for Updates',
+              toolCall: OmAiToolCall(
+                name: 'check_for_updates',
+                args: {},
+              ),
+            ),
+            OmAiFollowUpChip(
+              label: 'Open About & Updates',
+              toolCall: OmAiToolCall(
+                name: 'help_with_setting',
+                args: {'pane': 'about', 'question': 'Opening About & Updates.'},
+              ),
+            ),
+          ],
+        );
+      }
+
       if (isSettingsIntent) {
         String pane = 'general';
         String sectionLabel = 'Settings';

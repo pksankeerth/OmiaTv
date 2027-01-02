@@ -563,8 +563,14 @@ class OmAiOrbPillButton extends StatelessWidget {
       builder: (_, focused) => ValueListenableBuilder<AppUpdateInfo?>(
         valueListenable: FloxVersionService.instance.availableUpdateNotifier,
         builder: (_, availableUpdate, _) {
-          final hasUpdate = availableUpdate != null;
-          return Stack(
+          return ValueListenableBuilder<String>(
+            valueListenable:
+                FloxVersionService.instance.skippedUpdateVersionNotifier,
+            builder: (_, skippedVersion, _) {
+              final hasUpdate = availableUpdate != null &&
+                  availableUpdate.displayVersion.trim() !=
+                      skippedVersion.trim();
+              return Stack(
             clipBehavior: Clip.none,
             children: [
               AnimatedContainer(
@@ -625,6 +631,8 @@ class OmAiOrbPillButton extends StatelessWidget {
                   child: _OmAiPulsingUpdateDot(focused: focused),
                 ),
             ],
+          );
+            },
           );
         },
       ),

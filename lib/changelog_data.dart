@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.10.3',
+      title: 'Settings -> Add-ons Search & Update All, plus OM AI Update Reminder & Cooldown',
+      changes: [
+        'Restored always-visible inline Search addons bar (with clear button and Esc reset) in Settings -> Add-ons across both Community / Available and Installed views',
+        'Added Update All action in Settings -> Add-ons toolbar and overflow menu with safe per-addon manifest.json timeouts and summary toast',
+        'Added persistent pending-update badge on OM AI until installed or skipped, 24-hour cooldown for the startup update modal, and OM AI "Check for Updates" / "Update available" intents',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.10.2',
       title: 'Global Liquid-Glass Gliding Focus, App-Wide OM AI & Profiles Greeting',
       changes: [

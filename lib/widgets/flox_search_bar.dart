@@ -161,6 +161,10 @@ class _FloxSearchBarState extends State<FloxSearchBar> {
         final key = event.logicalKey;
         if (_isEditing) {
           if (event is KeyDownEvent && isTvBackKey(key)) {
+            if (key == LogicalKeyboardKey.escape &&
+                widget.controller.text.isNotEmpty) {
+              _clearText();
+            }
             _exitEditing(restorePillFocus: true);
             return KeyEventResult.handled;
           }
@@ -180,6 +184,12 @@ class _FloxSearchBarState extends State<FloxSearchBar> {
             return KeyEventResult.handled;
           }
           return KeyEventResult.ignored;
+        }
+        if (event is KeyDownEvent &&
+            key == LogicalKeyboardKey.escape &&
+            widget.controller.text.isNotEmpty) {
+          _clearText();
+          return KeyEventResult.handled;
         }
         if (event is KeyDownEvent && isTvSelectKey(key)) {
           _enterEditing();
@@ -218,12 +228,11 @@ class _FloxSearchBarState extends State<FloxSearchBar> {
             color: _pillFocused && !_isEditing ? kFloxTvFocusFill : fill,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: borderColor,
-              width: _pillFocused || _isEditing ? 1.8 : 1.0,
+              color: _pillFocused && !_isEditing
+                  ? Colors.transparent
+                  : borderColor,
+              width: _isEditing ? 1.8 : 1.0,
             ),
-            boxShadow: _pillFocused && !_isEditing
-                ? kFloxTvDoubleRingShadows
-                : null,
           ),
           child: Row(
             children: [
