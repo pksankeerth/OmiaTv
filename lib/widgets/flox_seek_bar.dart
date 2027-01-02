@@ -15,11 +15,31 @@ import '../tv_focus.dart';
 ///   and live target timestamp preview.
 /// - Pressing OK/Select (or pausing input briefly) commits the seek position.
 /// - Smooth touch/mouse dragging on Mobile, Tablet, and Web.
+/// Live preview state emitted by [FloxSeekBar] during D-pad scrubbing,
+/// touch/mouse dragging, or desktop/Web mouse hovering.
+class FloxSeekPreview {
+  final Duration targetPosition;
+  final double fraction;
+  final int speedMultiplier;
+  final int scrubDirection;
+  final bool isHover;
+
+  const FloxSeekPreview({
+    required this.targetPosition,
+    required this.fraction,
+    this.speedMultiplier = 0,
+    this.scrubDirection = 0,
+    this.isHover = false,
+  });
+}
+
 class FloxSeekBar extends StatefulWidget {
   final Duration position;
   final Duration duration;
   final FocusNode? focusNode;
   final ValueChanged<Duration> onSeekCommit;
+  final ValueChanged<FloxSeekPreview?>? onPreviewChanged;
+  final bool suppressInlineBadge;
   final VoidCallback? onMoveUp;
   final VoidCallback? onMoveDown;
   final VoidCallback? onInteraction;
@@ -32,6 +52,8 @@ class FloxSeekBar extends StatefulWidget {
     required this.duration,
     this.focusNode,
     required this.onSeekCommit,
+    this.onPreviewChanged,
+    this.suppressInlineBadge = false,
     this.onMoveUp,
     this.onMoveDown,
     this.onInteraction,
@@ -60,10 +82,12 @@ class _FloxSeekBarState extends State<FloxSeekBar> {
   FocusNode? _internalFocusNode;
   bool _focused = false;
 
-  // Active scrub state (shared by D-pad ramp and touch/pointer drag)
+  // Active scrub state (shared by D-pad ramp, touch/pointer drag, and hover)
   bool _isScrubbing = false;
   bool _isDragging = false;
+  bool _isHovering = false;
   Duration _scrubTarget = Duration.zero;
+  Duration _hoverTarget = Duration.zero;
   int _scrubDirection = 0; // -1 backward, +1 forward, 0 idle
   int _speedStepIndex = 0;
   DateTime? _lastStepAt;
@@ -118,9 +142,40 @@ class _FloxSeekBarState extends State<FloxSeekBar> {
       _scrubTarget = nextPos;
       _lastStepAt = now;
     });
+    _emitPreview(
+      target: nextPos,
+      speedMultiplier: speed,
+      scrubDirection: direction,
+      isHover: false,
+    );
 
     _autoCommitTimer?.cancel();
     _autoCommitTimer = Timer(const Duration(milliseconds: 1200), _commitScrub);
+  }
+
+  void _emitPreview({
+    required Duration target,
+    int speedMultiplier = 0,
+    int scrubDirection = 0,
+    bool isHover = false,
+  }) {
+    final cb = widget.onPreviewChanged;
+    if (cb == null || widget.duration <= Duration.zero) return;
+    final maxMs = widget.duration.inMilliseconds;
+    final frac = (target.inMilliseconds / maxMs).clamp(0.0, 1.0);
+    cb(
+      FloxSeekPreview(
+        targetPosition: target,
+        fraction: frac,
+        speedMultiplier: speedMultiplier,
+        scrubDirection: scrubDirection,
+        isHover: isHover,
+      ),
+    );
+  }
+
+  void _clearPreview() {
+    widget.onPreviewChanged?.call(null);
   }
 
   void _commitScrub() {
@@ -135,6 +190,7 @@ class _FloxSeekBarState extends State<FloxSeekBar> {
       _speedStepIndex = 0;
       _lastStepAt = null;
     });
+    _clearPreview();
     widget.onSeekCommit(target);
     widget.onInteraction?.call();
   }
@@ -222,7 +278,7 @@ class _FloxSeekBarState extends State<FloxSeekBar> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (showSpeedBadge || _isDragging)
+            if (!widget.suppressInlineBadge && (showSpeedBadge || _isDragging))
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
                 child: Row(
@@ -268,52 +324,96 @@ class _FloxSeekBarState extends State<FloxSeekBar> {
                   ),
                 ),
                 Expanded(
-                  child: SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: _focused ? 5.0 : 3.5,
-                      thumbShape: RoundSliderThumbShape(
-                        enabledThumbRadius: _focused ? 8.5 : 6.0,
-                      ),
-                      overlayShape: RoundSliderOverlayShape(
-                        overlayRadius: _focused ? 16.0 : 12.0,
-                      ),
-                      activeTrackColor: widget.accentColor,
-                      inactiveTrackColor: Colors.white24,
-                      thumbColor: _focused ? Colors.white : widget.accentColor,
-                      overlayColor:
-                          widget.accentColor.withValues(alpha: 0.25),
-                    ),
-                    child: Slider(
-                      value: clampedMs.toDouble(),
-                      min: 0.0,
-                      max: maxMs.toDouble(),
-                      onChangeStart: (v) {
-                        _autoCommitTimer?.cancel();
-                        setState(() {
-                          _isDragging = true;
-                          _scrubTarget = Duration(milliseconds: v.round());
-                        });
-                        widget.onInteraction?.call();
-                      },
-                      onChanged: (v) {
-                        setState(() {
-                          _isDragging = true;
-                          _scrubTarget = Duration(milliseconds: v.round());
-                        });
-                        widget.onInteraction?.call();
-                      },
-                      onChangeEnd: (v) {
-                        final target = Duration(milliseconds: v.round());
-                        setState(() {
-                          _isDragging = false;
-                          _isScrubbing = false;
-                          _scrubDirection = 0;
-                          _speedStepIndex = 0;
-                        });
-                        widget.onSeekCommit(target);
-                        widget.onInteraction?.call();
-                      },
-                    ),
+                  child: LayoutBuilder(
+                    builder: (context, sliderConstraints) {
+                      final trackInset = _focused ? 16.0 : 12.0;
+                      final trackWidth =
+                          (sliderConstraints.maxWidth - (trackInset * 2)).clamp(
+                            1.0,
+                            sliderConstraints.maxWidth,
+                          );
+                      return MouseRegion(
+                        onHover: (event) {
+                          if (_isDragging || _isScrubbing || maxMs <= 0) return;
+                          final frac =
+                              ((event.localPosition.dx - trackInset) /
+                                      trackWidth)
+                                  .clamp(0.0, 1.0);
+                          final hoverPos = Duration(
+                            milliseconds: (frac * maxMs).round(),
+                          );
+                          _isHovering = true;
+                          _hoverTarget = hoverPos;
+                          _emitPreview(
+                            target: _hoverTarget,
+                            isHover: true,
+                          );
+                        },
+                        onExit: (_) {
+                          if (_isHovering) {
+                            _isHovering = false;
+                            if (!_isDragging && !_isScrubbing) {
+                              _clearPreview();
+                            }
+                          }
+                        },
+                        child: SliderTheme(
+                          data: SliderTheme.of(context).copyWith(
+                            trackHeight: _focused ? 5.0 : 3.5,
+                            thumbShape: RoundSliderThumbShape(
+                              enabledThumbRadius: _focused ? 8.5 : 6.0,
+                            ),
+                            overlayShape: RoundSliderOverlayShape(
+                              overlayRadius: _focused ? 16.0 : 12.0,
+                            ),
+                            activeTrackColor: widget.accentColor,
+                            inactiveTrackColor: Colors.white24,
+                            thumbColor:
+                                _focused ? Colors.white : widget.accentColor,
+                            overlayColor: widget.accentColor.withValues(
+                              alpha: 0.25,
+                            ),
+                          ),
+                          child: Slider(
+                            value: clampedMs.toDouble(),
+                            min: 0.0,
+                            max: maxMs.toDouble(),
+                            onChangeStart: (v) {
+                              _autoCommitTimer?.cancel();
+                              final target = Duration(milliseconds: v.round());
+                              setState(() {
+                                _isDragging = true;
+                                _isHovering = false;
+                                _scrubTarget = target;
+                              });
+                              _emitPreview(target: target);
+                              widget.onInteraction?.call();
+                            },
+                            onChanged: (v) {
+                              final target = Duration(milliseconds: v.round());
+                              setState(() {
+                                _isDragging = true;
+                                _scrubTarget = target;
+                              });
+                              _emitPreview(target: target);
+                              widget.onInteraction?.call();
+                            },
+                            onChangeEnd: (v) {
+                              final target = Duration(milliseconds: v.round());
+                              setState(() {
+                                _isDragging = false;
+                                _isScrubbing = false;
+                                _scrubDirection = 0;
+                                _speedStepIndex = 0;
+                              });
+                              _clearPreview();
+                              widget.onSeekCommit(target);
+                              widget.onInteraction?.call();
+                            },
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
                 SizedBox(

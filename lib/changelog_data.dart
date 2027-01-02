@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.10.0',
+      title: 'Seek Preview Thumbnail Card with WebVTT Sprite & Native Frame Support',
+      changes: [
+        'Added floating liquid-glass SeekPreviewCard above the VOD seek bar with HH:MM:SS timestamp pill, +/- delta from current position, and 16:9 thumbnail frame clamped cleanly within screen bounds',
+        'Implemented two-tier SeekThumbnailController: Tier 1 WebVTT sprite (#xywh=) parser and bounded image cache, plus Tier 2 debounced (~500ms) cancellable native Android/Fire TV frame extraction with Web and Live TV guards',
+        'Added desktop/Web mouse hover preview on FloxSeekBar and deferred seekTo commit on release or OK press for smooth D-pad, touch, and mouse scrubbing',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.25',
       title: 'Dedicated Viewing Restrictions / Account PIN for Mature Titles & OM AI',
       changes: [

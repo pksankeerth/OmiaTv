@@ -17,6 +17,7 @@ import 'services/hybrid_source_engine.dart';
 import 'services/live_channel_aggregator.dart';
 import 'services/parental_control_service.dart';
 import 'services/playback_context_store.dart';
+import 'services/seek_thumbnail_service.dart';
 import 'services/sports_channel_matcher.dart';
 import 'services/sports_stream_verifier.dart';
 import 'widgets/tv_click_to_edit_field.dart';
@@ -30,6 +31,7 @@ import 'widgets/flox_seek_bar.dart';
 import 'widgets/flox_slanted_ui.dart';
 import 'widgets/live_clock_widget.dart';
 import 'widgets/om_ai_orb_button.dart';
+import 'widgets/seek_preview_card.dart';
 
 class FloxPlayerEpisodeItem {
   final String historyId;
@@ -245,7 +247,9 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   Duration? _pendingSeekTarget;
   Duration _pendingSeekDelta = Duration.zero;
   Duration _lastSeekPreviewTarget = Duration.zero;
-  Duration _lastSeekPreviewDelta = Duration.zero;
+  final SeekThumbnailController _seekThumbnailController =
+      SeekThumbnailController();
+  FloxSeekPreview? _seekBarPreview;
   bool _sportsAutoLearnedCurrent = false;
   Set<String> _favoriteLiveIds = <String>{};
   final Map<String, Duration> _subtitleOffsetByKey = <String, Duration>{};
@@ -597,6 +601,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     _actionBadgeTimer = null;
     _seekDebounceTimer?.cancel();
     _seekDebounceTimer = null;
+    _seekThumbnailController.dispose();
     _hybridBannerTimer?.cancel();
     _hybridBannerTimer = null;
     _stopStallWatchdog();
@@ -1099,7 +1104,6 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
       _pendingSeekTarget = nextTarget;
       _pendingSeekDelta = nextDelta;
       _lastSeekPreviewTarget = nextTarget;
-      _lastSeekPreviewDelta = nextDelta;
     });
 
     if (_showOsd) {
@@ -1109,7 +1113,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
 
     _seekDebounceTimer?.cancel();
     _seekDebounceTimer = Timer(
-      const Duration(milliseconds: 450),
+      const Duration(milliseconds: 900),
       _commitPendingSeek,
     );
   }
@@ -1117,6 +1121,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   void _commitPendingSeek() {
     _seekDebounceTimer?.cancel();
     _seekDebounceTimer = null;
+    _seekThumbnailController.dispose();
     final target = _pendingSeekTarget;
     if (target == null) return;
     _lastWatchdogPos = target;
@@ -1139,6 +1144,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   void _cancelPendingSeek() {
     _seekDebounceTimer?.cancel();
     _seekDebounceTimer = null;
+    _seekThumbnailController.dispose();
     if (_pendingSeekTarget != null && mounted) {
       setState(() {
         _pendingSeekTarget = null;
@@ -1165,8 +1171,12 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   void _hideOsdNow() {
     _osdTimer?.cancel();
     if (_showOsd && mounted) {
-      setState(() => _showOsd = false);
+      setState(() {
+        _showOsd = false;
+        _seekBarPreview = null;
+      });
     }
+    _seekThumbnailController.cancelPending();
     FloxNavShell.instance.hideBottomHint();
     if (_rootFocus.canRequestFocus) {
       _rootFocus.requestFocus();
@@ -1320,6 +1330,13 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
       return FloxMediaOpenResult.cancelled();
     }
     try {
+      unawaited(
+        _seekThumbnailController.prepareForStream(
+          streamUrl: rawUrl,
+          headers: headers ?? const {},
+          isLive: isLive,
+        ),
+      );
       return await _player.openStream(
         rawUrl: rawUrl,
         ownerId: ownerId,
@@ -1363,6 +1380,13 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
 
     if (widget.promoteActivePreview &&
         _player.canPromoteActiveStream(url: _activeUrl)) {
+      unawaited(
+        _seekThumbnailController.prepareForStream(
+          streamUrl: _activeUrl,
+          headers: _mergedHeaders,
+          isLive: _isLiveMode,
+        ),
+      );
       _player.transferOwnership(_ownerId);
       await _player.play();
       await _player.refreshTracks();
@@ -4809,121 +4833,67 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                       ),
                     ),
 
-                  // Floating Seek Preview Pill (Netflix/YouTube-style scrubbing feedback)
+                  // Floating Seek-Preview Thumbnail Card (Netflix/YouTube-style scrubbing)
                   Positioned(
                     left: 0,
                     right: 0,
-                    bottom: _showOsd ? (_showSeekBar ? 160 : 120) : 96,
+                    bottom: _showOsd ? (_showSeekBar ? 156 : 120) : 96,
+                    height: 168,
                     child: IgnorePointer(
-                      child: AnimatedOpacity(
-                        opacity: _pendingSeekTarget != null ? 1.0 : 0.0,
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOut,
-                        child: Center(
-                          child: ValueListenableBuilder<Duration>(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          return ValueListenableBuilder<Duration>(
                             valueListenable: _player.duration,
                             builder: (context, dur, _) {
-                              final target = _pendingSeekTarget ??
+                              final barPreview = _seekBarPreview;
+                              final isActive =
+                                  barPreview != null || _pendingSeekTarget != null;
+                              final target = barPreview?.targetPosition ??
+                                  _pendingSeekTarget ??
                                   _lastSeekPreviewTarget;
-                              final delta = _pendingSeekTarget != null
-                                  ? _pendingSeekDelta
-                                  : _lastSeekPreviewDelta;
-                              final deltaSecs = delta.inSeconds;
-                              final deltaLabel = deltaSecs >= 0
-                                  ? '+${deltaSecs}s'
-                                  : '${deltaSecs}s';
-                              final targetLabel =
-                                  FloxSeekBar.formatDuration(target);
+                              final currentPos = _player.position.value;
                               final hasDur = dur > Duration.zero;
-                              final remaining = hasDur && dur > target
-                                  ? dur - target
-                                  : Duration.zero;
-                              return Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 18,
-                                  vertical: 10,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xE60B1220),
-                                  borderRadius: BorderRadius.circular(24),
-                                  border: Border.all(
-                                    color: const Color(0xFF00D4FF),
-                                    width: 1.5,
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: const Color(0xFF00D4FF)
-                                          .withValues(alpha: 0.28),
-                                      blurRadius: 16,
-                                      spreadRadius: 1,
-                                    ),
-                                  ],
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      deltaSecs >= 0
-                                          ? Icons.fast_forward_rounded
-                                          : Icons.fast_rewind_rounded,
-                                      color: const Color(0xFF00D4FF),
-                                      size: 20,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      targetLabel,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w800,
-                                        fontFeatures: [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 3,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFF00D4FF)
-                                            .withValues(alpha: 0.18),
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      child: Text(
-                                        deltaLabel,
-                                        style: const TextStyle(
-                                          color: Color(0xFF00D4FF),
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w800,
-                                          fontFeatures: [
-                                            FontFeature.tabularFigures(),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                    if (hasDur) ...[
-                                      const SizedBox(width: 10),
-                                      Text(
-                                        '-${FloxSeekBar.formatDuration(remaining)} left',
-                                        style: const TextStyle(
-                                          color: Colors.white70,
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w600,
-                                          fontFeatures: [
-                                            FontFeature.tabularFigures(),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
+                              final fraction = barPreview?.fraction ??
+                                  (hasDur
+                                      ? (target.inMilliseconds /
+                                              dur.inMilliseconds)
+                                          .clamp(0.0, 1.0)
+                                      : 0.5);
+                              return AnimatedOpacity(
+                                opacity: isActive ? 1.0 : 0.0,
+                                duration: const Duration(milliseconds: 140),
+                                curve: Curves.easeOut,
+                                child: isActive
+                                    ? ListenableBuilder(
+                                        listenable: _seekThumbnailController,
+                                        builder: (context, _) {
+                                          final frame = _seekThumbnailController
+                                              .requestFrame(target);
+                                          return SeekPreviewCard(
+                                            targetPosition: target,
+                                            currentPosition: currentPos,
+                                            totalDuration: dur,
+                                            thumbFraction: fraction,
+                                            availableWidth: constraints.maxWidth,
+                                            horizontalTrackInset:
+                                                _showOsd && _showSeekBar
+                                                    ? 92.0
+                                                    : 36.0,
+                                            thumbnail: frame,
+                                            speedMultiplier:
+                                                barPreview?.speedMultiplier ?? 0,
+                                            scrubDirection:
+                                                barPreview?.scrubDirection ?? 0,
+                                            isLive: _isLiveMode,
+                                            accentColor: _accentCyan,
+                                          );
+                                        },
+                                      )
+                                    : const SizedBox.shrink(),
                               );
                             },
-                          ),
-                        ),
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -5243,6 +5213,18 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                               duration: dur,
                               focusNode: _osdSeekBarFocusNode,
                               accentColor: _accentCyan,
+                              suppressInlineBadge: true,
+                              onPreviewChanged: (preview) {
+                                if (!mounted) return;
+                                setState(() {
+                                  _seekBarPreview = preview;
+                                });
+                                if (preview == null) {
+                                  _seekThumbnailController.cancelPending();
+                                } else {
+                                  _scheduleOsdHide();
+                                }
+                              },
                               onInteraction: _scheduleOsdHide,
                               onMoveUp: () {
                                 if (_osdPlayFocusNode.canRequestFocus) {

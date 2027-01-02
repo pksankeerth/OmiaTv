@@ -2,6 +2,8 @@ package com.flox.app.flox
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -50,7 +52,10 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry.SurfaceProducer
 import io.flutter.view.TextureRegistry.SurfaceTextureEntry
+import java.io.ByteArrayOutputStream
 import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.min
 
@@ -187,6 +192,11 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
     @Volatile
     private var isAttached: Boolean = false
     private var mediaSessionId: Long = 0L
+
+    private val previewExecutor = Executors.newSingleThreadExecutor()
+    private val latestPreviewRequestId = AtomicInteger(0)
+    private var cachedPreviewRetriever: MediaMetadataRetriever? = null
+    private var cachedPreviewUrl: String? = null
 
     private val positionTicker = object : Runnable {
         override fun run() {
@@ -691,6 +701,7 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
                     mainHandler.removeCallbacks(positionTicker)
                     mainHandler.removeCallbacks(stallWatchdog)
                     mainHandler.removeCallbacks(pendingReconnectRunnable)
+                    releasePreviewRetrieverAsync()
                     exoPlayer?.pause()
                     exoPlayer?.stop()
                     exoPlayer?.clearMediaItems()
@@ -815,7 +826,21 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
                 result.success(buildStateMap())
             }
 
+            "getPreviewFrame" -> {
+                val url = (call.argument<String>("url") ?: "").trim()
+                val positionMs = (call.argument<Number>("positionMs")?.toLong()) ?: 0L
+                val requestId = (call.argument<Number>("requestId")?.toInt()) ?: 0
+                @Suppress("UNCHECKED_CAST")
+                val rawHeaders = call.argument<Map<String, Any?>>("headers")
+                val headers = HashMap<String, String>()
+                rawHeaders?.forEach { (k, v) ->
+                    if (v != null) headers[k] = v.toString()
+                }
+                extractPreviewFrameAsync(url, max(0L, positionMs), headers, requestId, result)
+            }
+
             "dispose" -> {
+                releasePreviewRetrieverAsync()
                 releasePlayerInternal()
                 result.success(true)
             }
@@ -1331,6 +1356,130 @@ object FloxExoPlayerBridge : SurfaceProducer.Callback, Player.Listener {
             }
         }
         return mapOf("audio" to audioList, "subtitles" to subList)
+    }
+
+    private fun releasePreviewRetrieverAsync() {
+        latestPreviewRequestId.incrementAndGet()
+        previewExecutor.execute {
+            try {
+                cachedPreviewRetriever?.release()
+            } catch (_: Exception) {
+            }
+            cachedPreviewRetriever = null
+            cachedPreviewUrl = null
+        }
+    }
+
+    private fun extractPreviewFrameAsync(
+        url: String,
+        positionMs: Long,
+        headers: Map<String, String>,
+        requestId: Int,
+        result: MethodChannel.Result
+    ) {
+        if (url.isEmpty() || currentIsLive) {
+            result.success(null)
+            return
+        }
+        val lower = url.lowercase()
+        if (lower.contains(".m3u8") || lower.contains(".mpd")) {
+            result.success(null)
+            return
+        }
+
+        latestPreviewRequestId.set(requestId)
+        previewExecutor.execute {
+            if (latestPreviewRequestId.get() != requestId) {
+                mainHandler.post { result.success(null) }
+                return@execute
+            }
+
+            var rawBitmap: Bitmap? = null
+            var scaledBitmap: Bitmap? = null
+            try {
+                var retriever = cachedPreviewRetriever
+                if (retriever == null || cachedPreviewUrl != url) {
+                    try {
+                        retriever?.release()
+                    } catch (_: Exception) {
+                    }
+                    retriever = MediaMetadataRetriever()
+                    val resolvedHeaders = HashMap<String, String>(headers)
+                    if (!resolvedHeaders.keys.any { it.equals("user-agent", ignoreCase = true) }) {
+                        resolvedHeaders["User-Agent"] = DEFAULT_USER_AGENT
+                    }
+                    if (lower.startsWith("http://") || lower.startsWith("https://")) {
+                        retriever.setDataSource(url, resolvedHeaders)
+                    } else {
+                        val ctx = appContext
+                        if (ctx != null) {
+                            retriever.setDataSource(ctx, Uri.parse(url))
+                        } else {
+                            retriever.setDataSource(url)
+                        }
+                    }
+                    cachedPreviewRetriever = retriever
+                    cachedPreviewUrl = url
+                }
+
+                if (latestPreviewRequestId.get() != requestId) {
+                    mainHandler.post { result.success(null) }
+                    return@execute
+                }
+
+                rawBitmap = retriever.getFrameAtTime(
+                    positionMs * 1000L,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                )
+
+                if (rawBitmap == null || latestPreviewRequestId.get() != requestId) {
+                    mainHandler.post { result.success(null) }
+                    return@execute
+                }
+
+                val targetW = 320
+                val targetH = if (rawBitmap.width > 0 && rawBitmap.height > 0) {
+                    max(90, (targetW * rawBitmap.height) / rawBitmap.width)
+                } else {
+                    180
+                }
+                scaledBitmap = if (rawBitmap.width > targetW) {
+                    Bitmap.createScaledBitmap(rawBitmap, targetW, targetH, true)
+                } else {
+                    rawBitmap
+                }
+
+                val baos = ByteArrayOutputStream()
+                scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 75, baos)
+                val bytes = baos.toByteArray()
+
+                if (latestPreviewRequestId.get() != requestId) {
+                    mainHandler.post { result.success(null) }
+                    return@execute
+                }
+                mainHandler.post { result.success(bytes) }
+            } catch (e: Exception) {
+                Log.w(TAG, "extractPreviewFrame failed: ${e.message}")
+                try {
+                    cachedPreviewRetriever?.release()
+                } catch (_: Exception) {
+                }
+                cachedPreviewRetriever = null
+                cachedPreviewUrl = null
+                mainHandler.post { result.success(null) }
+            } finally {
+                if (scaledBitmap != null && scaledBitmap !== rawBitmap) {
+                    try {
+                        scaledBitmap.recycle()
+                    } catch (_: Exception) {
+                    }
+                }
+                try {
+                    rawBitmap?.recycle()
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 
     private fun emitPositionSnapshot() {

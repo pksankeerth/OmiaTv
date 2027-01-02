@@ -1163,6 +1163,31 @@ class FloxPlayerService {
         }
       });
 
+  /// Non-blocking Tier 2 preview frame extraction for Android/Fire TV direct VOD streams.
+  /// Never runs on Web or Live TV, and never serializes against playback commands.
+  Future<Uint8List?> extractPreviewFrame({
+    required String url,
+    required Duration position,
+    Map<String, String> headers = const {},
+    required int requestId,
+  }) async {
+    if (kIsWeb || !isAndroidNative || url.trim().isEmpty) return null;
+    try {
+      final bytes = await _methodChannel
+          .invokeMethod<Uint8List>('getPreviewFrame', {
+            'url': url,
+            'positionMs': position.inMilliseconds < 0 ? 0 : position.inMilliseconds,
+            'headers': headers,
+            'requestId': requestId,
+          })
+          .timeout(const Duration(milliseconds: 2500));
+      if (bytes == null || bytes.isEmpty) return null;
+      return bytes;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> setVolume(double volume) => _serialize(() async {
         final v = volume.clamp(0.0, 1.0);
         if (isAndroidNative) {
