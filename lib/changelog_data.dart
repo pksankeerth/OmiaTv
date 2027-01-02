@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.10.10',
+      title: 'Fix: Liquid Glass Glide Animation & Seekr Verified Status/Filter',
+      changes: [
+        'Stopped ScrollNotification/ensureVisible from killing LiquidGlassFocusOverlay glide transitions on focus changes, preserved _lastRect across transient scope frames, switched coordinate mapping to MatrixUtils.transformRect, and added ShapeDecoration radius matching',
+        'Added explicit SportsProbeStatus (verified/unverified/checkFailed) and statusReason logging to SportsStreamVerifier with 4s timeout, clearer non-media/CORS diagnostics, and safe Web fallback so CORS-blocked streams are never silently dropped as dead',
+        'Fixed Live TV Verified Only in single-provider and aggregated modes to trigger probing even during preview playback, keep verified/slow/pinned/checkFailed channels visible while filtering confirmed offline streams, re-filter on probe completion, and display clear Verified/Check failed/Offline badges',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.10.9',
       title: 'Fix: Explicit D-Pad Focus & Local Cyan Rings on Player Bottom Bar',
       changes: [

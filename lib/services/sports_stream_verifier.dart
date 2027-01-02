@@ -7,9 +7,13 @@ import 'package:http/http.dart' as http;
 import '../flox_platform_io.dart' as flox_io;
 import 'sports_channel_matcher.dart';
 
+enum SportsProbeStatus { verified, unverified, checkFailed }
+
 class SportsStreamProbeResult {
   final String url;
   final bool isLive;
+  final SportsProbeStatus status;
+  final String statusReason;
   final int latencyMs;
   final int resolutionRank; // 4 = 4K, 3 = 1080p, 2 = 720p, 1 = SD, 0 = unknown
   final String resolutionLabel; // '4K', '1080p', '720p', 'SD', or ''
@@ -21,6 +25,8 @@ class SportsStreamProbeResult {
   const SportsStreamProbeResult({
     required this.url,
     required this.isLive,
+    this.status = SportsProbeStatus.unverified,
+    this.statusReason = '',
     required this.latencyMs,
     required this.resolutionRank,
     required this.resolutionLabel,
@@ -44,6 +50,8 @@ class SportsStreamProbeResult {
 
   SportsStreamProbeResult copyWith({
     bool? isLive,
+    SportsProbeStatus? status,
+    String? statusReason,
     int? latencyMs,
     int? resolutionRank,
     String? resolutionLabel,
@@ -55,6 +63,8 @@ class SportsStreamProbeResult {
     return SportsStreamProbeResult(
       url: url,
       isLive: isLive ?? this.isLive,
+      status: status ?? this.status,
+      statusReason: statusReason ?? this.statusReason,
       latencyMs: latencyMs ?? this.latencyMs,
       resolutionRank: resolutionRank ?? this.resolutionRank,
       resolutionLabel: resolutionLabel ?? this.resolutionLabel,
@@ -87,7 +97,7 @@ class SportsStreamVerifier {
   static final SportsStreamVerifier instance = SportsStreamVerifier._();
 
   static const Duration cacheTtl = Duration(minutes: 4);
-  static const Duration probeTimeout = Duration(milliseconds: 2500);
+  static const Duration probeTimeout = Duration(milliseconds: 4000);
   static const int maxConcurrent = 5;
   static const String defaultUserAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -144,7 +154,9 @@ class SportsStreamVerifier {
 
   bool isUrlVerifiedLive(String url) {
     final cached = getCached(url);
-    return cached != null && cached.isLive;
+    return cached != null &&
+        cached.isLive &&
+        cached.status == SportsProbeStatus.verified;
   }
 
   /// Dynamically upgrades cached stream metadata if ExoPlayer reports a higher
@@ -168,6 +180,8 @@ class SportsStreamVerifier {
       _cache[key] = SportsStreamProbeResult(
         url: key,
         isLive: true,
+        status: SportsProbeStatus.verified,
+        statusReason: 'Playback active',
         latencyMs: 0,
         resolutionRank: newRank,
         resolutionLabel: newLabel,
@@ -194,6 +208,8 @@ class SportsStreamVerifier {
         bestBitrate != existing.bitrateBps) {
       _cache[key] = existing.copyWith(
         isLive: true,
+        status: SportsProbeStatus.verified,
+        statusReason: 'Playback active',
         resolutionRank: bestRank,
         resolutionLabel: bestLabel,
         bitrateBps: bestBitrate,
@@ -337,6 +353,19 @@ class SportsStreamVerifier {
       } catch (_) {}
     }
 
+    final verifiedCount = results.values
+        .where((r) => r.status == SportsProbeStatus.verified)
+        .length;
+    final failedCount = results.values
+        .where((r) => r.status == SportsProbeStatus.checkFailed)
+        .length;
+    final offlineCount = results.values
+        .where((r) => r.status == SportsProbeStatus.unverified && !r.isLive)
+        .length;
+    debugPrint(
+      '[SeekrVerified] probed=${results.length} '
+      'verified=$verifiedCount offline=$offlineCount checkFailed=$failedCount',
+    );
     revision.value = revision.value + 1;
     return results;
   }
@@ -367,6 +396,8 @@ class SportsStreamVerifier {
       final fail = SportsStreamProbeResult(
         url: candidate.url,
         isLive: false,
+        status: SportsProbeStatus.checkFailed,
+        statusReason: 'Invalid URL',
         latencyMs: 0,
         resolutionRank: hintRes.rank,
         resolutionLabel: hintRes.label,
@@ -375,6 +406,7 @@ class SportsStreamVerifier {
         contentType: '',
         probedAt: DateTime.now(),
       );
+      debugPrint('[SeekrVerified] checkFailed (${candidate.url}): Invalid URL');
       _cache[candidate.url] = fail;
       return fail;
     }
@@ -464,11 +496,19 @@ class SportsStreamVerifier {
 
       final isHttpOk = statusCode == 200 || statusCode == 206;
       if (!isHttpOk) {
-        // On Web, CORS may block probe requests even when <video>/hls.js can play.
-        // Mark as offline on native; on Web we still record failure.
+        final isOfflineCode = statusCode == 404 ||
+            statusCode == 410 ||
+            statusCode == 451;
+        final status = isOfflineCode
+            ? SportsProbeStatus.unverified
+            : SportsProbeStatus.checkFailed;
+        final reason = 'HTTP $statusCode';
+        debugPrint('[SeekrVerified] ${status.name} (${candidate.url}): $reason');
         final fail = SportsStreamProbeResult(
           url: candidate.url,
           isLive: false,
+          status: status,
+          statusReason: reason,
           latencyMs: latencyMs,
           resolutionRank: hintRes.rank,
           resolutionLabel: hintRes.label,
@@ -554,12 +594,21 @@ class SportsStreamVerifier {
           (contentType.contains('video/mp2t') ||
               contentType.contains('application/octet-stream') ||
               contentType.contains('video/') ||
+              contentType.contains('audio/') ||
+              contentType.isEmpty ||
               isTsSync ||
               (headWorked && statusCode == 200));
 
       final isLive = !looksOfflineSlateText &&
           !hasOfflineSlateUrl &&
           ((isHls && hasUsableHlsEntries) || (!isHls && isMpegTsOrStream));
+      final probeStatus =
+          isLive ? SportsProbeStatus.verified : SportsProbeStatus.unverified;
+      final statusReason = isLive
+          ? '${latencyMs}ms'
+          : (looksOfflineSlateText || hasOfflineSlateUrl
+              ? 'Offline slate'
+              : (isHls ? 'Empty HLS playlist' : 'Non-media response'));
 
       int resRank = hintRes.rank;
       String resLabel = hintRes.label;
@@ -583,6 +632,8 @@ class SportsStreamVerifier {
       final result = SportsStreamProbeResult(
         url: candidate.url,
         isLive: isLive,
+        status: probeStatus,
+        statusReason: statusReason,
         latencyMs: latencyMs,
         resolutionRank: resRank,
         resolutionLabel: resLabel,
@@ -595,12 +646,17 @@ class SportsStreamVerifier {
       return result;
     } catch (e) {
       sw.stop();
-      if (!kIsWeb) {
-        debugPrint('[SportsStreamVerifier] probe failed (${candidate.url}): $e');
-      }
+      final reason = kIsWeb
+          ? 'CORS/network blocked on Web'
+          : (e is TimeoutException ? 'Timeout' : 'Network error');
+      debugPrint(
+        '[SeekrVerified] checkFailed (${candidate.url}): $reason ($e)',
+      );
       final fail = SportsStreamProbeResult(
         url: candidate.url,
         isLive: false,
+        status: SportsProbeStatus.checkFailed,
+        statusReason: reason,
         latencyMs: sw.elapsedMilliseconds,
         resolutionRank: hintRes.rank,
         resolutionLabel: hintRes.label,

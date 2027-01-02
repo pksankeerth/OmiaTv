@@ -44,8 +44,12 @@ class _LiquidGlassFocusOverlayState extends State<LiquidGlassFocusOverlay>
 
   Rect? _fromRect;
   Rect? _toRect;
+  Rect? _lastRect;
   double _fromRadius = 14.0;
   double _toRadius = 14.0;
+  double _lastRadius = 14.0;
+  FocusNode? _lastFocusedNode;
+  DateTime? _lastHiddenAt;
   bool _postFrameScheduled = false;
   bool _visible = false;
 
@@ -105,6 +109,9 @@ class _LiquidGlassFocusOverlayState extends State<LiquidGlassFocusOverlay>
       LiquidGlassFocusOverlay.activeFocusNodeNotifier.value = null;
     }
     if (_visible) {
+      _lastRect = _currentRect() ?? _toRect;
+      _lastRadius = _currentRadius() ?? _toRadius;
+      _lastHiddenAt = DateTime.now();
       setState(() => _visible = false);
     }
   }
@@ -163,7 +170,13 @@ class _LiquidGlassFocusOverlayState extends State<LiquidGlassFocusOverlay>
     }
 
     final size = renderObj.size;
-    final screenSize = MediaQuery.sizeOf(context);
+    final overlayRender = context.findRenderObject();
+    if (overlayRender is! RenderBox || !overlayRender.attached) return;
+
+    final screenSize =
+        overlayRender.hasSize && !overlayRender.size.isEmpty
+            ? overlayRender.size
+            : MediaQuery.sizeOf(context);
     final isExplicitGlassCard = focusLabel.contains('glass_card');
     final isFullScreenWrapper = !isExplicitGlassCard &&
         size.width > screenSize.width * 0.85 &&
@@ -173,14 +186,11 @@ class _LiquidGlassFocusOverlayState extends State<LiquidGlassFocusOverlay>
       return;
     }
 
-    final overlayRender = context.findRenderObject();
-    if (overlayRender is! RenderBox || !overlayRender.attached) return;
-
-    final topLeft = renderObj.localToGlobal(
-      Offset.zero,
-      ancestor: overlayRender,
+    final transformedRect = MatrixUtils.transformRect(
+      renderObj.getTransformTo(overlayRender),
+      Offset.zero & size,
     );
-    final nextRect = (topLeft & size).inflate(2.5);
+    final nextRect = transformedRect.inflate(2.5);
     if (!nextRect.overlaps(Offset.zero & screenSize)) {
       _hideOverlay();
       return;
@@ -191,11 +201,18 @@ class _LiquidGlassFocusOverlayState extends State<LiquidGlassFocusOverlay>
     }
 
     final nextRadius = _resolveRadius(ctx, size);
-    final currentRect = _currentRect() ?? nextRect;
-    final currentRadius = _currentRadius() ?? nextRadius;
+    final isSameNode = identical(primary, _lastFocusedNode);
+    final wasHidden = !_visible;
+    final canGlideFromLast = wasHidden &&
+        !isSameNode &&
+        _lastRect != null &&
+        _lastHiddenAt != null &&
+        DateTime.now().difference(_lastHiddenAt!) <
+            const Duration(milliseconds: 300);
 
     // Ignore micro-jitter (< 1.2px) on the exact same tile.
     if (_visible &&
+        isSameNode &&
         _toRect != null &&
         (nextRect.left - _toRect!.left).abs() < 1.2 &&
         (nextRect.top - _toRect!.top).abs() < 1.2 &&
@@ -204,21 +221,35 @@ class _LiquidGlassFocusOverlayState extends State<LiquidGlassFocusOverlay>
       return;
     }
 
-    final wasHidden = !_visible;
-    if (snap && !wasHidden) {
-      _fromRect = nextRect;
-      _toRect = nextRect;
-      _fromRadius = nextRadius;
-      _toRadius = nextRadius;
+    // Only honor snap=true when the *same* focused widget shifted during a
+    // scroll. When focus transitions to a different leaf control, always glide.
+    final shouldSnap = snap && isSameNode && !wasHidden;
+    final startRect = shouldSnap
+        ? nextRect
+        : (wasHidden
+            ? (canGlideFromLast ? _lastRect! : nextRect)
+            : (_currentRect() ?? nextRect));
+    final startRadius = shouldSnap
+        ? nextRadius
+        : (wasHidden
+            ? (canGlideFromLast ? _lastRadius : nextRadius)
+            : (_currentRadius() ?? nextRadius));
+
+    _lastFocusedNode = primary;
+    _lastHiddenAt = null;
+    _lastRect = nextRect;
+    _lastRadius = nextRadius;
+    _fromRect = startRect;
+    _toRect = nextRect;
+    _fromRadius = startRadius;
+    _toRadius = nextRadius;
+
+    if (shouldSnap) {
       _glideCtrl.value = 1.0;
       setState(() {});
       return;
     }
 
-    _fromRect = wasHidden ? nextRect : currentRect;
-    _toRect = nextRect;
-    _fromRadius = wasHidden ? nextRadius : currentRadius;
-    _toRadius = nextRadius;
     _visible = true;
     if (wasHidden) {
       setState(() {});
@@ -244,6 +275,14 @@ class _LiquidGlassFocusOverlayState extends State<LiquidGlassFocusOverlay>
             found = maxR;
           } else if (dec.borderRadius is BorderRadius) {
             found = (dec.borderRadius as BorderRadius).topLeft.x;
+          }
+        } else if (dec is ShapeDecoration) {
+          final shape = dec.shape;
+          if (shape is CircleBorder || shape is StadiumBorder) {
+            found = maxR;
+          } else if (shape is RoundedRectangleBorder &&
+              shape.borderRadius is BorderRadius) {
+            found = (shape.borderRadius as BorderRadius).topLeft.x;
           }
         }
       } else if (w is Container && w.decoration is BoxDecoration) {

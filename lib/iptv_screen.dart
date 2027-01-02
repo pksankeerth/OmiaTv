@@ -610,19 +610,44 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     if (!mounted || _isExiting || _isFiltering) return;
     if (_isAggregatedMode) {
       final agg = LiveChannelAggregator.instance;
-      final sortedPrimary = agg.sortByHealth(
+      var sortedPrimary = agg.sortByHealth(
         _aggPrimaryChannels,
         providerRanks: agg.enabledProviderPriorityRanks(),
         sortMode: _sortMode,
       );
-      final sortedOther = agg.sortByHealth(
+      var sortedOther = agg.sortByHealth(
         _aggOtherChannels,
         providerRanks: agg.enabledProviderPriorityRanks(),
         sortMode: _sortMode,
       );
+      var deadCount = _deadStreamCount;
+      if (_verifiedOnly && !_showUnavailableStreams) {
+        final livePrimary = <IptvChannelEntry>[];
+        final liveOther = <IptvChannelEntry>[];
+        deadCount = 0;
+        for (final ch in sortedPrimary) {
+          if (agg.inspectChannel(ch).health == LiveChannelHealth.failed &&
+              !_isChannelPinned(ch)) {
+            deadCount++;
+          } else {
+            livePrimary.add(ch);
+          }
+        }
+        for (final ch in sortedOther) {
+          if (agg.inspectChannel(ch).health == LiveChannelHealth.failed &&
+              !_isChannelPinned(ch)) {
+            deadCount++;
+          } else {
+            liveOther.add(ch);
+          }
+        }
+        sortedPrimary = livePrimary;
+        sortedOther = liveOther;
+      }
       setState(() {
         _aggPrimaryChannels = sortedPrimary;
         _aggOtherChannels = sortedOther;
+        _deadStreamCount = deadCount;
         _channels = _buildTwoTierChannelList(
           primaryName: _aggPrimaryName,
           primary: sortedPrimary,
@@ -990,6 +1015,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   }
 
   Future<void> _bootstrapData() async {
+    unawaited(VerifiedSportsMatchStore.instance.ensureLoaded());
     // Active-only lazy Xtream loading: connect ONLY to the active/primary
     // profile and NEVER eagerly sync idle backup usernames on open.
     _activeProfile = _db.resolveActiveLiveProfile();
@@ -1233,6 +1259,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
           LiveChannelAggregator.instance.probeChannels(
             realChannels,
             maxToProbe: 24,
+            allowDuringPlayback: _verifiedOnly,
           ),
         );
       }
@@ -1290,7 +1317,42 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
             .toList()
         : page.channels;
     if (_verifiedOnly) {
-      filteredChannels = filteredChannels.where(_isChannelVerifiedOrPinned).toList();
+      // Keep verified, slow, pinned, and unverified/checkFailed channels visible
+      // while excluding confirmed offline/dead streams, and actively trigger a
+      // probe so single-provider mode never collapses to 0 channels before probing.
+      final agg = LiveChannelAggregator.instance;
+      filteredChannels = filteredChannels
+          .where((ch) =>
+              _isChannelPinned(ch) ||
+              agg.inspectChannel(ch).health != LiveChannelHealth.failed)
+          .toList();
+      filteredChannels = agg.sortByHealth(
+        filteredChannels,
+        providerRanks: agg.enabledProviderPriorityRanks(),
+        sortMode: _sortMode,
+      );
+      if (filteredChannels.isNotEmpty) {
+        unawaited(
+          agg.probeChannels(
+            filteredChannels,
+            maxToProbe: 24,
+            allowDuringPlayback: true,
+          ),
+        );
+      }
+      final vCount = filteredChannels
+          .where((ch) =>
+              agg.inspectChannel(ch).health == LiveChannelHealth.verified)
+          .length;
+      final cfCount = filteredChannels
+          .where((ch) =>
+              agg.inspectChannel(ch).probeStatus ==
+              SportsProbeStatus.checkFailed)
+          .length;
+      debugPrint(
+        '[SeekrVerified] single-provider filter provider="$_selectedProvider" '
+        'visible=${filteredChannels.length} verified=$vCount checkFailed=$cfCount',
+      );
     }
     final filteredTotal =
         (isCricketQuery || _verifiedOnly) ? filteredChannels.length : page.total;
@@ -1380,7 +1442,12 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
             .toList()
         : page.channels;
     if (_verifiedOnly) {
-      nextChannels = nextChannels.where(_isChannelVerifiedOrPinned).toList();
+      final agg = LiveChannelAggregator.instance;
+      nextChannels = nextChannels
+          .where((ch) =>
+              _isChannelPinned(ch) ||
+              agg.inspectChannel(ch).health != LiveChannelHealth.failed)
+          .toList();
     }
     setState(() {
       _channels = [..._channels, ...nextChannels];
@@ -1391,10 +1458,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     });
   }
 
-  bool _isChannelVerifiedOrPinned(IptvChannelEntry ch) {
-    if (SportsStreamVerifier.instance.isUrlVerifiedLive(ch.streamUrl)) {
-      return true;
-    }
+  bool _isChannelPinned(IptvChannelEntry ch) {
     final normProv =
         SportsChannelMatcher.sanitizeProviderLabel(ch.sourceName).toLowerCase();
     final normTitle = SportsChannelMatcher.normalize(ch.name);
@@ -4173,25 +4237,35 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
                     builder: (_) {
                       final meta =
                           LiveChannelAggregator.instance.inspectChannel(ch);
+                      final isCheckFailed =
+                          meta.probeStatus == SportsProbeStatus.checkFailed;
                       final effectiveHealth = widget.isPreviewing
                           ? LiveChannelHealth.verified
                           : (kIsWeb && meta.health == LiveChannelHealth.failed
                               ? LiveChannelHealth.unknown
                               : meta.health);
-                      final healthColor = switch (effectiveHealth) {
-                        LiveChannelHealth.verified => const Color(0xFF22C55E),
-                        LiveChannelHealth.slow => const Color(0xFFF59E0B),
-                        LiveChannelHealth.failed => const Color(0xFFEF4444),
-                        LiveChannelHealth.unknown => Colors.white38,
-                      };
-                      final healthLabel = switch (effectiveHealth) {
-                        LiveChannelHealth.verified =>
-                          meta.latencyMs > 0 ? '${meta.latencyMs}ms' : 'Live',
-                        LiveChannelHealth.slow =>
-                          '${(meta.latencyMs / 1000).toStringAsFixed(1)}s',
-                        LiveChannelHealth.failed => 'Dead',
-                        LiveChannelHealth.unknown => '',
-                      };
+                      final healthColor = isCheckFailed
+                          ? const Color(0xFFF59E0B).withValues(alpha: 0.78)
+                          : switch (effectiveHealth) {
+                              LiveChannelHealth.verified =>
+                                const Color(0xFF22C55E),
+                              LiveChannelHealth.slow => const Color(0xFFF59E0B),
+                              LiveChannelHealth.failed =>
+                                const Color(0xFFEF4444),
+                              LiveChannelHealth.unknown => Colors.white38,
+                            };
+                      final healthLabel = isCheckFailed
+                          ? 'Check failed'
+                          : switch (effectiveHealth) {
+                              LiveChannelHealth.verified =>
+                                meta.latencyMs > 0
+                                    ? '${meta.latencyMs}ms'
+                                    : 'Verified',
+                              LiveChannelHealth.slow =>
+                                '${(meta.latencyMs / 1000).toStringAsFixed(1)}s',
+                              LiveChannelHealth.failed => 'Offline',
+                              LiveChannelHealth.unknown => '',
+                            };
                       final resBadge = meta.resolutionLabel.isNotEmpty
                           ? (meta.fpsLabel.isNotEmpty
                               ? '${meta.resolutionLabel} ${meta.fpsLabel}'

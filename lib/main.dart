@@ -374,8 +374,12 @@ class _FloxAppState extends State<FloxApp> {
                       children: [
                         Positioned.fill(
                           child: NotificationListener<ScrollNotification>(
-                            onNotification: (_) {
-                              LiquidGlassFocusOverlay.resync(snap: true);
+                            onNotification: (notification) {
+                              if (notification is ScrollUpdateNotification &&
+                                  (notification.scrollDelta ?? 0.0).abs() >
+                                      0.5) {
+                                LiquidGlassFocusOverlay.resync(snap: true);
+                              }
                               return false;
                             },
                             child: child ?? const SizedBox.shrink(),

@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint;
 import '../flox_media_engine.dart';
 import '../iptv_ingestion.dart';
 import '../iptv_service.dart';
@@ -15,6 +15,8 @@ enum LiveSortMode { bestQuality, providerOrder }
 
 class LiveChannelMetadata {
   final LiveChannelHealth health;
+  final SportsProbeStatus probeStatus;
+  final String statusReason;
   final int latencyMs;
   final int resolutionRank;
   final String resolutionLabel;
@@ -23,6 +25,8 @@ class LiveChannelMetadata {
 
   const LiveChannelMetadata({
     required this.health,
+    this.probeStatus = SportsProbeStatus.unverified,
+    this.statusReason = '',
     required this.latencyMs,
     required this.resolutionRank,
     required this.resolutionLabel,
@@ -186,7 +190,23 @@ class LiveChannelAggregator {
     if (probe == null) {
       return LiveChannelMetadata(
         health: LiveChannelHealth.unknown,
+        probeStatus: SportsProbeStatus.unverified,
+        statusReason: 'Not checked',
         latencyMs: 0,
+        resolutionRank: resRank,
+        resolutionLabel: resLabel,
+        frameRate: fps,
+        parsedFps: parsedFps,
+      );
+    }
+    if (probe.status == SportsProbeStatus.checkFailed) {
+      return LiveChannelMetadata(
+        health: LiveChannelHealth.unknown,
+        probeStatus: SportsProbeStatus.checkFailed,
+        statusReason: probe.statusReason.isNotEmpty
+            ? probe.statusReason
+            : 'Check failed',
+        latencyMs: probe.latencyMs,
         resolutionRank: resRank,
         resolutionLabel: resLabel,
         frameRate: fps,
@@ -195,7 +215,11 @@ class LiveChannelAggregator {
     }
     if (!probe.isLive) {
       return LiveChannelMetadata(
-        health: kIsWeb ? LiveChannelHealth.unknown : LiveChannelHealth.failed,
+        health: LiveChannelHealth.failed,
+        probeStatus: probe.status,
+        statusReason: probe.statusReason.isNotEmpty
+            ? probe.statusReason
+            : 'Offline',
         latencyMs: probe.latencyMs,
         resolutionRank: resRank,
         resolutionLabel: resLabel,
@@ -206,6 +230,8 @@ class LiveChannelAggregator {
     final isSlow = probe.latencyMs > slowLatencyThresholdMs;
     return LiveChannelMetadata(
       health: isSlow ? LiveChannelHealth.slow : LiveChannelHealth.verified,
+      probeStatus: SportsProbeStatus.verified,
+      statusReason: probe.statusReason,
       latencyMs: probe.latencyMs,
       resolutionRank: resRank,
       resolutionLabel: resLabel,
@@ -502,6 +528,9 @@ class LiveChannelAggregator {
   }) async {
     if (channels.isEmpty) return const {};
     if (!allowDuringPlayback && FloxPlayerService.instance.isLiveStreamActive.value) {
+      debugPrint(
+        '[SeekrVerified] probe deferred (${channels.length} channels): live playback active',
+      );
       return const {};
     }
     final candidates = <SportsProbeCandidate>[];
