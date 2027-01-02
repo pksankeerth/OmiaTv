@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'flox_typography.dart';
@@ -207,10 +208,12 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   bool _showSearchBar = false;
 
   // Primary VOD profile (Xtream like PrimeReserve OR unified Stalker like primeHub)
+  static const String _prefSelectedProviderKey = 'flox_vod_selected_provider_v1';
   IptvPlaylistSource? _primeProfile;
   String _activeSourceName = '';
   bool _allProvidersMode = false;
   String? _selectedProviderId;
+  bool _providerPrefLoaded = false;
   int _providerRequestId = 0;
   bool get _isUnifiedStalker =>
       _primeProfile != null &&
@@ -282,6 +285,8 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   final ScrollController _sidebarScroll = ScrollController();
   final ScrollController _gridScroll = ScrollController();
   final ScrollController _carouselVerticalScroll = ScrollController();
+  final List<GlobalKey> _headerItemKeys =
+      List<GlobalKey>.generate(_headerItemCount, (_) => GlobalKey());
   final FocusNode _rootFocus = FocusNode(debugLabel: 'flox_vod_root');
   final FocusNode _omAiFocusNode = FocusNode(debugLabel: 'flox_vod_om_ai');
   final FocusNode _avatarFocusNode = FocusNode(debugLabel: 'flox_vod_avatar');
@@ -1089,6 +1094,24 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     final db = FloxIptvDatabase.instance;
 
     final providers = _enabledVodProviders();
+    if (!_providerPrefLoaded) {
+      _providerPrefLoaded = true;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final saved = prefs.getString(_prefSelectedProviderKey);
+        if (saved == '__ALL__' && providers.length > 1) {
+          _allProvidersMode = true;
+          _selectedProviderId = null;
+        } else if (saved != null && saved.startsWith('pl:')) {
+          final targetId = saved.substring(3);
+          if (providers.any((s) => s.id == targetId)) {
+            _allProvidersMode = false;
+            _selectedProviderId = targetId;
+          }
+        }
+      } catch (_) {}
+      if (!mounted || seq != _loadSeq || reqId != _providerRequestId) return;
+    }
     final profile = _allProvidersMode ? null : _resolveSelectedProfile(db);
     _primeProfile = profile;
     if (!_allProvidersMode) {
@@ -2441,6 +2464,12 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     );
     if (chosen == null || chosen == currentKey || !mounted) return;
 
+    unawaited(
+      SharedPreferences.getInstance()
+          .then((prefs) => prefs.setString(_prefSelectedProviderKey, chosen))
+          .catchError((_) => false),
+    );
+
     _stopInlineTrailer(notify: false);
     final reqId = ++_providerRequestId;
     setState(() {
@@ -3035,6 +3064,22 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     }
   }
 
+  void _ensureHeaderItemVisible(int index) {
+    if (index < 0 || index >= _headerItemKeys.length) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = _headerItemKeys[index].currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          alignment: 0.5,
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    });
+  }
+
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (!mounted || _isPopping) return KeyEventResult.ignored;
     if (event is KeyUpEvent) return KeyEventResult.ignored;
@@ -3078,7 +3123,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       case _BrowserZone.header:
         if (isArrowLeft) {
           if (_focusedHeaderIndex > 0) {
-            setState(() => _focusedHeaderIndex--);
+            final next = _focusedHeaderIndex - 1;
+            setState(() => _focusedHeaderIndex = next);
+            _ensureHeaderItemVisible(next);
           } else {
             final targetSide = _selectedSidebarIndex
                 .clamp(0, math.max<int>(0, _sidebarCount - 1))
@@ -3093,7 +3140,9 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         }
         if (isArrowRight) {
           if (_focusedHeaderIndex < _headerItemCount - 1) {
-            setState(() => _focusedHeaderIndex++);
+            final next = _focusedHeaderIndex + 1;
+            setState(() => _focusedHeaderIndex = next);
+            _ensureHeaderItemVisible(next);
           }
           return KeyEventResult.handled;
         }
@@ -4006,30 +4055,34 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
                 child: Row(
                   children: [
                     for (int i = 0; i < headerItems.length; i++) ...[
-                      _VodFilterChip(
-                        icon: headerItems[i].icon,
-                        label: headerItems[i].isDropdown
-                            ? '${headerItems[i].label} ▾'
-                            : (i == 0 || i == 1 || i == 6
-                                ? ''
-                                : headerItems[i].label),
-                        active: headerItems[i].active,
-                        focused: !_isEditingSearch &&
-                            _zone == _BrowserZone.header &&
-                            _focusedHeaderIndex == i,
-                        onTap: () {
-                          if (!mounted || _isPopping) return;
-                          if (i == 0) {
-                            _returnToPreviousScreen();
-                            return;
-                          }
-                          setState(() {
-                            _zone = _BrowserZone.header;
-                            _focusedHeaderIndex = i;
-                          });
-                          unawaited(_activateHeaderIndex(i));
-                          if (i != 1) _requestRootFocus();
-                        },
+                      KeyedSubtree(
+                        key: _headerItemKeys[i],
+                        child: _VodFilterChip(
+                          icon: headerItems[i].icon,
+                          label: headerItems[i].isDropdown
+                              ? '${headerItems[i].label} ▾'
+                              : (i == 0 || i == 1 || i == 6
+                                  ? ''
+                                  : headerItems[i].label),
+                          active: headerItems[i].active,
+                          focused: !_isEditingSearch &&
+                              _zone == _BrowserZone.header &&
+                              _focusedHeaderIndex == i,
+                          onTap: () {
+                            if (!mounted || _isPopping) return;
+                            if (i == 0) {
+                              _returnToPreviousScreen();
+                              return;
+                            }
+                            setState(() {
+                              _zone = _BrowserZone.header;
+                              _focusedHeaderIndex = i;
+                            });
+                            _ensureHeaderItemVisible(i);
+                            unawaited(_activateHeaderIndex(i));
+                            if (i != 1) _requestRootFocus();
+                          },
+                        ),
                       ),
                       if (i < headerItems.length - 1) const SizedBox(width: 8),
                     ],
@@ -4787,7 +4840,7 @@ class _VodModeTogglePill extends StatelessWidget {
   }
 }
 
-class _VodFilterChip extends StatelessWidget {
+class _VodFilterChip extends StatefulWidget {
   final IconData? icon;
   final String label;
   final bool active;
@@ -4803,10 +4856,19 @@ class _VodFilterChip extends StatelessWidget {
   });
 
   @override
+  State<_VodFilterChip> createState() => _VodFilterChipState();
+}
+
+class _VodFilterChipState extends State<_VodFilterChip> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
+    final focused = widget.focused;
+    final active = widget.active;
     final fg = focused
         ? kFloxTvInvertedText
-        : (active ? const Color(0xFF8BE9FF) : Colors.white70);
+        : (active || _hovered ? const Color(0xFF8BE9FF) : Colors.white70);
     final content = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -4821,62 +4883,76 @@ class _VodFilterChip extends StatelessWidget {
           ),
           const SizedBox(width: 5),
         ],
-        if (icon != null) ...[
-          Icon(icon, size: 13.5, color: fg),
-          if (label.isNotEmpty) const SizedBox(width: 5),
+        if (widget.icon != null) ...[
+          Icon(widget.icon, size: 13.5, color: fg),
+          if (widget.label.isNotEmpty) const SizedBox(width: 5),
         ],
-        if (label.isNotEmpty)
-          Text(
-            label,
-            style: TextStyle(
-              color: fg,
-              fontSize: 11.5,
-              fontWeight: focused ? FontWeight.w800 : FontWeight.w700,
+        if (widget.label.isNotEmpty)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 220),
+            child: Text(
+              widget.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: fg,
+                fontSize: 11.5,
+                fontWeight: focused ? FontWeight.w800 : FontWeight.w700,
+              ),
             ),
           ),
       ],
     );
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: AnimatedScale(
-        scale: focused ? 1.04 : 1.0,
-        duration: kFloxFocusDuration,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
-          decoration: ShapeDecoration(
-            color: focused
-                ? kFloxTvFocusFill
-                : active
-                    ? const Color(0xFF0C1D2E)
-                    : kFloxGlassSurfaceSubtle,
-            shape: FloxSlantedRoundedBorder(
-              radius: 12,
-              slant: kFloxSlantFactor,
-              side: BorderSide(
-                color: focused
-                    ? Colors.white
-                    : active
-                        ? kFloxTvFocusFill.withValues(alpha: 0.45)
-                        : kFloxHairlineBorder,
-                width: focused ? 2.0 : 1.0,
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedScale(
+          scale: focused ? 1.04 : 1.0,
+          duration: kFloxFocusDuration,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+            decoration: ShapeDecoration(
+              color: focused
+                  ? kFloxTvFocusFill
+                  : active
+                      ? const Color(0xFF0C1D2E)
+                      : _hovered
+                          ? Colors.white.withValues(alpha: 0.11)
+                          : kFloxGlassSurfaceSubtle,
+              shape: FloxSlantedRoundedBorder(
+                radius: 12,
+                slant: kFloxSlantFactor,
+                side: BorderSide(
+                  color: focused
+                      ? Colors.white
+                      : active
+                          ? kFloxTvFocusFill.withValues(alpha: 0.45)
+                          : _hovered
+                              ? kFloxTvFocusFill.withValues(alpha: 0.55)
+                              : kFloxHairlineBorder,
+                  width: focused ? 2.0 : 1.0,
+                ),
               ),
+              shadows: focused ? const [kFloxTvFocusGlow] : null,
             ),
-            shadows: focused ? const [kFloxTvFocusGlow] : null,
-          ),
-          child: focused
-              ? IconTheme.merge(
-                  data: const IconThemeData(color: kFloxTvInvertedText),
-                  child: DefaultTextStyle.merge(
-                    style: const TextStyle(
-                      color: kFloxTvInvertedText,
-                      fontWeight: FontWeight.w800,
+            child: focused
+                ? IconTheme.merge(
+                    data: const IconThemeData(color: kFloxTvInvertedText),
+                    child: DefaultTextStyle.merge(
+                      style: const TextStyle(
+                        color: kFloxTvInvertedText,
+                        fontWeight: FontWeight.w800,
+                      ),
+                      child: content,
                     ),
-                    child: content,
-                  ),
-                )
-              : content,
+                  )
+                : content,
+          ),
         ),
       ),
     );

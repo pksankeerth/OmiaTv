@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.10.4',
+      title: 'VOD Hub Provider Switcher Persistence & Side-by-Side Direct / External Source Buttons',
+      changes: [
+        'Standardized the liquid-glass Provider: [ActiveName] switcher pill next to All on the VOD Hub top bar with Web/mouse hover, D-pad scroll-into-view, and persistent provider selection across restarts',
+        'Replaced VOD Details primary actions with side-by-side equal-weight Direct Source and External Sources buttons, gracefully dimming Direct Source ("Not on active provider") for external-catalog titles',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.10.3',
       title: 'Settings -> Add-ons Search & Update All, plus OM AI Update Reminder & Cooldown',
       changes: [

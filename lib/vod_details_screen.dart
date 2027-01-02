@@ -977,7 +977,7 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
                           ),
                         ],
                         const SizedBox(height: 16),
-                        // Single Uniform Horizontal Action Row (equal 46px height pills)
+                        // Side-by-side equal-weight Source Buttons + Secondary Action Pills
                         Focus(
                           skipTraversal: true,
                           onKeyEvent: (_, event) {
@@ -989,94 +989,153 @@ class _FloxVodDetailsScreenState extends State<FloxVodDetailsScreen> {
                             }
                             return KeyEventResult.ignored;
                           },
-                          child: Wrap(
-                            spacing: 10,
-                            runSpacing: 10,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              if (!item.isSeries)
-                                FocusTraversalOrder(
-                                  order: const NumericFocusOrder(1),
-                                  child: _DetailsActionButton(
-                                    focusNode: _primaryPlayFocusNode,
-                                    autofocus: true,
-                                    icon: Icons.play_arrow_rounded,
-                                    label: () {
-                                      final base = (_itemHistory != null &&
-                                              !isWatched &&
-                                              _itemHistory!.positionMs > 10000)
-                                          ? 'Resume Direct'
-                                          : 'Play Direct';
-                                      return _directQualityLabel.isNotEmpty
-                                          ? '$base • $_directQualityLabel'
-                                          : base;
-                                    }(),
-                                    highlight: true,
-                                    onPressed: () => _playMovie(restart: false),
-                                  ),
-                                )
-                              else if (firstEp != null && activeSeason != null)
-                                FocusTraversalOrder(
-                                  order: const NumericFocusOrder(1),
-                                  child: _DetailsActionButton(
-                                    focusNode: _primaryPlayFocusNode,
-                                    autofocus: true,
-                                    icon: Icons.play_arrow_rounded,
-                                    label: 'Play ${firstEp.formattedCode}',
-                                    highlight: true,
-                                    onPressed: () =>
-                                        _playEpisode(activeSeason, firstEp),
-                                  ),
-                                ),
-                              FocusTraversalOrder(
-                                order: const NumericFocusOrder(2),
-                                child: _DetailsActionButton(
-                                  focusNode: _actionFallbackFocusNode,
-                                  icon: Icons.layers_rounded,
-                                  label: 'All Sources',
-                                  badgeText: _hybridProbe?.upgradeBadge,
-                                  onPressed: () => _openAllSources(
-                                    season: firstEp?.seasonNumber,
-                                    episode: firstEp?.episodeNumber,
-                                    ep: firstEp,
-                                  ),
-                                ),
+                              Builder(
+                                builder: (context) {
+                                  final hasDirectSource = item.isSeries
+                                      ? (firstEp != null &&
+                                          activeSeason != null &&
+                                          firstEp.streamUrl.trim().isNotEmpty)
+                                      : item.streamUrl.trim().isNotEmpty;
+                                  final isLoadingDirectSeries =
+                                      item.isSeries &&
+                                      _loadingDetails &&
+                                      (item.xtreamSeriesId.trim().isNotEmpty ||
+                                          item.xtreamBaseUrl.trim().isNotEmpty ||
+                                          item.streamUrl.trim().isNotEmpty);
+                                  final canPlayDirect =
+                                      hasDirectSource && !isLoadingDirectSeries;
+                                  final directBadge = canPlayDirect
+                                      ? (item.isSeries && firstEp != null
+                                          ? firstEp.formattedCode
+                                          : (_directQualityLabel.isNotEmpty
+                                              ? _directQualityLabel
+                                              : null))
+                                      : null;
+                                  final providerSub = canPlayDirect
+                                      ? (item.sourceName.trim().isNotEmpty
+                                          ? item.sourceName.trim()
+                                          : null)
+                                      : (isLoadingDirectSeries
+                                          ? 'Checking provider...'
+                                          : 'Not on active provider');
+
+                                  return Row(
+                                    children: [
+                                      Expanded(
+                                        child: FocusTraversalOrder(
+                                          order: const NumericFocusOrder(1),
+                                          child: _DetailsActionButton(
+                                            focusNode: _primaryPlayFocusNode,
+                                            autofocus: canPlayDirect,
+                                            enabled: canPlayDirect,
+                                            expand: true,
+                                            icon: Icons.play_arrow_rounded,
+                                            label: (!item.isSeries &&
+                                                    _itemHistory != null &&
+                                                    !isWatched &&
+                                                    _itemHistory!.positionMs > 10000)
+                                                ? 'Direct Source (Resume)'
+                                                : 'Direct Source',
+                                            subtitleText: providerSub,
+                                            badgeText: directBadge,
+                                            tooltip: !canPlayDirect &&
+                                                    !isLoadingDirectSeries
+                                                ? 'Not on active provider'
+                                                : null,
+                                            highlight: canPlayDirect,
+                                            onPressed: canPlayDirect
+                                                ? () {
+                                                    if (item.isSeries &&
+                                                        activeSeason != null &&
+                                                        firstEp != null) {
+                                                      _playEpisode(
+                                                          activeSeason, firstEp);
+                                                    } else if (!item.isSeries) {
+                                                      _playMovie(restart: false);
+                                                    }
+                                                  }
+                                                : null,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: FocusTraversalOrder(
+                                          order: const NumericFocusOrder(2),
+                                          child: _DetailsActionButton(
+                                            focusNode: _actionFallbackFocusNode,
+                                            autofocus: !canPlayDirect,
+                                            expand: true,
+                                            icon: Icons.layers_rounded,
+                                            label: 'External Sources',
+                                            subtitleText:
+                                                'Add-ons & Debrid Picker',
+                                            badgeText:
+                                                _hybridProbe?.upgradeBadge,
+                                            highlight: !canPlayDirect,
+                                            onPressed: () => _openAllSources(
+                                              season: firstEp?.seasonNumber ??
+                                                  (item.isSeries ? 1 : null),
+                                              episode: firstEp?.episodeNumber ??
+                                                  (item.isSeries ? 1 : null),
+                                              ep: firstEp,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
                               ),
-                              FocusTraversalOrder(
-                                order: const NumericFocusOrder(3),
-                                child: _DetailsActionButton(
-                                  icon: _inWatchlist
-                                      ? Icons.bookmark_added_rounded
-                                      : Icons.bookmark_add_outlined,
-                                  label: _inWatchlist
-                                      ? 'In Watchlist'
-                                      : '+ Watchlist',
-                                  highlight: _inWatchlist,
-                                  onPressed: _toggleWatchlist,
-                                ),
-                              ),
-                              FocusTraversalOrder(
-                                order: const NumericFocusOrder(4),
-                                child: _DetailsActionButton(
-                                  icon: isWatched
-                                      ? Icons.check_circle_rounded
-                                      : Icons.check_circle_outline_rounded,
-                                  label: isWatched ? 'Watched' : '✓ Mark Watched',
-                                  highlight: isWatched,
-                                  onPressed: _toggleWatched,
-                                ),
-                              ),
-                              if (!item.isSeries &&
-                                  _itemHistory != null &&
-                                  !isWatched &&
-                                  _itemHistory!.positionMs > 10000)
-                                FocusTraversalOrder(
-                                  order: const NumericFocusOrder(5),
-                                  child: _DetailsActionButton(
-                                    icon: Icons.replay_rounded,
-                                    label: 'Start from Beginning',
-                                    onPressed: () => _playMovie(restart: true),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 10,
+                                children: [
+                                  FocusTraversalOrder(
+                                    order: const NumericFocusOrder(3),
+                                    child: _DetailsActionButton(
+                                      icon: _inWatchlist
+                                          ? Icons.bookmark_added_rounded
+                                          : Icons.bookmark_add_outlined,
+                                      label: _inWatchlist
+                                          ? 'In Watchlist'
+                                          : '+ Watchlist',
+                                      highlight: _inWatchlist,
+                                      onPressed: _toggleWatchlist,
+                                    ),
                                   ),
-                                ),
+                                  FocusTraversalOrder(
+                                    order: const NumericFocusOrder(4),
+                                    child: _DetailsActionButton(
+                                      icon: isWatched
+                                          ? Icons.check_circle_rounded
+                                          : Icons.check_circle_outline_rounded,
+                                      label: isWatched
+                                          ? 'Watched'
+                                          : '✓ Mark Watched',
+                                      highlight: isWatched,
+                                      onPressed: _toggleWatched,
+                                    ),
+                                  ),
+                                  if (!item.isSeries &&
+                                      _itemHistory != null &&
+                                      !isWatched &&
+                                      _itemHistory!.positionMs > 10000)
+                                    FocusTraversalOrder(
+                                      order: const NumericFocusOrder(5),
+                                      child: _DetailsActionButton(
+                                        icon: Icons.replay_rounded,
+                                        label: 'Start from Beginning',
+                                        onPressed: () =>
+                                            _playMovie(restart: true),
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ],
                           ),
                         ),
@@ -1380,18 +1439,26 @@ class _EpisodeFocusRowState extends State<_EpisodeFocusRow> {
 class _DetailsActionButton extends StatefulWidget {
   final FocusNode? focusNode;
   final bool autofocus;
+  final bool enabled;
+  final bool expand;
   final IconData icon;
   final String label;
+  final String? subtitleText;
   final String? badgeText;
+  final String? tooltip;
   final bool highlight;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   const _DetailsActionButton({
     this.focusNode,
     this.autofocus = false,
+    this.enabled = true,
+    this.expand = false,
     required this.icon,
     required this.label,
+    this.subtitleText,
     this.badgeText,
+    this.tooltip,
     this.highlight = false,
     required this.onPressed,
   });
@@ -1405,78 +1472,129 @@ class _DetailsActionButtonState extends State<_DetailsActionButton> {
 
   @override
   Widget build(BuildContext context) {
-    final fg = _focused
-        ? kFloxTvInvertedText
-        : widget.highlight
-            ? kFloxTvAccent
-            : Colors.white;
-    return FloxTvFocusable(
-      focusNode: widget.focusNode,
-      autofocus: widget.autofocus,
-      onFocusChange: (f) => setState(() => _focused = f),
-      onTap: widget.onPressed,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 110),
-        height: 46,
-        padding: const EdgeInsets.symmetric(horizontal: 18),
-        decoration: BoxDecoration(
-          color: _focused
-              ? kFloxTvFocusFill
-              : widget.highlight
-                  ? kFloxTvAccent.withValues(alpha: 0.16)
-                  : Colors.white.withValues(alpha: 0.07),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: _focused
+    final isEnabled = widget.enabled && widget.onPressed != null;
+    final hasSubtitle =
+        widget.subtitleText != null && widget.subtitleText!.trim().isNotEmpty;
+    final fg = !isEnabled
+        ? Colors.white38
+        : _focused
+            ? kFloxTvInvertedText
+            : widget.highlight
                 ? kFloxTvAccent
+                : Colors.white;
+
+    final innerContent = AnimatedContainer(
+      duration: const Duration(milliseconds: 110),
+      height: hasSubtitle ? 54 : 46,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: BoxDecoration(
+        color: !isEnabled
+            ? Colors.white.withValues(alpha: 0.03)
+            : _focused
+                ? kFloxTvFocusFill
                 : widget.highlight
-                    ? kFloxTvAccent.withValues(alpha: 0.6)
-                    : Colors.white12,
-            width: _focused ? 2.0 : 1.2,
-          ),
-          boxShadow: _focused ? kFloxTvDoubleRingShadows : const [],
+                    ? kFloxTvAccent.withValues(alpha: 0.16)
+                    : Colors.white.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: !isEnabled
+              ? Colors.white10
+              : _focused
+                  ? kFloxTvAccent
+                  : widget.highlight
+                      ? kFloxTvAccent.withValues(alpha: 0.6)
+                      : Colors.white12,
+          width: _focused && isEnabled ? 2.0 : 1.2,
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              widget.icon,
-              size: 18,
-              color: fg,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              widget.label,
-              style: TextStyle(
-                color: fg,
-                fontSize: 13.5,
-                fontWeight: _focused ? FontWeight.w700 : FontWeight.w800,
-              ),
-            ),
-            if (widget.badgeText != null && widget.badgeText!.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: _focused
-                      ? kFloxTvInvertedText.withValues(alpha: 0.16)
-                      : kFloxTvAccent.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  widget.badgeText!,
+        boxShadow:
+            (_focused && isEnabled) ? kFloxTvDoubleRingShadows : const [],
+      ),
+      child: Row(
+        mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
+        mainAxisAlignment: widget.expand
+            ? MainAxisAlignment.center
+            : MainAxisAlignment.start,
+        children: [
+          Icon(
+            widget.icon,
+            size: 18,
+            color: fg,
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: _focused ? kFloxTvInvertedText : kFloxTvAccent,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w800,
+                    color: fg,
+                    fontSize: 13.5,
+                    fontWeight: _focused ? FontWeight.w700 : FontWeight.w800,
                   ),
                 ),
+                if (hasSubtitle)
+                  Text(
+                    widget.subtitleText!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: !isEnabled
+                          ? Colors.white38
+                          : _focused
+                              ? kFloxTvInvertedText.withValues(alpha: 0.8)
+                              : Colors.white60,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (widget.badgeText != null && widget.badgeText!.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: _focused
+                    ? kFloxTvInvertedText.withValues(alpha: 0.16)
+                    : kFloxTvAccent.withValues(alpha: 0.2),
+                borderRadius: BorderRadius.circular(6),
               ),
-            ],
+              child: Text(
+                widget.badgeText!,
+                style: TextStyle(
+                  color: _focused ? kFloxTvInvertedText : kFloxTvAccent,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
           ],
-        ),
+        ],
       ),
     );
+
+    final wrapped = isEnabled
+        ? FloxTvFocusable(
+            focusNode: widget.focusNode,
+            autofocus: widget.autofocus,
+            onFocusChange: (f) => setState(() => _focused = f),
+            onTap: widget.onPressed,
+            child: innerContent,
+          )
+        : Opacity(opacity: 0.65, child: innerContent);
+
+    if (widget.tooltip != null && widget.tooltip!.isNotEmpty) {
+      return Tooltip(
+        message: widget.tooltip!,
+        child: wrapped,
+      );
+    }
+    return wrapped;
   }
 }
 

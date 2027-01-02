@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.10.3",
-  "build_number": "278",
-  "buildNumber": 278,
+  "version": "1.10.4",
+  "build_number": "279",
+  "buildNumber": 279,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.10.3+278/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.10.4+279/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.10.3+278: Settings Add-ons inline search & Update All, plus OM AI persistent update badge and 24h modal cooldown."
+  "notes": "v1.10.4+279: VOD Hub persistent Provider switcher pill and side-by-side Direct Source / External Sources buttons on VOD title details."
 }
