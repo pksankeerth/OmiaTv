@@ -223,7 +223,7 @@ class StalkerPortalClient {
     final merged = <String, String>{
       'mac': encodedMac,
       'stb_lang': 'en',
-      'timezone': 'GMT',
+      'timezone': 'UTC',
     };
     for (final entry in cookies.entries) {
       final key = entry.key.trim();
@@ -233,6 +233,117 @@ class StalkerPortalClient {
       }
     }
     return merged.entries.map((e) => '${e.key}=${e.value}').join('; ');
+  }
+
+  /// Classifies an HTTP 403 response into either a Cloudflare/WAF challenge
+  /// or a portal-level rejection, returning a sanitized diagnostic label.
+  static String classify403Response(http.Response res) {
+    final raw = utf8.decode(res.bodyBytes, allowMalformed: true);
+    final lower = raw.toLowerCase();
+    if (lower.contains('cloudflare') ||
+        lower.contains('cf-ray') ||
+        lower.contains('just a moment')) {
+      return 'Cloudflare / WAF Challenge (403)';
+    }
+    final sanitized = raw
+        .replaceAll(RegExp(r'Bearer\s+[A-Za-z0-9\-._~+/]+=*', caseSensitive: false), 'Bearer [redacted]')
+        .replaceAll(RegExp(r'mac=[^;\s&]+', caseSensitive: false), 'mac=[redacted]')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (sanitized.isEmpty || isHtmlResponse(res)) {
+      return 'Portal Rejected Headers/MAC/IP (403)';
+    }
+    final snippet = sanitized.length > 90 ? '${sanitized.substring(0, 90)}...' : sanitized;
+    return 'Portal Rejected Headers/MAC/IP (403) — $snippet';
+  }
+
+  /// Derives deterministic MAG250 `sn`, `device_id`, `device_id2`, and
+  /// `signature` values from [normalizedMac] so every `get_profile` call is
+  /// consistent.
+  static ({String sn, String deviceId, String deviceId2, String signature})
+      deriveDeviceIds(String normalizedMac) {
+    final mac = normalizeMac(normalizedMac);
+    final macHash = _sha256UpperHex(mac);
+    final sn = macHash.substring(0, 13);
+    final deviceId = _sha256UpperHex('$mac:device_id');
+    final deviceId2 = _sha256UpperHex('$sn:$mac');
+    final signature = _sha256UpperHex('$sn$mac$deviceId$deviceId2');
+    return (
+      sn: sn,
+      deviceId: deviceId,
+      deviceId2: deviceId2,
+      signature: signature,
+    );
+  }
+
+  static String _sha256UpperHex(String input) {
+    const k = <int>[
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+    final bytes = utf8.encode(input);
+    final bitLen = bytes.length * 8;
+    final paddedLen = ((bytes.length + 9 + 63) ~/ 64) * 64;
+    final msg = List<int>.filled(paddedLen, 0);
+    for (int i = 0; i < bytes.length; i++) {
+      msg[i] = bytes[i];
+    }
+    msg[bytes.length] = 0x80;
+    for (int i = 0; i < 8; i++) {
+      msg[paddedLen - 1 - i] = (bitLen >> (i * 8)) & 0xff;
+    }
+
+    int h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+    int h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+
+    int rotr(int x, int n) => ((x & 0xffffffff) >> n) | ((x << (32 - n)) & 0xffffffff);
+
+    final w = List<int>.filled(64, 0);
+    for (int offset = 0; offset < paddedLen; offset += 64) {
+      for (int i = 0; i < 16; i++) {
+        final j = offset + i * 4;
+        w[i] = ((msg[j] << 24) | (msg[j + 1] << 16) | (msg[j + 2] << 8) | msg[j + 3]) & 0xffffffff;
+      }
+      for (int i = 16; i < 64; i++) {
+        final s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ ((w[i - 15] & 0xffffffff) >> 3);
+        final s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ ((w[i - 2] & 0xffffffff) >> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & 0xffffffff;
+      }
+      int a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (int i = 0; i < 64; i++) {
+        final S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        final ch = (e & f) ^ ((~e & 0xffffffff) & g);
+        final temp1 = (h + S1 + ch + k[i] + w[i]) & 0xffffffff;
+        final S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        final maj = (a & b) ^ (a & c) ^ (b & c);
+        final temp2 = (S0 + maj) & 0xffffffff;
+        h = g;
+        g = f;
+        f = e;
+        e = (d + temp1) & 0xffffffff;
+        d = c;
+        c = b;
+        b = a;
+        a = (temp1 + temp2) & 0xffffffff;
+      }
+      h0 = (h0 + a) & 0xffffffff;
+      h1 = (h1 + b) & 0xffffffff;
+      h2 = (h2 + c) & 0xffffffff;
+      h3 = (h3 + d) & 0xffffffff;
+      h4 = (h4 + e) & 0xffffffff;
+      h5 = (h5 + f) & 0xffffffff;
+      h6 = (h6 + g) & 0xffffffff;
+      h7 = (h7 + h) & 0xffffffff;
+    }
+    String hex32(int v) => (v & 0xffffffff).toRadixString(16).padLeft(8, '0').toUpperCase();
+    return '${hex32(h0)}${hex32(h1)}${hex32(h2)}${hex32(h3)}'
+        '${hex32(h4)}${hex32(h5)}${hex32(h6)}${hex32(h7)}';
   }
 
   /// Logs the HTTP 403 status code and first 200 characters of the response
@@ -483,8 +594,7 @@ class StalkerPortalClient {
     final finalUrl = res.request?.url.toString() ?? '';
     final urlPart = finalUrl.isNotEmpty ? ' ($finalUrl)' : '';
     if (res.statusCode == 403) {
-      final snippet = extractDiagnosticSnippet(res);
-      return 'HTTP 403$urlPart — $snippet';
+      return '${classify403Response(res)}$urlPart';
     }
     if (res.statusCode == 401) {
       return 'MAC rejected / unauthorized (HTTP 401)$urlPart';
@@ -536,7 +646,7 @@ class StalkerPortalClient {
         <String, Object?>{
           'url': initialUri.toString(),
           'headers': requestHeaders,
-          'connectTimeoutMs': 15000,
+          'connectTimeoutMs': timeout.inMilliseconds.clamp(1000, 30000),
           'readTimeoutMs': timeout.inMilliseconds.clamp(1000, 60000),
         },
       );
@@ -806,11 +916,24 @@ class StalkerPortalClient {
         );
 
         Map<String, dynamic>? profileData;
-        final profileUri = buildActionUri(endpoint, const {
+        final deviceIds = deriveDeviceIds(normMac);
+        final profileUri = buildActionUri(endpoint, {
           'type': 'stb',
           'action': 'get_profile',
           'hd': '1',
+          'ver':
+              'ImageDescription: 0.2.18-r14-pub-250; ImageDate: Fri Jan 15 15:20:44 EET 2016; PORTAL version: 5.1.0; API Version: JS API version: 328; STB API version: 134; Player Engine version: 0x566',
+          'num_banks': '2',
+          'sn': deviceIds.sn,
           'stb_type': 'MAG250',
+          'image_version': '218',
+          'video_out': 'hdmi',
+          'device_id': deviceIds.deviceId,
+          'device_id2': deviceIds.deviceId2,
+          'signature': deviceIds.signature,
+          'auth_second_step': '1',
+          'hw_version': '1.7-BD-00',
+          'not_valid_token': '0',
           'JsHttpRequest': '1-xml',
         });
 
@@ -1962,6 +2085,614 @@ class StalkerPortalClient {
     if (dt != null) return dt.millisecondsSinceEpoch ~/ 1000;
     return 0;
   }
+  static String _formatNetworkError(Object e) {
+    if (e is TimeoutException) return 'Timed out';
+    if (e is FormatException) return 'Invalid JSON / HTML response';
+    final msg = e.toString();
+    final lower = msg.toLowerCase();
+    if (lower.contains('socketexception') || lower.contains('failed host lookup')) {
+      return 'DNS / Socket error';
+    }
+    if (lower.contains('handshakeexception') || lower.contains('certificate')) {
+      return 'TLS Handshake error';
+    }
+    final sanitized = msg
+        .replaceAll(RegExp(r'Bearer\s+[A-Za-z0-9\-._~+/]+=*', caseSensitive: false), 'Bearer [redacted]')
+        .replaceAll(RegExp(r'mac=[^;\s&]+', caseSensitive: false), 'mac=[redacted]')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return sanitized.length > 100 ? '${sanitized.substring(0, 100)}...' : sanitized;
+  }
+
+  /// Runs a non-blocking, stage-by-stage Stalker diagnostic with a hard 7s
+  /// per-stage timeout and live progress callbacks.
+  static Future<StalkerDiagnosticReport> runStageByStageDiagnostic({
+    required String sourceName,
+    required String rawUrl,
+    required String macAddress,
+    String customHeader = '',
+    StalkerCancelToken? cancelToken,
+    Duration stageTimeout = const Duration(seconds: 7),
+    void Function(StalkerDiagnosticReport report)? onUpdate,
+  }) async {
+    final token = cancelToken ?? StalkerCancelToken();
+    final normMac = normalizeMac(macAddress);
+    final totalSw = Stopwatch()..start();
+
+    var stages = <StalkerDiagnosticStage>[
+      const StalkerDiagnosticStage(
+        stepNumber: 1,
+        name: 'DNS / Connect',
+        status: StalkerStageStatus.pending,
+        detail: 'Waiting...',
+      ),
+      const StalkerDiagnosticStage(
+        stepNumber: 2,
+        name: 'Handshake (action=handshake)',
+        status: StalkerStageStatus.pending,
+        detail: 'Waiting...',
+      ),
+      const StalkerDiagnosticStage(
+        stepNumber: 3,
+        name: 'Get Profile (action=get_profile)',
+        status: StalkerStageStatus.pending,
+        detail: 'Waiting...',
+      ),
+      const StalkerDiagnosticStage(
+        stepNumber: 4,
+        name: 'Catalog Probe (get_genres / get_categories)',
+        status: StalkerStageStatus.pending,
+        detail: 'Waiting...',
+      ),
+    ];
+
+    String resolvedEndpoint = '';
+    bool overallOk = false;
+
+    StalkerDiagnosticReport emit({
+      required bool isRunning,
+      required String summary,
+    }) {
+      final report = StalkerDiagnosticReport(
+        sourceName: sourceName,
+        portalUrl: rawUrl.trim(),
+        resolvedEndpoint: resolvedEndpoint,
+        stages: List<StalkerDiagnosticStage>.unmodifiable(stages),
+        isRunning: isRunning,
+        isCancelled: token.isCancelled,
+        overallOk: overallOk,
+        totalLatencyMs: totalSw.elapsedMilliseconds,
+        summary: summary,
+      );
+      onUpdate?.call(report);
+      return report;
+    }
+
+    void updateStage(
+      int index, {
+      required StalkerStageStatus status,
+      int? httpStatus,
+      int latencyMs = 0,
+      required String detail,
+    }) {
+      stages[index] = StalkerDiagnosticStage(
+        stepNumber: stages[index].stepNumber,
+        name: stages[index].name,
+        status: status,
+        httpStatus: httpStatus,
+        latencyMs: latencyMs,
+        detail: detail,
+      );
+    }
+
+    if (normMac.isEmpty) {
+      updateStage(0, status: StalkerStageStatus.failed, detail: 'Missing MAC address');
+      for (int i = 1; i < 4; i++) {
+        updateStage(i, status: StalkerStageStatus.skipped, detail: 'Skipped');
+      }
+      totalSw.stop();
+      return emit(isRunning: false, summary: 'Invalid MAC address');
+    }
+
+    final parsedInfo = _parsePortalBase(rawUrl);
+    if (parsedInfo == null) {
+      updateStage(0, status: StalkerStageStatus.failed, detail: 'Invalid portal URL');
+      for (int i = 1; i < 4; i++) {
+        updateStage(i, status: StalkerStageStatus.skipped, detail: 'Skipped');
+      }
+      totalSw.stop();
+      return emit(isRunning: false, summary: 'Invalid Stalker Portal URL');
+    }
+
+    final client = http.Client();
+    token.attachClient(client);
+
+    try {
+      // ── Stage 1: DNS / Connect ─────────────────────────────────────────────
+      updateStage(0, status: StalkerStageStatus.running, detail: 'Connecting...');
+      emit(isRunning: true, summary: 'Stage 1/4: DNS / Connect...');
+      if (token.isCancelled) {
+        return emit(isRunning: false, summary: 'Cancelled');
+      }
+
+      final connectUri = Uri.parse('${parsedInfo.host}${parsedInfo.basePath}/c/');
+      final stage1Sw = Stopwatch()..start();
+      try {
+        final probeRes = await _getWithRedirects(
+          connectUri,
+          headers: buildHeaders(
+            mac: normMac,
+            customHeader: customHeader,
+            referer: '${parsedInfo.host}${parsedInfo.basePath}/c/',
+          ),
+          normalizedMac: normMac,
+          timeout: stageTimeout,
+          client: client,
+        ).timeout(stageTimeout);
+        stage1Sw.stop();
+        final hostLabel = Uri.tryParse(rawUrl.trim())?.host ?? parsedInfo.host;
+        updateStage(
+          0,
+          status: StalkerStageStatus.success,
+          httpStatus: probeRes.statusCode,
+          latencyMs: stage1Sw.elapsedMilliseconds,
+          detail: 'Reachable ($hostLabel) • HTTP ${probeRes.statusCode} • ${stage1Sw.elapsedMilliseconds}ms',
+        );
+      } catch (e) {
+        stage1Sw.stop();
+        if (token.isCancelled) {
+          updateStage(0, status: StalkerStageStatus.cancelled, detail: 'Cancelled');
+          return emit(isRunning: false, summary: 'Cancelled');
+        }
+        final errText = _formatNetworkError(e);
+        updateStage(
+          0,
+          status: StalkerStageStatus.failed,
+          latencyMs: stage1Sw.elapsedMilliseconds,
+          detail: '$errText (${stage1Sw.elapsedMilliseconds}ms)',
+        );
+        for (int i = 1; i < 4; i++) {
+          updateStage(i, status: StalkerStageStatus.skipped, detail: 'Skipped (Stage 1 failed)');
+        }
+        totalSw.stop();
+        return emit(isRunning: false, summary: errText);
+      }
+
+      if (token.isCancelled) {
+        return emit(isRunning: false, summary: 'Cancelled');
+      }
+
+      // ── Stage 2: Handshake (action=handshake) ──────────────────────────────
+      updateStage(1, status: StalkerStageStatus.running, detail: 'Running handshake...');
+      emit(isRunning: true, summary: 'Stage 2/4: Handshake...');
+
+      // Ordered probe: primary stalker_portal/server/load.php (or entered .php),
+      // then fallback /server/load.php, /portal.php, and /c/ path detection once on 404/403.
+      final base = '${parsedInfo.host}${parsedInfo.basePath}';
+      final probeOrder = <String>[];
+      final seenProbe = <String>{};
+      void addProbe(String u) {
+        final k = u.trim().toLowerCase();
+        if (u.trim().isNotEmpty && seenProbe.add(k)) probeOrder.add(u.trim());
+      }
+
+      if (parsedInfo.isPhpPath) {
+        addProbe('${parsedInfo.host}${parsedInfo.cleanPath}');
+      }
+      addProbe('$base/stalker_portal/server/load.php');
+      addProbe('$base/server/load.php');
+      addProbe('$base/portal.php');
+      addProbe('${parsedInfo.host}/stalker_portal/server/load.php');
+      addProbe('${parsedInfo.host}/server/load.php');
+
+      final cookieJar = <String, String>{};
+      String hsToken = '';
+      int? lastHsStatus;
+      String lastHsError = 'Handshake failed';
+      final stage2Sw = Stopwatch()..start();
+
+      for (int idx = 0; idx < probeOrder.length; idx++) {
+        if (token.isCancelled) {
+          updateStage(1, status: StalkerStageStatus.cancelled, detail: 'Cancelled');
+          return emit(isRunning: false, summary: 'Cancelled');
+        }
+        final endpoint = probeOrder[idx];
+        final referer = buildReferer(endpoint);
+        final headers = buildHeaders(
+          mac: normMac,
+          customHeader: customHeader,
+          referer: referer,
+          cookies: cookieJar,
+        );
+        final hsUri = buildActionUri(endpoint, const {
+          'type': 'stb',
+          'action': 'handshake',
+          'token': '',
+          'JsHttpRequest': '1-xml',
+        });
+
+        try {
+          final res = await _getWithRedirects(
+            hsUri,
+            headers: headers,
+            normalizedMac: normMac,
+            cookieJar: cookieJar,
+            timeout: stageTimeout,
+            client: client,
+          ).timeout(stageTimeout);
+          lastHsStatus = res.statusCode;
+
+          if (res.statusCode == 403) {
+            _logForbiddenResponse('diag_handshake', hsUri, res);
+            lastHsError = classify403Response(res);
+            // Fallback probe on 404/403 continues to next candidate
+            continue;
+          }
+          if (res.statusCode == 404) {
+            lastHsError = 'HTTP 404 ($endpoint)';
+            continue;
+          }
+          if (res.statusCode == 401) {
+            lastHsError = 'HTTP 401 Unauthorized';
+            continue;
+          }
+          if (res.statusCode < 200 || res.statusCode >= 300) {
+            lastHsError = 'HTTP ${res.statusCode}';
+            continue;
+          }
+          if (isHtmlResponse(res)) {
+            lastHsError = 'HTML returned instead of JSON (HTTP ${res.statusCode})';
+            continue;
+          }
+          final bodyText = utf8.decode(res.bodyBytes, allowMalformed: true).trim();
+          final dynamic decoded = jsonDecode(bodyText);
+          if (decoded is! Map) {
+            lastHsError = 'Invalid JSON structure';
+            continue;
+          }
+          final map = Map<String, dynamic>.from(decoded);
+          final tok = _extractToken(map);
+          if (tok.isNotEmpty || map.containsKey('js')) {
+            resolvedEndpoint = endpoint;
+            hsToken = tok;
+            break;
+          }
+          lastHsError = 'Missing token/js in response';
+        } on FormatException {
+          lastHsError = 'FormatException: HTML/non-JSON returned';
+          continue;
+        } catch (e) {
+          if (token.isCancelled) {
+            updateStage(1, status: StalkerStageStatus.cancelled, detail: 'Cancelled');
+            return emit(isRunning: false, summary: 'Cancelled');
+          }
+          lastHsError = _formatNetworkError(e);
+          continue;
+        }
+      }
+      stage2Sw.stop();
+
+      if (resolvedEndpoint.isEmpty) {
+        updateStage(
+          1,
+          status: StalkerStageStatus.failed,
+          httpStatus: lastHsStatus,
+          latencyMs: stage2Sw.elapsedMilliseconds,
+          detail: '$lastHsError (${stage2Sw.elapsedMilliseconds}ms)',
+        );
+        for (int i = 2; i < 4; i++) {
+          updateStage(i, status: StalkerStageStatus.skipped, detail: 'Skipped (Handshake failed)');
+        }
+        totalSw.stop();
+        return emit(isRunning: false, summary: lastHsError);
+      }
+
+      updateStage(
+        1,
+        status: hsToken.isNotEmpty ? StalkerStageStatus.success : StalkerStageStatus.warning,
+        httpStatus: lastHsStatus ?? 200,
+        latencyMs: stage2Sw.elapsedMilliseconds,
+        detail: 'HTTP ${lastHsStatus ?? 200} • Token: ${hsToken.isNotEmpty ? 'Yes' : 'No'} • ${stage2Sw.elapsedMilliseconds}ms',
+      );
+
+      if (token.isCancelled) {
+        return emit(isRunning: false, summary: 'Cancelled');
+      }
+
+      // ── Stage 3: Get Profile (action=get_profile) ──────────────────────────
+      updateStage(2, status: StalkerStageStatus.running, detail: 'Fetching profile...');
+      emit(isRunning: true, summary: 'Stage 3/4: Get Profile...');
+
+      final referer = buildReferer(resolvedEndpoint);
+      final authedHeaders = buildHeaders(
+        mac: normMac,
+        token: hsToken,
+        customHeader: customHeader,
+        referer: referer,
+        cookies: cookieJar,
+      );
+      final deviceIds = deriveDeviceIds(normMac);
+      final profileUri = buildActionUri(resolvedEndpoint, {
+        'type': 'stb',
+        'action': 'get_profile',
+        'hd': '1',
+        'ver':
+            'ImageDescription: 0.2.18-r14-pub-250; ImageDate: Fri Jan 15 15:20:44 EET 2016; PORTAL version: 5.1.0; API Version: JS API version: 328; STB API version: 134; Player Engine version: 0x566',
+        'num_banks': '2',
+        'sn': deviceIds.sn,
+        'stb_type': 'MAG250',
+        'image_version': '218',
+        'video_out': 'hdmi',
+        'device_id': deviceIds.deviceId,
+        'device_id2': deviceIds.deviceId2,
+        'signature': deviceIds.signature,
+        'auth_second_step': '1',
+        'hw_version': '1.7-BD-00',
+        'not_valid_token': '0',
+        'JsHttpRequest': '1-xml',
+      });
+
+      final stage3Sw = Stopwatch()..start();
+      bool profileAccepted = false;
+      String stage3Error = '';
+      int? stage3Status;
+      try {
+        final profRes = await _getWithRedirects(
+          profileUri,
+          headers: authedHeaders,
+          normalizedMac: normMac,
+          cookieJar: cookieJar,
+          timeout: stageTimeout,
+          client: client,
+        ).timeout(stageTimeout);
+        stage3Sw.stop();
+        stage3Status = profRes.statusCode;
+
+        if (profRes.statusCode == 403) {
+          _logForbiddenResponse('diag_get_profile', profileUri, profRes);
+          stage3Error = classify403Response(profRes);
+        } else if (profRes.statusCode == 401) {
+          stage3Error = 'HTTP 401 • MAC/Device rejected (No)';
+        } else if (profRes.statusCode < 200 || profRes.statusCode >= 300) {
+          stage3Error = 'HTTP ${profRes.statusCode}';
+        } else if (isHtmlResponse(profRes)) {
+          stage3Error = 'HTML returned instead of JSON (HTTP ${profRes.statusCode})';
+        } else {
+          final bodyText = utf8.decode(profRes.bodyBytes, allowMalformed: true).trim();
+          final dynamic decoded = jsonDecode(bodyText);
+          if (decoded is Map) {
+            final map = Map<String, dynamic>.from(decoded);
+            if (_isUnauthorizedProfile(map)) {
+              stage3Error = 'HTTP ${profRes.statusCode} • MAC/Device accepted: No';
+            } else {
+              profileAccepted = true;
+            }
+          } else {
+            stage3Error = 'Invalid JSON structure';
+          }
+        }
+      } on FormatException {
+        stage3Sw.stop();
+        stage3Error = 'FormatException: HTML/non-JSON returned';
+      } catch (e) {
+        stage3Sw.stop();
+        if (token.isCancelled) {
+          updateStage(2, status: StalkerStageStatus.cancelled, detail: 'Cancelled');
+          return emit(isRunning: false, summary: 'Cancelled');
+        }
+        stage3Error = _formatNetworkError(e);
+      }
+
+      if (!profileAccepted) {
+        updateStage(
+          2,
+          status: StalkerStageStatus.failed,
+          httpStatus: stage3Status,
+          latencyMs: stage3Sw.elapsedMilliseconds,
+          detail: '$stage3Error (${stage3Sw.elapsedMilliseconds}ms)',
+        );
+        updateStage(3, status: StalkerStageStatus.skipped, detail: 'Skipped (Profile failed)');
+        totalSw.stop();
+        return emit(isRunning: false, summary: stage3Error);
+      }
+
+      updateStage(
+        2,
+        status: StalkerStageStatus.success,
+        httpStatus: stage3Status,
+        latencyMs: stage3Sw.elapsedMilliseconds,
+        detail: 'HTTP $stage3Status • MAC/Device accepted: Yes • ${stage3Sw.elapsedMilliseconds}ms',
+      );
+
+      if (token.isCancelled) {
+        return emit(isRunning: false, summary: 'Cancelled');
+      }
+
+      // ── Stage 4: Catalog Probe (get_genres / get_categories) ───────────────
+      updateStage(3, status: StalkerStageStatus.running, detail: 'Probing live & VOD catalogs...');
+      emit(isRunning: true, summary: 'Stage 4/4: Catalog Probe...');
+
+      final stage4Sw = Stopwatch()..start();
+      int liveGenreCount = 0;
+      int vodCatCount = 0;
+      int? stage4Status;
+      String stage4Error = '';
+
+      try {
+        final genreUri = buildActionUri(resolvedEndpoint, const {
+          'type': 'itv',
+          'action': 'get_genres',
+          'JsHttpRequest': '1-xml',
+        });
+        final gRes = await _getWithRedirects(
+          genreUri,
+          headers: authedHeaders,
+          normalizedMac: normMac,
+          cookieJar: cookieJar,
+          timeout: stageTimeout,
+          client: client,
+        ).timeout(stageTimeout);
+        stage4Status = gRes.statusCode;
+
+        if (gRes.statusCode == 403) {
+          _logForbiddenResponse('diag_get_genres', genreUri, gRes);
+          stage4Error = classify403Response(gRes);
+        } else if (gRes.statusCode >= 200 && gRes.statusCode < 300 && !isHtmlResponse(gRes)) {
+          final gDecoded = jsonDecode(utf8.decode(gRes.bodyBytes, allowMalformed: true).trim());
+          if (gDecoded is Map && gDecoded['js'] is List) {
+            liveGenreCount = (gDecoded['js'] as List).length;
+          }
+        } else if (gRes.statusCode >= 400) {
+          stage4Error = 'get_genres HTTP ${gRes.statusCode}';
+        }
+
+        if (stage4Error.isEmpty && !token.isCancelled) {
+          final vodUri = buildActionUri(resolvedEndpoint, const {
+            'type': 'vod',
+            'action': 'get_categories',
+            'JsHttpRequest': '1-xml',
+          });
+          final vRes = await _getWithRedirects(
+            vodUri,
+            headers: authedHeaders,
+            normalizedMac: normMac,
+            cookieJar: cookieJar,
+            timeout: stageTimeout,
+            client: client,
+          ).timeout(stageTimeout);
+          stage4Status = vRes.statusCode;
+          if (vRes.statusCode == 403) {
+            _logForbiddenResponse('diag_get_categories', vodUri, vRes);
+            stage4Error = classify403Response(vRes);
+          } else if (vRes.statusCode >= 200 && vRes.statusCode < 300 && !isHtmlResponse(vRes)) {
+            final vDecoded = jsonDecode(utf8.decode(vRes.bodyBytes, allowMalformed: true).trim());
+            if (vDecoded is Map && vDecoded['js'] is List) {
+              vodCatCount = (vDecoded['js'] as List).length;
+            }
+          }
+        }
+      } on FormatException {
+        stage4Error = 'FormatException: HTML/non-JSON returned';
+      } catch (e) {
+        if (token.isCancelled) {
+          updateStage(3, status: StalkerStageStatus.cancelled, detail: 'Cancelled');
+          return emit(isRunning: false, summary: 'Cancelled');
+        }
+        stage4Error = _formatNetworkError(e);
+      }
+      stage4Sw.stop();
+
+      if (stage4Error.isNotEmpty) {
+        updateStage(
+          3,
+          status: StalkerStageStatus.failed,
+          httpStatus: stage4Status,
+          latencyMs: stage4Sw.elapsedMilliseconds,
+          detail: '$stage4Error (${stage4Sw.elapsedMilliseconds}ms)',
+        );
+        totalSw.stop();
+        return emit(isRunning: false, summary: stage4Error);
+      }
+
+      overallOk = true;
+      updateStage(
+        3,
+        status: StalkerStageStatus.success,
+        httpStatus: stage4Status,
+        latencyMs: stage4Sw.elapsedMilliseconds,
+        detail: 'HTTP ${stage4Status ?? 200} • Live: $liveGenreCount genres • VOD: $vodCatCount categories • ${stage4Sw.elapsedMilliseconds}ms',
+      );
+      totalSw.stop();
+      return emit(
+        isRunning: false,
+        summary: 'Online (Live: $liveGenreCount genres, VOD: $vodCatCount categories)',
+      );
+    } finally {
+      token.detachClient();
+      client.close();
+    }
+  }
+}
+
+/// Cancellation handle for [StalkerPortalClient.runStageByStageDiagnostic].
+class StalkerCancelToken {
+  bool _cancelled = false;
+  http.Client? _client;
+
+  bool get isCancelled => _cancelled;
+
+  void attachClient(http.Client client) {
+    _client = client;
+    if (_cancelled) {
+      try {
+        client.close();
+      } catch (_) {}
+    }
+  }
+
+  void detachClient() {
+    _client = null;
+  }
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    try {
+      _client?.close();
+    } catch (_) {}
+  }
+}
+
+enum StalkerStageStatus {
+  pending,
+  running,
+  success,
+  warning,
+  failed,
+  skipped,
+  cancelled,
+}
+
+class StalkerDiagnosticStage {
+  final int stepNumber;
+  final String name;
+  final StalkerStageStatus status;
+  final int? httpStatus;
+  final int latencyMs;
+  final String detail;
+
+  const StalkerDiagnosticStage({
+    required this.stepNumber,
+    required this.name,
+    required this.status,
+    this.httpStatus,
+    this.latencyMs = 0,
+    this.detail = '',
+  });
+}
+
+class StalkerDiagnosticReport {
+  final String sourceName;
+  final String portalUrl;
+  final String resolvedEndpoint;
+  final List<StalkerDiagnosticStage> stages;
+  final bool isRunning;
+  final bool isCancelled;
+  final bool overallOk;
+  final int totalLatencyMs;
+  final String summary;
+
+  const StalkerDiagnosticReport({
+    required this.sourceName,
+    required this.portalUrl,
+    required this.resolvedEndpoint,
+    required this.stages,
+    required this.isRunning,
+    required this.isCancelled,
+    required this.overallOk,
+    required this.totalLatencyMs,
+    required this.summary,
+  });
 }
 
 /// VOD Movie or Series category returned by Stalker `get_categories`.

@@ -13,6 +13,14 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.10.1',
+      title: 'Fix: Stalker MAG250 Header Parity & Non-Blocking Stage-by-Stage TEST Diagnostics',
+      changes: [
+        'Enforced full MAG250 STB header parity across Stalker handshake, get_profile, get_genres, get_all_channels, VOD/Series categories/lists, and create_link (timezone=UTC, Referer, Bearer token, deterministic sn/device_id/device_id2/signature)',
+        'Replaced blocking TEST CONNECTION call with a live, cancellable stage-by-stage diagnostic modal (DNS/Connect, Handshake, Get Profile, Catalog Probe) with 7s per-stage timeouts and exact 403 classification',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.10.0',
       title: 'Seek Preview Thumbnail Card with WebVTT Sprite & Native Frame Support',
       changes: [

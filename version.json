@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.10.0",
-  "build_number": "275",
-  "buildNumber": 275,
+  "version": "1.10.1",
+  "build_number": "276",
+  "buildNumber": 276,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.10.0+275/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.10.1+276/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.10.0+275: Floating liquid-glass seek-preview thumbnail card with WebVTT sprite support, debounced Android/Fire TV frame extraction, and smooth D-pad/touch/hover scrubbing."
+  "notes": "v1.10.1+276: Full Stalker/MAG250 header parity and non-blocking stage-by-stage TEST diagnostics."
 }

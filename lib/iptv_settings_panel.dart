@@ -8,6 +8,7 @@ import 'iptv_ingestion.dart';
 import 'iptv_service.dart';
 import 'profile_storage.dart';
 import 'services/parental_control_service.dart';
+import 'services/stalker_portal_client.dart';
 import 'settings_screen.dart';
 import 'settings_theme_store.dart';
 import 'tv_focus.dart';
@@ -203,161 +204,36 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
 
   Future<void> _runTestConnectionModal() async {
     if (_isTestingConnection) return;
-    setState(() => _isTestingConnection = true);
-    final results = await FloxIptvIngestionService.testActiveConnectionsDetailed();
-    if (!mounted) return;
-    final summary = results.isEmpty
-        ? 'No IPTV playlist configured to test.'
-        : results
-            .map((r) =>
-                '${r.name}: ${r.ok ? r.auth : r.status} (${r.latencyMs}ms${r.connections != '—' ? ', ${r.connections}' : ''})')
-            .join(' • ');
-    setState(() {
-      _isTestingConnection = false;
-      _connectionTestStatus = summary;
-    });
-    if (results.isEmpty) {
-      _showSnack(summary);
-      if (_testConnectionRowFocus.canRequestFocus) {
-        _testConnectionRowFocus.requestFocus();
-      }
+    final sources = FloxSettingsStore.iptvSources.toList();
+    final fallbackUrl = FloxSettingsStore.connectionById('iptv').serverUrl.trim();
+    if (sources.isEmpty && fallbackUrl.isEmpty) {
+      const msg = 'No IPTV playlist configured to test.';
+      setState(() => _connectionTestStatus = msg);
+      _showSnack(msg);
+      safeRequestFocus(_testConnectionRowFocus, isMounted: () => mounted);
       return;
     }
 
-    await showDialog<void>(
+    setState(() => _isTestingConnection = true);
+    final summary = await showDialog<String>(
       context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: _bg,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: Colors.white12),
-        ),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560, maxHeight: 460),
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'IPTV Connection Diagnostics',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: FloxTypography.sectionHeaderSize,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Flexible(
-                  child: ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: results.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
-                    itemBuilder: (_, idx) {
-                      final r = results[idx];
-                      final badgeColor = r.ok ? _emerald : _crimson;
-                      return Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: _surface,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: badgeColor.withValues(alpha: 0.45),
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    r.name,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: FloxTypography.bodyTitleSize,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: badgeColor.withValues(alpha: 0.16),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    r.ok ? 'ONLINE' : 'ERROR',
-                                    style: TextStyle(
-                                      color: badgeColor,
-                                      fontSize: FloxTypography.badgeSize,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              'Server: ${r.server}  •  Auth: ${r.auth}  •  Latency: ${r.latencyMs}ms',
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.78),
-                                fontSize: FloxTypography.subtitleSize,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'Active / Max Connections: ${r.connections}'
-                              '${!r.ok ? '  •  ${r.status}' : ''}',
-                              style: TextStyle(
-                                color: r.ok
-                                    ? Colors.white.withValues(alpha: 0.6)
-                                    : const Color(0xFFFCA5A5),
-                                fontSize: FloxTypography.subtitleSize,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FloxTvFocusable(
-                    borderRadius: BorderRadius.circular(9),
-                    onTap: () => Navigator.of(ctx).pop(),
-                    builder: (_, focused) => Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 18, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: focused ? _accent : _surface,
-                        borderRadius: BorderRadius.circular(9),
-                        border: Border.all(
-                          color: focused ? _accent : Colors.white24,
-                        ),
-                      ),
-                      child: Text(
-                        'Close',
-                        style: TextStyle(
-                          color: focused ? _bg : Colors.white,
-                          fontSize: FloxTypography.bodyTitleSize,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+      barrierDismissible: true,
+      builder: (_) => _IptvDiagnosticsDialog(
+        sources: sources,
+        bg: _bg,
+        surface: _surface,
+        accent: _accent,
+        emerald: _emerald,
+        crimson: _crimson,
       ),
     );
-
+    if (!mounted) return;
+    setState(() {
+      _isTestingConnection = false;
+      if (summary != null && summary.isNotEmpty) {
+        _connectionTestStatus = summary;
+      }
+    });
     safeRequestFocus(_testConnectionRowFocus, isMounted: () => mounted);
   }
 
@@ -3116,6 +2992,469 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _IptvDiagnosticsDialog extends StatefulWidget {
+  final List<IptvPlaylistSource> sources;
+  final Color bg;
+  final Color surface;
+  final Color accent;
+  final Color emerald;
+  final Color crimson;
+
+  const _IptvDiagnosticsDialog({
+    required this.sources,
+    required this.bg,
+    required this.surface,
+    required this.accent,
+    required this.emerald,
+    required this.crimson,
+  });
+
+  @override
+  State<_IptvDiagnosticsDialog> createState() => _IptvDiagnosticsDialogState();
+}
+
+class _IptvDiagnosticsDialogState extends State<_IptvDiagnosticsDialog> {
+  final StalkerCancelToken _cancelToken = StalkerCancelToken();
+  final FocusNode _actionBtnFocus =
+      FocusNode(debugLabel: 'iptv_diag_action_btn');
+  final Map<String, StalkerDiagnosticReport> _stalkerReports = {};
+  final List<({
+    String name,
+    String server,
+    String auth,
+    int latencyMs,
+    String connections,
+    bool ok,
+    String status,
+  })> _otherResults = [];
+
+  bool _isRunning = true;
+  bool _disposed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed && mounted && _actionBtnFocus.canRequestFocus) {
+        _actionBtnFocus.requestFocus();
+      }
+    });
+    unawaited(_runAll());
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _cancelToken.cancel();
+    _actionBtnFocus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _runAll() async {
+    final stalkerSources = widget.sources
+        .where((s) => s.loginType == IptvSourceLoginType.stalkerLogin)
+        .toList();
+    final hasNonStalker = widget.sources
+            .any((s) => s.loginType != IptvSourceLoginType.stalkerLogin) ||
+        widget.sources.isEmpty;
+
+    for (final src in stalkerSources) {
+      if (_disposed || _cancelToken.isCancelled) break;
+      final report = await StalkerPortalClient.runStageByStageDiagnostic(
+        sourceName: src.name,
+        rawUrl: src.serverOrUrl,
+        macAddress: src.macAddress,
+        customHeader: src.customHeader,
+        cancelToken: _cancelToken,
+        stageTimeout: const Duration(seconds: 7),
+        onUpdate: (r) {
+          if (_disposed || !mounted) return;
+          setState(() => _stalkerReports[src.id] = r);
+        },
+      );
+      if (_disposed || !mounted) return;
+      src.lastLatencyMs = report.totalLatencyMs;
+      src.serverStatus =
+          report.overallOk ? 'Online' : 'Error: ${report.summary}';
+      setState(() => _stalkerReports[src.id] = report);
+    }
+
+    if (hasNonStalker && !_disposed && !_cancelToken.isCancelled) {
+      try {
+        final detailed =
+            await FloxIptvIngestionService.testActiveConnectionsDetailed();
+        if (!_disposed && mounted) {
+          setState(() {
+            _otherResults.clear();
+            for (final r in detailed) {
+              final isStalker = stalkerSources.any((s) => s.name == r.name);
+              if (!isStalker) _otherResults.add(r);
+            }
+          });
+        }
+      } catch (_) {}
+    }
+
+    if (!_disposed && mounted) {
+      setState(() => _isRunning = false);
+    }
+  }
+
+  String _buildSummary() {
+    final parts = <String>[];
+    for (final r in _stalkerReports.values) {
+      parts.add('${r.sourceName}: ${r.summary} (${r.totalLatencyMs}ms)');
+    }
+    for (final r in _otherResults) {
+      parts.add(
+          '${r.name}: ${r.ok ? r.auth : r.status} (${r.latencyMs}ms${r.connections != '—' ? ', ${r.connections}' : ''})');
+    }
+    return parts.join(' • ');
+  }
+
+  void _handleActionButton() {
+    if (_isRunning) {
+      _cancelToken.cancel();
+      if (mounted) {
+        setState(() => _isRunning = false);
+      }
+      return;
+    }
+    Navigator.of(context).pop(_buildSummary());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stalkerList = widget.sources
+        .where((s) => s.loginType == IptvSourceLoginType.stalkerLogin)
+        .toList();
+
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) {
+          _cancelToken.cancel();
+        }
+      },
+      child: FocusTraversalGroup(
+        policy: OrderedTraversalPolicy(),
+        child: Dialog(
+          backgroundColor: widget.bg,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: Colors.white12),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 620, maxHeight: 540),
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'IPTV Connection Diagnostics',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: FloxTypography.sectionHeaderSize,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      FocusTraversalOrder(
+                        order: const NumericFocusOrder(1),
+                        child: FloxTvFocusable(
+                          focusNode: _actionBtnFocus,
+                          borderRadius: BorderRadius.circular(9),
+                          onTap: _handleActionButton,
+                          builder: (_, focused) => Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: focused
+                                  ? kFloxTvFocusFill
+                                  : (_isRunning
+                                      ? widget.crimson.withValues(alpha: 0.2)
+                                      : widget.surface),
+                              borderRadius: BorderRadius.circular(9),
+                              border: Border.all(
+                                color: focused
+                                    ? kFloxTvFocusFill
+                                    : (_isRunning
+                                        ? widget.crimson.withValues(alpha: 0.6)
+                                        : Colors.white24),
+                              ),
+                              boxShadow:
+                                  focused ? kFloxTvDoubleRingShadows : null,
+                            ),
+                            child: Text(
+                              _isRunning ? 'Cancel' : 'Close',
+                              style: TextStyle(
+                                color: focused
+                                    ? kFloxTvInvertedText
+                                    : Colors.white,
+                                fontSize: FloxTypography.bodyTitleSize,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: [
+                        for (final src in stalkerList)
+                          _buildStalkerCard(src, _stalkerReports[src.id]),
+                        for (final r in _otherResults) _buildOtherCard(r),
+                        if (stalkerList.isEmpty && _otherResults.isEmpty && _isRunning)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 20),
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: widget.accent,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                const Text(
+                                  'Probing configured IPTV endpoints...',
+                                  style: TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: FloxTypography.subtitleSize,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStalkerCard(
+    IptvPlaylistSource src,
+    StalkerDiagnosticReport? report,
+  ) {
+    final badgeColor = report == null || report.isRunning
+        ? widget.accent
+        : (report.overallOk ? widget.emerald : widget.crimson);
+    final badgeLabel = report == null
+        ? 'QUEUED'
+        : (report.isRunning
+            ? 'TESTING'
+            : (report.isCancelled
+                ? 'CANCELLED'
+                : (report.overallOk ? 'ONLINE' : 'FAILED')));
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: widget.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: badgeColor.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${src.name} (Stalker)',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: FloxTypography.bodyTitleSize,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  badgeLabel,
+                  style: TextStyle(
+                    color: badgeColor,
+                    fontSize: FloxTypography.badgeSize,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (report != null && report.resolvedEndpoint.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Endpoint: ${report.resolvedEndpoint}',
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.65),
+                fontSize: FloxTypography.subtitleSize,
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          if (report != null)
+            for (final stage in report.stages) _buildStageRow(stage)
+          else
+            Text(
+              'Waiting to start...',
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.6),
+                fontSize: FloxTypography.subtitleSize,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStageRow(StalkerDiagnosticStage stage) {
+    final (IconData icon, Color color) = switch (stage.status) {
+      StalkerStageStatus.pending => (Icons.radio_button_unchecked, Colors.white38),
+      StalkerStageStatus.running => (Icons.sync_rounded, widget.accent),
+      StalkerStageStatus.success => (Icons.check_circle_rounded, widget.emerald),
+      StalkerStageStatus.warning => (Icons.warning_amber_rounded, Colors.amber),
+      StalkerStageStatus.failed => (Icons.error_rounded, widget.crimson),
+      StalkerStageStatus.skipped => (Icons.remove_circle_outline, Colors.white38),
+      StalkerStageStatus.cancelled => (Icons.cancel_outlined, Colors.amber),
+    };
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 16, color: color),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${stage.stepNumber}. ${stage.name}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: FloxTypography.subtitleSize,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  stage.detail,
+                  style: TextStyle(
+                    color: stage.status == StalkerStageStatus.failed
+                        ? const Color(0xFFFCA5A5)
+                        : Colors.white.withValues(alpha: 0.72),
+                    fontSize: FloxTypography.badgeSize + 1,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOtherCard(
+    ({
+      String name,
+      String server,
+      String auth,
+      int latencyMs,
+      String connections,
+      bool ok,
+      String status,
+    }) r,
+  ) {
+    final badgeColor = r.ok ? widget.emerald : widget.crimson;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: widget.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: badgeColor.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  r.name,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: FloxTypography.bodyTitleSize,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  r.ok ? 'ONLINE' : 'ERROR',
+                  style: TextStyle(
+                    color: badgeColor,
+                    fontSize: FloxTypography.badgeSize,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Server: ${r.server}  •  Auth: ${r.auth}  •  Latency: ${r.latencyMs}ms',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.78),
+              fontSize: FloxTypography.subtitleSize,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'Active / Max Connections: ${r.connections}'
+            '${!r.ok ? '  •  ${r.status}' : ''}',
+            style: TextStyle(
+              color: r.ok
+                  ? Colors.white.withValues(alpha: 0.6)
+                  : const Color(0xFFFCA5A5),
+              fontSize: FloxTypography.subtitleSize,
+            ),
+          ),
+        ],
       ),
     );
   }
