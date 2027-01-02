@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.10.5',
+      title: 'Unified Cast4K-Style VOD Hub Layout & Source Health Indicators',
+      changes: [
+        'Unified the Cast4K-style category and 16:9 poster grid/carousel layout across Stalker (primeHub) and Xtream (PrimeReserve) providers with matching focus/hover transitions and clean scroll-to-top resets on provider switch',
+        'Added Live/VOD counts, last sync timestamp, playback readiness badges, and low-count / zero-VOD warning indicators in Settings -> Sources',
+        'Added an inline actionable Run Diagnostic (TEST) banner on VOD Hub when a Stalker provider fails or returns empty categories, jumping straight to the 4-stage Stalker diagnostic modal',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.10.4',
       title: 'VOD Hub Provider Switcher Persistence & Side-by-Side Direct / External Source Buttons',
       changes: [

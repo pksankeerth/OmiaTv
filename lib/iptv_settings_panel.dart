@@ -215,17 +215,14 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
     }
 
     setState(() => _isTestingConnection = true);
-    final summary = await showDialog<String>(
-      context: context,
-      barrierDismissible: true,
-      builder: (_) => _IptvDiagnosticsDialog(
-        sources: sources,
-        bg: _bg,
-        surface: _surface,
-        accent: _accent,
-        emerald: _emerald,
-        crimson: _crimson,
-      ),
+    final summary = await showStalkerDiagnosticModal(
+      context,
+      sources: sources,
+      bg: _bg,
+      surface: _surface,
+      accent: _accent,
+      emerald: _emerald,
+      crimson: _crimson,
     );
     if (!mounted) return;
     setState(() {
@@ -1858,6 +1855,50 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
                   ((activeId.isEmpty || activeId == 'all') &&
                       firstEnabledId == src.id);
               final isXtream = FloxIptvDatabase.isXtreamSource(src);
+              final isStalker =
+                  src.loginType == IptvSourceLoginType.stalkerLogin;
+              final totalVod = src.movieCount + src.seriesCount;
+              final hasSyncedOnce = src.lastUpdatedAt.isNotEmpty ||
+                  src.lastFullSyncAt.isNotEmpty ||
+                  src.initialSyncCompleted;
+              final isTrex = src.name.toLowerCase().contains('trex');
+              final isPrimeHub =
+                  src.name.toLowerCase().contains('primehub') || isStalker;
+              final lowLiveWarning = src.isEnabled &&
+                  src.tvCount < 10 &&
+                  (isTrex || hasSyncedOnce);
+              final zeroVodWarning =
+                  src.isEnabled && isPrimeHub && totalVod == 0 && (hasSyncedOnce || src.serverStatus != 'Standby');
+              final hasErrorStatus = src.lastError.trim().isNotEmpty ||
+                  src.serverStatus.toLowerCase().startsWith('error') ||
+                  src.serverStatus.toLowerCase() == 'offline';
+              final Color statusColor = !src.isEnabled
+                  ? Colors.white38
+                  : (hasErrorStatus
+                      ? _crimson
+                      : ((lowLiveWarning || zeroVodWarning)
+                          ? const Color(0xFFF59E0B)
+                          : (src.serverStatus == 'Online'
+                              ? _emerald
+                              : _accent)));
+              final String statusLabel = !src.isEnabled
+                  ? 'DISABLED'
+                  : (hasErrorStatus
+                      ? 'ERROR'
+                      : ((lowLiveWarning || zeroVodWarning)
+                          ? 'LOW COUNT'
+                          : (src.serverStatus.isNotEmpty
+                              ? src.serverStatus.toUpperCase()
+                              : 'STANDBY')));
+              final bool playbackReady = src.isEnabled &&
+                  !hasErrorStatus &&
+                  (src.tvCount > 0 || totalVod > 0);
+              final String rawSync = src.lastFullSyncAt.isNotEmpty
+                  ? src.lastFullSyncAt
+                  : src.lastUpdatedAt;
+              final String syncLabel = rawSync.isEmpty
+                  ? 'Never synced'
+                  : rawSync.replaceFirst('T', ' ').split('.').first;
               return Container(
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(12),
@@ -1865,11 +1906,15 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
                   color: _surface,
                   borderRadius: BorderRadius.circular(11),
                   border: Border.all(
-                    color: isActiveProfile
-                        ? _accent
-                        : (src.isEnabled
-                            ? _emerald.withValues(alpha: 0.4)
-                            : Colors.white12),
+                    color: hasErrorStatus
+                        ? _crimson.withValues(alpha: 0.55)
+                        : ((lowLiveWarning || zeroVodWarning)
+                            ? const Color(0xFFF59E0B).withValues(alpha: 0.6)
+                            : (isActiveProfile
+                                ? _accent
+                                : (src.isEnabled
+                                    ? _emerald.withValues(alpha: 0.4)
+                                    : Colors.white12))),
                     width: isActiveProfile ? 1.6 : 1.0,
                   ),
                 ),
@@ -1885,6 +1930,28 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
                               color: Colors.white,
                               fontSize: FloxTypography.bodyTitleSize,
                               fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          margin: const EdgeInsets.only(right: 6),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: statusColor.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: statusColor.withValues(alpha: 0.7),
+                            ),
+                          ),
+                          child: Text(
+                            src.lastLatencyMs > 0
+                                ? '$statusLabel • ${src.lastLatencyMs}ms'
+                                : statusLabel,
+                            style: TextStyle(
+                              color: statusColor,
+                              fontSize: FloxTypography.badgeSize,
+                              fontWeight: FontWeight.w900,
                             ),
                           ),
                         ),
@@ -1957,12 +2024,107 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
                       ),
                     ),
                     Text(
-                      'User: ${src.username.isNotEmpty ? src.username : 'N/A'}  •  Expiration date: ${src.expirationDate}  •  ${FloxIptvDatabase.isUnifiedStalkerSource(src) ? 'TV ${src.tvCount} / VOD ${src.movieCount}' : 'TV ${src.tvCount} / Movies ${src.movieCount} / Series ${src.seriesCount}'}',
+                      'User: ${src.username.isNotEmpty ? src.username : 'N/A'}  •  Exp: ${src.expirationDate}  •  Live: ${src.tvCount}  •  VOD: $totalVod${!isStalker ? ' (${src.movieCount}M / ${src.seriesCount}S)' : ''}',
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.58),
+                        color: Colors.white.withValues(alpha: 0.68),
                         fontSize: FloxTypography.subtitleSize,
                       ),
                     ),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        Text(
+                          'Last Sync: $syncLabel',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.52),
+                            fontSize: FloxTypography.badgeSize + 1,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: (playbackReady
+                                    ? _emerald
+                                    : (hasErrorStatus
+                                        ? _crimson
+                                        : const Color(0xFFF59E0B)))
+                                .withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Text(
+                            playbackReady
+                                ? 'Playback: Ready'
+                                : (hasErrorStatus
+                                    ? 'Playback: Error'
+                                    : 'Playback: Needs Sync'),
+                            style: TextStyle(
+                              color: playbackReady
+                                  ? _emerald
+                                  : (hasErrorStatus
+                                      ? _crimson
+                                      : const Color(0xFFFBBF24)),
+                              fontSize: FloxTypography.badgeSize,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (lowLiveWarning || zeroVodWarning || hasErrorStatus) ...[
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: (hasErrorStatus
+                                  ? _crimson
+                                  : const Color(0xFFF59E0B))
+                              .withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(7),
+                          border: Border.all(
+                            color: (hasErrorStatus
+                                    ? _crimson
+                                    : const Color(0xFFF59E0B))
+                                .withValues(alpha: 0.55),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              hasErrorStatus
+                                  ? Icons.error_outline_rounded
+                                  : Icons.warning_amber_rounded,
+                              size: 14,
+                              color: hasErrorStatus
+                                  ? const Color(0xFFFCA5A5)
+                                  : const Color(0xFFFBBF24),
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                hasErrorStatus
+                                    ? (src.lastError.isNotEmpty
+                                        ? src.lastError
+                                        : src.serverStatus)
+                                    : (zeroVodWarning
+                                        ? '0 VOD items returned — tap TEST to run 4-stage Stalker diagnostic'
+                                        : 'Low Live channel count (${src.tvCount} < 10) — check playlist or re-sync'),
+                                style: TextStyle(
+                                  color: hasErrorStatus
+                                      ? const Color(0xFFFCA5A5)
+                                      : const Color(0xFFFDE68A),
+                                  fontSize: FloxTypography.badgeSize + 1,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 8,
@@ -2997,6 +3159,29 @@ class _FloxIptvSettingsPanelState extends State<FloxIptvSettingsPanel> {
   }
 }
 
+Future<String?> showStalkerDiagnosticModal(
+  BuildContext context, {
+  required List<IptvPlaylistSource> sources,
+  Color bg = const Color(0xFF0A0F1A),
+  Color surface = const Color(0xFF131B2E),
+  Color accent = const Color(0xFF00D4FF),
+  Color emerald = const Color(0xFF10B981),
+  Color crimson = const Color(0xFFEF4444),
+}) {
+  return showDialog<String>(
+    context: context,
+    barrierDismissible: true,
+    builder: (_) => _IptvDiagnosticsDialog(
+      sources: sources,
+      bg: bg,
+      surface: surface,
+      accent: accent,
+      emerald: emerald,
+      crimson: crimson,
+    ),
+  );
+}
+
 class _IptvDiagnosticsDialog extends StatefulWidget {
   final List<IptvPlaylistSource> sources;
   final Color bg;
@@ -3097,7 +3282,26 @@ class _IptvDiagnosticsDialogState extends State<_IptvDiagnosticsDialog> {
             }
           });
         }
-      } catch (_) {}
+      } catch (e) {
+        if (!_disposed && mounted) {
+          setState(() {
+            _otherResults.clear();
+            for (final src in widget.sources.where(
+                (s) => s.loginType != IptvSourceLoginType.stalkerLogin)) {
+              _otherResults.add((
+                name: src.name,
+                server: Uri.tryParse(src.serverOrUrl.trim())?.host ??
+                    src.serverOrUrl.trim(),
+                auth: 'Probe Error',
+                latencyMs: 0,
+                connections: '—',
+                ok: false,
+                status: 'Probe failed: $e',
+              ));
+            }
+          });
+        }
+      }
     }
 
     if (!_disposed && mounted) {
@@ -3445,13 +3649,13 @@ class _IptvDiagnosticsDialogState extends State<_IptvDiagnosticsDialog> {
           ),
           const SizedBox(height: 2),
           Text(
-            'Active / Max Connections: ${r.connections}'
-            '${!r.ok ? '  •  ${r.status}' : ''}',
+            'Active / Max Connections: ${r.connections}  •  Playback: ${r.ok ? 'Ready' : 'Not Ready (${r.status})'}',
             style: TextStyle(
               color: r.ok
-                  ? Colors.white.withValues(alpha: 0.6)
+                  ? widget.emerald
                   : const Color(0xFFFCA5A5),
               fontSize: FloxTypography.subtitleSize,
+              fontWeight: FontWeight.w700,
             ),
           ),
         ],

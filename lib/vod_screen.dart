@@ -10,6 +10,7 @@ import 'package:video_player/video_player.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'flox_typography.dart';
 import 'iptv_service.dart';
+import 'iptv_settings_panel.dart' show showStalkerDiagnosticModal;
 import 'navigation/tv_back_handler.dart';
 import 'profile_storage.dart';
 import 'services/content_rating_service.dart';
@@ -225,6 +226,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
   bool _isRefreshingCategories = false;
   String _statusText = 'Loading cache...';
   String? _stalkerChallengeUrl;
+  String? _stalkerErrorText;
   final FocusNode _verifyBrowserFocusNode =
       FocusNode(debugLabel: 'vod_verify_browser');
 
@@ -1509,23 +1511,31 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         );
         _rebuildAccordionEntries();
       }
+      final isStalker = FloxIptvDatabase.isStalkerSource(profile);
       if (errText != null) {
         final isStalker403 = errText.contains('403') &&
-            FloxIptvDatabase.isStalkerSource(profile) &&
+            isStalker &&
             !kIsWeb &&
             defaultTargetPlatform == TargetPlatform.android;
         _stalkerChallengeUrl = isStalker403
             ? StalkerPortalClient.buildReferer(profile.serverOrUrl)
             : null;
+        _stalkerErrorText = isStalker ? errText : null;
         _statusText = _groups.isNotEmpty
             ? '${profile.name} • Cached (${_groups.length} cats) • $errText'
             : '${profile.name} • $errText';
-      } else if (FloxIptvDatabase.isStalkerSource(profile) &&
-          seriesRes.categories.isEmpty) {
+      } else if (isStalker && merged.isEmpty) {
         _stalkerChallengeUrl = null;
+        _stalkerErrorText =
+            'No VOD categories or items returned by ${profile.name}.';
+        _statusText = '${profile.name} • 0 VOD categories';
+      } else if (isStalker && seriesRes.categories.isEmpty) {
+        _stalkerChallengeUrl = null;
+        _stalkerErrorText = null;
         _statusText = '${profile.name} • ${_groups.length} VOD categories';
       } else {
         _stalkerChallengeUrl = null;
+        _stalkerErrorText = null;
         _statusText =
             '${profile.name} • ${_groups.length} cats (M:${movieRes.categories.length} S:${seriesRes.categories.length})';
       }
@@ -2471,6 +2481,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     );
 
     _stopInlineTrailer(notify: false);
+    _setFocusedItem(null);
     final reqId = ++_providerRequestId;
     setState(() {
       if (chosen == '__ALL__') {
@@ -2492,6 +2503,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       _loadingMore = false;
       _isRefreshingCategories = false;
       _stalkerChallengeUrl = null;
+      _stalkerErrorText = null;
       _allCategories = const [];
       _groups = const [];
       _accordionEntries = const [];
@@ -2501,9 +2513,20 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
       _totalCount = 0;
       _cachedMovieCount = 0;
       _cachedSeriesCount = 0;
+      _kind = 'all';
+      _focusedModeIndex = 0;
       _selectedGroup = 'All';
       _filterMode = 'all';
       _expandGridView = false;
+      _sortBy = 'recent';
+      _selectedGenre = 'All';
+      _selectedYear = 'All';
+      _minRating = 0.0;
+      _selectedRatingFilter = 'All';
+      _selectedLanguage = 'All';
+      _searchQuery = '';
+      _showSearchBar = false;
+      _searchCtrl.clear();
       _selectedSidebarIndex = 0;
       _focusedSidebarIndex = 0;
       _focusedCarouselRow = 0;
@@ -2523,6 +2546,12 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
           ? 'All Providers • Loading categories...'
           : '${_primeProfile?.name ?? 'Provider'} • Loading categories...';
     });
+    if (_sidebarScroll.hasClients) _sidebarScroll.jumpTo(0);
+    if (_gridScroll.hasClients) _gridScroll.jumpTo(0);
+    if (_carouselVerticalScroll.hasClients) _carouselVerticalScroll.jumpTo(0);
+    for (final c in _carouselRowScrolls.values) {
+      if (c.hasClients) c.jumpTo(0);
+    }
 
     await _loadInitial(requestId: reqId);
   }
@@ -4235,6 +4264,78 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
     );
   }
 
+  Future<void> _openStalkerDiagnosticFromVod() async {
+    final profile = _primeProfile;
+    if (profile == null || !mounted) return;
+    await showStalkerDiagnosticModal(context, sources: [profile]);
+    if (!mounted) return;
+    await _refreshPrimeReserveCatalog();
+  }
+
+  Widget _buildStalkerDiagnosticBanner() {
+    final profile = _primeProfile;
+    final err = _stalkerErrorText;
+    if (profile == null ||
+        !FloxIptvDatabase.isStalkerSource(profile) ||
+        err == null ||
+        err.isEmpty ||
+        _loading) {
+      return const SizedBox.shrink();
+    }
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF2B1810),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: const Color(0xFFF59E0B).withValues(alpha: 0.65),
+        ),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.warning_amber_rounded,
+            size: 18,
+            color: Color(0xFFFBBF24),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              '${profile.name} VOD unavailable: $err',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Color(0xFFFDE68A),
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          GestureDetector(
+            onTap: () => unawaited(_openStalkerDiagnosticFromVod()),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: kFloxTvFocusFill,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Text(
+                'Run Diagnostic (TEST)',
+                style: TextStyle(
+                  color: kFloxTvInvertedText,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildMainContent() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4242,6 +4343,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
         _buildVodHeaderBar(),
         _buildTopBar(),
         _buildStatusBar(),
+        _buildStalkerDiagnosticBanner(),
         if (_showSearchBar)
           ExcludeFocus(
             excluding: !_isEditingSearch,
@@ -4341,7 +4443,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
             Text(
               hasProfile
                   ? 'No ${_kind == 'series' ? 'series' : 'movies'} match this selection'
-                  : 'No primary Xtream profile found',
+                  : 'No active VOD provider found',
               textAlign: TextAlign.center,
               style: const TextStyle(
                 color: Colors.white70,
@@ -4353,7 +4455,7 @@ class _FloxVodScreenState extends State<FloxVodScreen> {
             Text(
               hasProfile
                   ? 'Select a category from the left accordion or tap Refresh.'
-                  : 'Pin your primary Xtream playlist in Settings → IPTV.',
+                  : 'Add or enable an Xtream or Stalker playlist in Settings → Sources.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: Colors.white.withValues(alpha: 0.45),
@@ -5203,7 +5305,7 @@ class _AccordionCategoryRow extends StatelessWidget {
   }
 }
 
-class FloxVodPosterCard extends StatelessWidget {
+class FloxVodPosterCard extends StatefulWidget {
   final FloxVodItem item;
   final bool isFavorite;
   final bool focused;
@@ -5221,6 +5323,13 @@ class FloxVodPosterCard extends StatelessWidget {
     this.onLongPress,
   });
 
+  @override
+  State<FloxVodPosterCard> createState() => _FloxVodPosterCardState();
+}
+
+class _FloxVodPosterCardState extends State<FloxVodPosterCard> {
+  bool _hovered = false;
+
   String _extractYear(String raw) {
     final m = RegExp(r'\b(19|20)\d{2}\b').firstMatch(raw);
     return m?.group(0) ?? '';
@@ -5235,231 +5344,269 @@ class FloxVodPosterCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const cyan = kFloxTvAccent;
+    final item = widget.item;
+    final focused = widget.focused;
     final rawBackdrop = item.backdropUrl.trim();
     final rawPoster = item.posterUrl.trim();
     final hasRealBackdrop = rawBackdrop.isNotEmpty && rawBackdrop != rawPoster;
     final yearText = _extractYear(item.releaseDate);
     final scoreLabel = _formatScoreBadge(item.rating);
-    final trailerReady = inlineTrailerController != null &&
-        inlineTrailerController!.value.isInitialized;
-    final trailerSize = trailerReady ? inlineTrailerController!.value.size : Size.zero;
+    final trailerReady = widget.inlineTrailerController != null &&
+        widget.inlineTrailerController!.value.isInitialized;
+    final trailerSize =
+        trailerReady ? widget.inlineTrailerController!.value.size : Size.zero;
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      onLongPress: onLongPress,
-      child: AnimatedScale(
-        scale: focused ? 1.04 : 1.0,
-        duration: const Duration(milliseconds: 110),
-        child: Container(
-          decoration: BoxDecoration(
-            color: const Color(0xFF121826),
-            borderRadius: BorderRadius.circular(15),
-            border: Border.all(
-              color: focused
-                  ? Colors.transparent
-                  : Colors.white.withValues(alpha: 0.12),
-              width: 1.0,
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
+        child: AnimatedScale(
+          scale: focused ? 1.04 : (_hovered ? 1.02 : 1.0),
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOutCubic,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            curve: Curves.easeOutCubic,
+            decoration: BoxDecoration(
+              color: const Color(0xFF121826),
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(
+                color: focused
+                    ? cyan
+                    : (_hovered
+                        ? cyan.withValues(alpha: 0.72)
+                        : Colors.white.withValues(alpha: 0.12)),
+                width: focused ? 3.5 : (_hovered ? 2.0 : 1.0),
+              ),
+              boxShadow: focused
+                  ? const [
+                      BoxShadow(
+                        color: Color(0x8C00D4FF),
+                        blurRadius: 16,
+                        spreadRadius: 1,
+                      ),
+                    ]
+                  : (_hovered
+                      ? const [
+                          BoxShadow(
+                            color: Color(0x4400D4FF),
+                            blurRadius: 10,
+                            spreadRadius: 0.5,
+                          ),
+                        ]
+                      : const []),
             ),
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (hasRealBackdrop)
-                  FloxPosterArtwork(
-                    primaryUrl: rawBackdrop,
-                    secondaryUrl: rawPoster,
-                    title: item.name,
-                    fit: BoxFit.cover,
-                    alignment: const Alignment(0.0, -0.35),
-                    isBackdrop: true,
-                    cacheWidth: 560,
-                    showTitleInFallback: false,
-                  )
-                else ...[
-                  ImageFiltered(
-                    imageFilter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                    child: FloxPosterArtwork(
-                      primaryUrl: rawPoster,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (hasRealBackdrop)
+                    FloxPosterArtwork(
+                      primaryUrl: rawBackdrop,
+                      secondaryUrl: rawPoster,
                       title: item.name,
                       fit: BoxFit.cover,
                       alignment: const Alignment(0.0, -0.35),
-                      cacheWidth: 160,
+                      isBackdrop: true,
+                      cacheWidth: 560,
                       showTitleInFallback: false,
-                    ),
-                  ),
-                  ColoredBox(color: Colors.black.withValues(alpha: 0.36)),
-                  FloxPosterArtwork(
-                    primaryUrl: rawPoster,
-                    title: item.name,
-                    fit: BoxFit.contain,
-                    alignment: Alignment.center,
-                    cacheWidth: 400,
-                    showTitleInFallback: false,
-                  ),
-                ],
-                if (trailerReady && trailerSize.width > 0 && trailerSize.height > 0)
-                  Positioned.fill(
-                    child: FittedBox(
-                      fit: BoxFit.cover,
-                      alignment: const Alignment(0.0, -0.35),
-                      child: SizedBox(
-                        width: trailerSize.width,
-                        height: trailerSize.height,
-                        child: VideoPlayer(inlineTrailerController!),
+                    )
+                  else ...[
+                    ImageFiltered(
+                      imageFilter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                      child: FloxPosterArtwork(
+                        primaryUrl: rawPoster,
+                        title: item.name,
+                        fit: BoxFit.cover,
+                        alignment: const Alignment(0.0, -0.35),
+                        cacheWidth: 160,
+                        showTitleInFallback: false,
                       ),
                     ),
-                  ),
-                if (scoreLabel.isNotEmpty || item.isSeries)
+                    ColoredBox(color: Colors.black.withValues(alpha: 0.36)),
+                    FloxPosterArtwork(
+                      primaryUrl: rawPoster,
+                      title: item.name,
+                      fit: BoxFit.contain,
+                      alignment: Alignment.center,
+                      cacheWidth: 400,
+                      showTitleInFallback: false,
+                    ),
+                  ],
+                  if (trailerReady &&
+                      trailerSize.width > 0 &&
+                      trailerSize.height > 0)
+                    Positioned.fill(
+                      child: FittedBox(
+                        fit: BoxFit.cover,
+                        alignment: const Alignment(0.0, -0.35),
+                        child: SizedBox(
+                          width: trailerSize.width,
+                          height: trailerSize.height,
+                          child: VideoPlayer(widget.inlineTrailerController!),
+                        ),
+                      ),
+                    ),
+                  if (scoreLabel.isNotEmpty || item.isSeries)
+                    Positioned(
+                      top: 8,
+                      left: 8,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (scoreLabel.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.72),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: cyan.withValues(alpha: 0.55),
+                                  width: 0.8,
+                                ),
+                              ),
+                              child: Text(
+                                scoreLabel,
+                                style: const TextStyle(
+                                  color: cyan,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          if (scoreLabel.isNotEmpty && item.isSeries)
+                            const SizedBox(width: 5),
+                          if (item.isSeries)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: const Color(0xCC3B0F26),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: const Color(0xBBFF4D8D),
+                                  width: 0.8,
+                                ),
+                              ),
+                              child: const Text(
+                                'SERIES',
+                                style: TextStyle(
+                                  color: Color(0xFFFFA3C6),
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   Positioned(
                     top: 8,
-                    left: 8,
+                    right: 8,
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (scoreLabel.isNotEmpty)
+                        if (trailerReady)
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            margin: const EdgeInsets.only(right: 4),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 5, vertical: 2),
                             decoration: BoxDecoration(
                               color: Colors.black.withValues(alpha: 0.72),
-                              borderRadius: BorderRadius.circular(6),
+                              borderRadius: BorderRadius.circular(5),
                               border: Border.all(
-                                color: cyan.withValues(alpha: 0.55),
-                                width: 0.8,
-                              ),
+                                  color: cyan.withValues(alpha: 0.5),
+                                  width: 0.7),
                             ),
-                            child: Text(
-                              scoreLabel,
-                              style: const TextStyle(
-                                color: cyan,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        if (scoreLabel.isNotEmpty && item.isSeries)
-                          const SizedBox(width: 5),
-                        if (item.isSeries)
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: const Color(0xCC3B0F26),
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(
-                                color: const Color(0xBBFF4D8D),
-                                width: 0.8,
-                              ),
-                            ),
-                            child: const Text(
-                              'SERIES',
-                              style: TextStyle(
-                                color: Color(0xFFFFA3C6),
-                                fontSize: 9,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.5,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                Positioned(
-                  top: 8,
-                  right: 8,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (trailerReady)
-                        Container(
-                          margin: const EdgeInsets.only(right: 4),
-                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.72),
-                            borderRadius: BorderRadius.circular(5),
-                            border: Border.all(color: cyan.withValues(alpha: 0.5), width: 0.7),
-                          ),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.volume_off_rounded, size: 10, color: cyan),
-                              SizedBox(width: 2),
-                              Text(
-                                'PREVIEW',
-                                style: TextStyle(
-                                  color: cyan,
-                                  fontSize: 8.5,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 0.4,
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.volume_off_rounded,
+                                    size: 10, color: cyan),
+                                SizedBox(width: 2),
+                                Text(
+                                  'PREVIEW',
+                                  style: TextStyle(
+                                    color: cyan,
+                                    fontSize: 8.5,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.4,
+                                  ),
                                 ),
+                              ],
+                            ),
+                          ),
+                        FloxPosterMaturityOverlay(
+                          mediaId: item.tmdbId,
+                          isTv: item.kind == 'series',
+                          fallbackRating: ParentalControlService.instance
+                                  .isAdultIptvText(item.group)
+                              ? '18+'
+                              : null,
+                        ),
+                        if (widget.isFavorite) ...[
+                          const SizedBox(width: 4),
+                          const Icon(Icons.star, size: 16, color: cyan),
+                        ],
+                      ],
+                    ),
+                  ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(10, 26, 10, 8),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [
+                            Colors.transparent,
+                            Colors.black.withValues(alpha: 0.55),
+                            Colors.black.withValues(alpha: 0.92),
+                          ],
+                          stops: const [0.0, 0.48, 1.0],
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              item.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
                               ),
-                            ],
-                          ),
-                        ),
-                      FloxPosterMaturityOverlay(
-                        mediaId: item.tmdbId,
-                        isTv: item.kind == 'series',
-                        fallbackRating: ParentalControlService.instance
-                                .isAdultIptvText(item.group)
-                            ? '18+'
-                            : null,
-                      ),
-                      if (isFavorite) ...[
-                        const SizedBox(width: 4),
-                        const Icon(Icons.star, size: 16, color: cyan),
-                      ],
-                    ],
-                  ),
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(10, 26, 10, 8),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [
-                          Colors.transparent,
-                          Colors.black.withValues(alpha: 0.55),
-                          Colors.black.withValues(alpha: 0.92),
-                        ],
-                        stops: const [0.0, 0.48, 1.0],
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            item.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
                             ),
                           ),
-                        ),
-                        if (yearText.isNotEmpty) ...[
-                          const SizedBox(width: 8),
-                          Text(
-                            yearText,
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.72),
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
+                          if (yearText.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Text(
+                              yearText,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.72),
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
-                          ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
