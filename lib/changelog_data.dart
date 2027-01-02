@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.10.14',
+      title: 'Fix: Stalker Step 4 Auth Cookies, Headers, & Token Fallback',
+      changes: [
+        'Unified authenticated Stalker requests across get_profile, get_genres, get_categories, get_all_channels, and create_link to reuse the same http.Client, header map, session cookie jar (PHPSESSID, mac, stb_lang=en, timezone=UTC), and Bearer token',
+        'Captured updated tokens from get_profile, preserved Set-Cookie session cookies without overwriting default STB cookies, and added automatic &token=<token> query fallback retry on Authorization failed. / HTTP 401 / HTML responses',
+        'Enhanced Stage 4 diagnostic errors with exact HTTP status code, Authorization/Cookie presence flags, and ~120-char response body snippet',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.10.13',
       title: 'Fix: Remove Global Floating Focus Overlay',
       changes: [

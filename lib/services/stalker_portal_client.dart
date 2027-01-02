@@ -207,7 +207,9 @@ class StalkerPortalClient {
       if (eqIdx <= 0) continue;
       final name = firstSegment.substring(0, eqIdx).trim();
       final value = firstSegment.substring(eqIdx + 1).trim();
-      if (name.isNotEmpty && value.isNotEmpty) {
+      if (name.isNotEmpty &&
+          value.isNotEmpty &&
+          value.toLowerCase() != 'deleted') {
         jar[name] = value;
       }
     }
@@ -228,7 +230,7 @@ class StalkerPortalClient {
     for (final entry in cookies.entries) {
       final key = entry.key.trim();
       final val = entry.value.trim();
-      if (key.isNotEmpty && val.isNotEmpty) {
+      if (key.isNotEmpty && val.isNotEmpty && !merged.containsKey(key)) {
         merged[key] = val;
       }
     }
@@ -771,6 +773,115 @@ class StalkerPortalClient {
     }
   }
 
+  /// Returns `true` when [res] indicates Stalker rejected authentication
+  /// (HTTP 401, HTML response, or `Authorization failed.` body).
+  static bool _isAuthFailureResponse(http.Response res) {
+    if (res.statusCode == 401 || isHtmlResponse(res)) return true;
+    final body = utf8.decode(res.bodyBytes, allowMalformed: true).toLowerCase();
+    return body.contains('authorization failed') ||
+        body.contains('unauthorized') ||
+        body.contains('access denied');
+  }
+
+  /// Executes an authenticated Stalker GET request reusing the unified
+  /// [client], [cookieJar], and [baseHeaders] (or freshly built STB headers),
+  /// and retries once with `&token=<token>` on the query string if the portal
+  /// returns `Authorization failed.` / HTTP 401 / HTML.
+  static Future<({
+    http.Response response,
+    Map<String, String> headersUsed,
+    Uri uriUsed,
+  })> _sendAuthenticatedGet({
+    required String endpoint,
+    required Map<String, String> queryParams,
+    required String normalizedMac,
+    required String token,
+    String customHeader = '',
+    required Map<String, String> cookieJar,
+    Map<String, String>? baseHeaders,
+    required Duration timeout,
+    required http.Client client,
+  }) async {
+    final cleanToken = token.trim();
+    final headers = baseHeaders != null
+        ? Map<String, String>.from(baseHeaders)
+        : buildHeaders(
+            mac: normalizedMac,
+            token: cleanToken,
+            customHeader: customHeader,
+            referer: buildReferer(endpoint),
+            cookies: cookieJar,
+          );
+    if (normalizedMac.isNotEmpty) {
+      headers['Cookie'] = _buildCookieHeader(
+        normalizedMac: normalizedMac,
+        cookies: cookieJar,
+      );
+    }
+    if (cleanToken.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $cleanToken';
+    }
+
+    var uri = buildActionUri(endpoint, queryParams);
+    var res = await _getWithRedirects(
+      uri,
+      headers: headers,
+      normalizedMac: normalizedMac,
+      cookieJar: cookieJar,
+      timeout: timeout,
+      client: client,
+    ).timeout(timeout);
+
+    if (cleanToken.isNotEmpty &&
+        !queryParams.containsKey('token') &&
+        _isAuthFailureResponse(res)) {
+      final retryParams = <String, String>{
+        ...queryParams,
+        'token': cleanToken,
+      };
+      uri = buildActionUri(endpoint, retryParams);
+      if (normalizedMac.isNotEmpty) {
+        headers['Cookie'] = _buildCookieHeader(
+          normalizedMac: normalizedMac,
+          cookies: cookieJar,
+        );
+      }
+      res = await _getWithRedirects(
+        uri,
+        headers: headers,
+        normalizedMac: normalizedMac,
+        cookieJar: cookieJar,
+        timeout: timeout,
+        client: client,
+      ).timeout(timeout);
+    }
+
+    return (response: res, headersUsed: headers, uriUsed: uri);
+  }
+
+  static String _formatStage4Failure(
+    String action,
+    http.Response res,
+    Map<String, String> headersUsed,
+  ) {
+    final hasAuth = (headersUsed['Authorization'] ?? '').trim().isNotEmpty;
+    final hasCookie = (headersUsed['Cookie'] ?? '').trim().isNotEmpty;
+    final snippet = extractDiagnosticSnippet(res);
+    debugPrint(
+      '[StalkerPortalClient] Stage 4 $action failed: '
+      'HTTP ${res.statusCode} | Auth=${hasAuth ? 'yes' : 'no'} | '
+      'Cookie=${hasCookie ? 'yes' : 'no'} | body[0..120]: $snippet',
+    );
+    if (res.statusCode == 403) {
+      return '${classify403Response(res)} '
+          '(HTTP 403, Auth: ${hasAuth ? 'non-empty' : 'empty'}, '
+          'Cookie: ${hasCookie ? 'non-empty' : 'empty'}) — $snippet';
+    }
+    return 'HTTP ${res.statusCode} ($action, '
+        'Auth: ${hasAuth ? 'non-empty' : 'empty'}, '
+        'Cookie: ${hasCookie ? 'non-empty' : 'empty'}) — $snippet';
+  }
+
   static String _extractToken(Map<String, dynamic> json) {
     final js = json['js'];
     if (js is Map) {
@@ -908,10 +1019,10 @@ class StalkerPortalClient {
           continue;
         }
 
-        final token = _extractToken(json);
+        var activeToken = _extractToken(json);
         final authedHeaders = buildHeaders(
           mac: normMac,
-          token: token,
+          token: activeToken,
           customHeader: customHeader,
           referer: referer,
           cookies: cookieJar,
@@ -967,13 +1078,19 @@ class StalkerPortalClient {
           if (profRes.statusCode >= 200 && profRes.statusCode < 300) {
             if (!isHtmlResponse(profRes)) {
               profileData = tryParseStalkerJson(profRes);
-              if (profileData != null && _isUnauthorizedProfile(profileData)) {
-                sw.stop();
-                return StalkerHandshakeResult.failure(
-                  'MAC rejected / unauthorized by Stalker Portal',
-                  macRejected: true,
-                  latencyMs: sw.elapsedMilliseconds,
-                );
+              if (profileData != null) {
+                if (_isUnauthorizedProfile(profileData)) {
+                  sw.stop();
+                  return StalkerHandshakeResult.failure(
+                    'MAC rejected / unauthorized by Stalker Portal',
+                    macRejected: true,
+                    latencyMs: sw.elapsedMilliseconds,
+                  );
+                }
+                final profToken = _extractToken(profileData);
+                if (profToken.isNotEmpty) {
+                  activeToken = profToken;
+                }
               }
             }
           }
@@ -985,7 +1102,7 @@ class StalkerPortalClient {
         return StalkerHandshakeResult(
           ok: true,
           resolvedEndpoint: endpoint,
-          token: token,
+          token: activeToken,
           normalizedMac: normMac,
           latencyMs: sw.elapsedMilliseconds,
           profile: profileData,
@@ -1099,21 +1216,23 @@ class StalkerPortalClient {
       // 1. Load genre map (best-effort)
       final genreMap = <String, String>{};
       try {
-        final genreUri = buildActionUri(handshake.resolvedEndpoint, const {
-          'type': 'itv',
-          'action': 'get_genres',
-          'JsHttpRequest': '1-xml',
-        });
-        final gRes = await _getWithRedirects(
-          genreUri,
-          headers: headers,
+        final gResult = await _sendAuthenticatedGet(
+          endpoint: handshake.resolvedEndpoint,
+          queryParams: const {
+            'type': 'itv',
+            'action': 'get_genres',
+            'JsHttpRequest': '1-xml',
+          },
           normalizedMac: handshake.normalizedMac,
+          token: handshake.token,
+          customHeader: customHeader,
           cookieJar: cookieJar,
+          baseHeaders: headers,
           timeout: const Duration(seconds: 12),
           client: client,
         );
-        _logForbiddenResponse('get_genres', genreUri, gRes);
-        final gJson = tryParseStalkerJson(gRes);
+        _logForbiddenResponse('get_genres', gResult.uriUsed, gResult.response);
+        final gJson = tryParseStalkerJson(gResult.response);
         final rawGenres = gJson?['js'];
         if (rawGenres is List) {
           for (final g in rawGenres) {
@@ -1129,20 +1248,23 @@ class StalkerPortalClient {
       } catch (_) {}
 
       // 2. Load all live channels (`get_all_channels`).
-      final allUri = buildActionUri(handshake.resolvedEndpoint, const {
-        'type': 'itv',
-        'action': 'get_all_channels',
-        'JsHttpRequest': '1-xml',
-      });
-
-      final res = await _getWithRedirects(
-        allUri,
-        headers: headers,
+      final allResult = await _sendAuthenticatedGet(
+        endpoint: handshake.resolvedEndpoint,
+        queryParams: const {
+          'type': 'itv',
+          'action': 'get_all_channels',
+          'JsHttpRequest': '1-xml',
+        },
         normalizedMac: handshake.normalizedMac,
+        token: handshake.token,
+        customHeader: customHeader,
         cookieJar: cookieJar,
+        baseHeaders: headers,
         timeout: timeout,
         client: client,
       );
+      final res = allResult.response;
+      final allUri = allResult.uriUsed;
       if (res.statusCode == 401 || res.statusCode == 403) {
         _logForbiddenResponse('get_all_channels', allUri, res);
         if (res.statusCode == 403 && isHtmlResponse(res)) {
@@ -1326,27 +1448,22 @@ class StalkerPortalClient {
         }
 
         final cookieJar = Map<String, String>.from(activeHs.cookies);
-        final headers = buildHeaders(
-          mac: activeHs.normalizedMac,
+        final catResult = await _sendAuthenticatedGet(
+          endpoint: activeHs.resolvedEndpoint,
+          queryParams: {
+            'type': type,
+            'action': 'get_categories',
+            'JsHttpRequest': '1-xml',
+          },
+          normalizedMac: activeHs.normalizedMac,
           token: activeHs.token,
           customHeader: customHeader,
-          referer: buildReferer(activeHs.resolvedEndpoint),
-          cookies: cookieJar,
-        );
-        final uri = buildActionUri(activeHs.resolvedEndpoint, {
-          'type': type,
-          'action': 'get_categories',
-          'JsHttpRequest': '1-xml',
-        });
-
-        final res = await _getWithRedirects(
-          uri,
-          headers: headers,
-          normalizedMac: activeHs.normalizedMac,
           cookieJar: cookieJar,
           timeout: timeout,
           client: client,
         );
+        final res = catResult.response;
+        final uri = catResult.uriUsed;
         if (isChallengeOrAuthFailure(res)) {
           _logForbiddenResponse('get_categories($type)', uri, res);
           if (attempt == 0) continue;
@@ -2036,18 +2153,22 @@ class StalkerPortalClient {
     if (seriesNumber.trim().isNotEmpty) {
       params['series'] = seriesNumber.trim();
     }
-    final uri = buildActionUri(handshake.resolvedEndpoint, params);
 
     final client = http.Client();
     try {
-      final res = await _getWithRedirects(
-        uri,
-        headers: headers,
+      final linkResult = await _sendAuthenticatedGet(
+        endpoint: handshake.resolvedEndpoint,
+        queryParams: params,
         normalizedMac: handshake.normalizedMac,
+        token: handshake.token,
+        customHeader: customHeader,
         cookieJar: cookieJar,
+        baseHeaders: headers,
         timeout: timeout,
         client: client,
       );
+      final res = linkResult.response;
+      final uri = linkResult.uriUsed;
       _logForbiddenResponse('create_link($type)', uri, res);
       if (res.statusCode < 200 || res.statusCode >= 300) return null;
       final json = tryParseStalkerJson(res);
@@ -2470,6 +2591,10 @@ class StalkerPortalClient {
               stage3Error = 'HTTP ${profRes.statusCode} • MAC/Device accepted: No';
             } else {
               profileAccepted = true;
+              final profToken = _extractToken(map);
+              if (profToken.isNotEmpty) {
+                hsToken = profToken;
+              }
             }
           } else {
             stage3Error = 'Invalid JSON structure';
@@ -2523,83 +2648,79 @@ class StalkerPortalClient {
       String stage4Error = '';
 
       try {
-        final genreHeaders = buildHeaders(
-          mac: normMac,
+        final gResult = await _sendAuthenticatedGet(
+          endpoint: resolvedEndpoint,
+          queryParams: const {
+            'type': 'itv',
+            'action': 'get_genres',
+            'JsHttpRequest': '1-xml',
+          },
+          normalizedMac: normMac,
           token: hsToken,
           customHeader: customHeader,
-          referer: referer,
-          cookies: cookieJar,
-        );
-        final genreUri = buildActionUri(resolvedEndpoint, const {
-          'type': 'itv',
-          'action': 'get_genres',
-          'JsHttpRequest': '1-xml',
-        });
-        final gRes = await _getWithRedirects(
-          genreUri,
-          headers: genreHeaders,
-          normalizedMac: normMac,
           cookieJar: cookieJar,
+          baseHeaders: authedHeaders,
           timeout: stageTimeout,
           client: client,
-        ).timeout(stageTimeout);
+        );
+        final gRes = gResult.response;
+        final genreUri = gResult.uriUsed;
         stage4Status = gRes.statusCode;
 
         if (gRes.statusCode == 403) {
           _logForbiddenResponse('diag_get_genres', genreUri, gRes);
-          stage4Error = classify403Response(gRes);
-        } else if (gRes.statusCode == 401) {
-          stage4Error = describeHttpFailure(gRes);
-        } else if (isHtmlResponse(gRes)) {
-          stage4Error = describeHttpFailure(gRes);
+          stage4Error =
+              _formatStage4Failure('get_genres', gRes, gResult.headersUsed);
+        } else if (gRes.statusCode == 401 || isHtmlResponse(gRes)) {
+          stage4Error =
+              _formatStage4Failure('get_genres', gRes, gResult.headersUsed);
         } else if (gRes.statusCode < 200 || gRes.statusCode >= 300) {
-          stage4Error = 'get_genres HTTP ${gRes.statusCode}';
+          stage4Error =
+              _formatStage4Failure('get_genres', gRes, gResult.headersUsed);
         } else {
           final gDecoded = tryParseStalkerJson(gRes);
           if (gDecoded == null) {
             stage4Error =
-                'get_genres returned non-JSON: ${extractDiagnosticSnippet(gRes)}';
+                _formatStage4Failure('get_genres', gRes, gResult.headersUsed);
           } else if (gDecoded['js'] is List) {
             liveGenreCount = (gDecoded['js'] as List).length;
           }
         }
 
         if (stage4Error.isEmpty && !token.isCancelled) {
-          final vodHeaders = buildHeaders(
-            mac: normMac,
+          final vResult = await _sendAuthenticatedGet(
+            endpoint: resolvedEndpoint,
+            queryParams: const {
+              'type': 'vod',
+              'action': 'get_categories',
+              'JsHttpRequest': '1-xml',
+            },
+            normalizedMac: normMac,
             token: hsToken,
             customHeader: customHeader,
-            referer: referer,
-            cookies: cookieJar,
-          );
-          final vodUri = buildActionUri(resolvedEndpoint, const {
-            'type': 'vod',
-            'action': 'get_categories',
-            'JsHttpRequest': '1-xml',
-          });
-          final vRes = await _getWithRedirects(
-            vodUri,
-            headers: vodHeaders,
-            normalizedMac: normMac,
             cookieJar: cookieJar,
+            baseHeaders: authedHeaders,
             timeout: stageTimeout,
             client: client,
-          ).timeout(stageTimeout);
+          );
+          final vRes = vResult.response;
+          final vodUri = vResult.uriUsed;
           stage4Status = vRes.statusCode;
           if (vRes.statusCode == 403) {
             _logForbiddenResponse('diag_get_categories', vodUri, vRes);
-            stage4Error = classify403Response(vRes);
-          } else if (vRes.statusCode == 401) {
-            stage4Error = describeHttpFailure(vRes);
-          } else if (isHtmlResponse(vRes)) {
-            stage4Error = describeHttpFailure(vRes);
+            stage4Error = _formatStage4Failure(
+                'get_categories', vRes, vResult.headersUsed);
+          } else if (vRes.statusCode == 401 || isHtmlResponse(vRes)) {
+            stage4Error = _formatStage4Failure(
+                'get_categories', vRes, vResult.headersUsed);
           } else if (vRes.statusCode < 200 || vRes.statusCode >= 300) {
-            stage4Error = 'get_categories HTTP ${vRes.statusCode}';
+            stage4Error = _formatStage4Failure(
+                'get_categories', vRes, vResult.headersUsed);
           } else {
             final vDecoded = tryParseStalkerJson(vRes);
             if (vDecoded == null) {
-              stage4Error =
-                  'get_categories returned non-JSON: ${extractDiagnosticSnippet(vRes)}';
+              stage4Error = _formatStage4Failure(
+                  'get_categories', vRes, vResult.headersUsed);
             } else if (vDecoded['js'] is List) {
               vodCatCount = (vDecoded['js'] as List).length;
             }
