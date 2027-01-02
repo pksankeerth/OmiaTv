@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.10.9',
+      title: 'Fix: Explicit D-Pad Focus & Local Cyan Rings on Player Bottom Bar',
+      changes: [
+        'Rendered the Play/Pause button wired to _osdPlayFocusNode inside FloxPlayerBottomControlBar and aligned deckOrder strictly with mounted chips so VOD/Live D-pad navigation never targets unmounted FocusNodes',
+        'Focused the primary bottom-bar button automatically when the player loads or OSD opens, added mounted checks for ArrowDown/ArrowUp/Left/Right handoffs, reset the auto-hide timer on button focus, and guarded root seeking while any bottom-bar button or seek bar has focus',
+        'Added local Aurora Cyan (#00D4FF) double-ring focus borders directly on _OsdChipButton and excluded Web HtmlElementView video surfaces (tabindex=-1 + ExcludeFocus) from capturing arrow keys',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.10.8',
       title: 'Fix: Restore Visible Focus Highlight on Leaf Controls',
       changes: [

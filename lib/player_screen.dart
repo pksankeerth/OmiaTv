@@ -506,6 +506,18 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     }
 
     _scheduleOsdHide();
+    if (_showOsd) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            !_showOsd ||
+            _showingModalSheet ||
+            _resumePromptMs != null ||
+            _player.errorMessage.value != null) {
+          return;
+        }
+        _focusBottomBarPrimary();
+      });
+    }
     _applySavedSubtitleOffsetForActiveMedia();
     _startStallWatchdog(resetPosition: true);
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
@@ -872,20 +884,63 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     }
   }
 
-  FocusNode get _firstUtilityFocusNode {
+  bool _canFocusMounted(FocusNode? node) =>
+      node != null && node.context != null && node.canRequestFocus;
+
+  List<FocusNode> get _allBottomBarFocusNodes => <FocusNode>[
+        _osdPlayFocusNode,
+        _osdPrevFocusNode,
+        _osdNextFocusNode,
+        _osdPrevEpFocusNode,
+        _osdNextEpFocusNode,
+        _osdMuteFocusNode,
+        _osdSourcesFocusNode,
+        _osdPinVerifyFocusNode,
+        _osdFavFocusNode,
+        _osdWatchlistFocusNode,
+        _osdAudioFocusNode,
+        _osdSubFocusNode,
+        _osdAspectFocusNode,
+        _osdSplitViewFocusNode,
+        _osdVlcFocusNode,
+      ];
+
+  bool get _isFocusInBottomBar =>
+      _allBottomBarFocusNodes.any((n) => n.hasFocus);
+
+  FocusNode get _primaryBottomBarFocusNode {
     final showLiveZap = _isLiveMode &&
         (widget.channelQueue.length > 1 || widget.onChannelZap != null);
-    if (showLiveZap && _osdPrevFocusNode.canRequestFocus) {
-      return _osdPrevFocusNode;
+    final candidates = <FocusNode>[
+      _osdPlayFocusNode,
+      if (showLiveZap) _osdPrevFocusNode,
+      if (_isSeriesContent) _osdPrevEpFocusNode,
+      _osdMuteFocusNode,
+      _osdSourcesFocusNode,
+      _osdPinVerifyFocusNode,
+      _osdFavFocusNode,
+      _osdWatchlistFocusNode,
+      _osdAudioFocusNode,
+      _osdSubFocusNode,
+      _osdAspectFocusNode,
+      _osdSplitViewFocusNode,
+      _osdVlcFocusNode,
+      _topLeftBackFocus,
+    ];
+    for (final node in candidates) {
+      if (_canFocusMounted(node)) return node;
     }
-    if (_isSeriesContent && _osdPrevEpFocusNode.canRequestFocus) {
-      return _osdPrevEpFocusNode;
-    }
-    if (_osdSourcesFocusNode.canRequestFocus) {
-      return _osdSourcesFocusNode;
-    }
-    return _topLeftBackFocus;
+    return _rootFocus;
   }
+
+  void _focusBottomBarPrimary() {
+    final target = _primaryBottomBarFocusNode;
+    if (_canFocusMounted(target)) {
+      target.requestFocus();
+    }
+  }
+
+  FocusNode get _firstUtilityFocusNode => _primaryBottomBarFocusNode;
 
   String get _rawExplicitSportsKey => widget.sportsBroadcasterKey.trim();
 
@@ -1249,12 +1304,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
             _resumePromptMs != null) {
           return;
         }
-        final target = _osdPlayFocusNode.canRequestFocus
-            ? _osdPlayFocusNode
-            : _firstUtilityFocusNode;
-        if (target.canRequestFocus && target.context != null) {
-          target.requestFocus();
-        }
+        _focusBottomBarPrimary();
       });
     }
     _scheduleOsdHide();
@@ -3986,8 +4036,21 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                     return KeyEventResult.handled;
                   }
                 }
-                if (key == LogicalKeyboardKey.arrowDown ||
-                    key == LogicalKeyboardKey.arrowUp) {
+                if (key == LogicalKeyboardKey.arrowDown) {
+                  if (!_showOsd) {
+                    _revealOsd(requestControlsFocus: true);
+                    return KeyEventResult.handled;
+                  }
+                  if (!_isFocusInBottomBar &&
+                      !_osdSeekBarFocusNode.hasFocus &&
+                      !_topLeftBackFocus.hasFocus &&
+                      !_osdOmAiFocusNode.hasFocus &&
+                      !_osdPipFocusNode.hasFocus) {
+                    _focusBottomBarPrimary();
+                    return KeyEventResult.handled;
+                  }
+                }
+                if (key == LogicalKeyboardKey.arrowUp) {
                   if (!_showOsd || _rootFocus.hasPrimaryFocus) {
                     _revealOsd(requestControlsFocus: true);
                     return KeyEventResult.handled;
@@ -4015,6 +4078,8 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                 }
                 if (!_isLiveMode &&
                     !_isLiveWatchdogTarget &&
+                    !_isFocusInBottomBar &&
+                    !_osdSeekBarFocusNode.hasFocus &&
                     (!_showOsd || _rootFocus.hasPrimaryFocus)) {
                   if (key == LogicalKeyboardKey.arrowRight) {
                     _accumulateSeek(const Duration(seconds: 10));
@@ -5085,13 +5150,11 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                         if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
                           final target = (_showSeekBar &&
                                   _player.duration.value > Duration.zero &&
-                                  _osdSeekBarFocusNode.canRequestFocus)
+                                  _canFocusMounted(_osdSeekBarFocusNode))
                               ? _osdSeekBarFocusNode
-                              : (_osdPlayFocusNode.canRequestFocus
-                                  ? _osdPlayFocusNode
-                                  : _firstUtilityFocusNode);
+                              : _primaryBottomBarFocusNode;
                           if (target != _topLeftBackFocus &&
-                              target.canRequestFocus) {
+                              _canFocusMounted(target)) {
                             target.requestFocus();
                           }
                           return KeyEventResult.handled;
@@ -5163,12 +5226,10 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                     onMoveDown: () {
                       final target = (_showSeekBar &&
                               _player.duration.value > Duration.zero &&
-                              _osdSeekBarFocusNode.canRequestFocus)
+                              _canFocusMounted(_osdSeekBarFocusNode))
                           ? _osdSeekBarFocusNode
-                          : (_osdPlayFocusNode.canRequestFocus
-                              ? _osdPlayFocusNode
-                              : _firstUtilityFocusNode);
-                      if (target.canRequestFocus) {
+                          : _primaryBottomBarFocusNode;
+                      if (_canFocusMounted(target)) {
                         target.requestFocus();
                       }
                     },
@@ -5291,17 +5352,12 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                               },
                               onInteraction: _scheduleOsdHide,
                               onMoveUp: () {
-                                if (_osdPlayFocusNode.canRequestFocus) {
-                                  _osdPlayFocusNode.requestFocus();
-                                } else if (_topLeftBackFocus.canRequestFocus) {
+                                if (_canFocusMounted(_topLeftBackFocus)) {
                                   _topLeftBackFocus.requestFocus();
                                 }
                               },
                               onMoveDown: () {
-                                final target = _firstUtilityFocusNode;
-                                if (target.canRequestFocus) {
-                                  target.requestFocus();
-                                }
+                                _focusBottomBarPrimary();
                               },
                               onSeekCommit: (target) {
                                 _cancelPendingSeek();
@@ -5560,13 +5616,16 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final showVodSeek = !isLiveMode && showTransportAndVolume;
     final showSeriesEp = isSeriesContent;
+    final hasSplitView =
+        showSplitView && splitViewFocusNode != null && onOpenSplitView != null;
 
+    // Strictly matches the exact rendered chips in visual left-to-right order
+    // so D-pad Left/Right never targets an unmounted FocusNode.
     final deckOrder = <FocusNode>[
       if (showTransportAndVolume) playFocusNode,
-      if (showLiveZap || showVodSeek) prevFocusNode,
-      if (showLiveZap || showVodSeek) nextFocusNode,
+      if (showLiveZap) prevFocusNode,
+      if (showLiveZap) nextFocusNode,
       if (showSeriesEp) prevEpFocusNode,
       if (showSeriesEp) nextEpFocusNode,
       if (showTransportAndVolume) muteFocusNode,
@@ -5577,37 +5636,51 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
       audioFocusNode,
       subFocusNode,
       aspectFocusNode,
-      if (showSplitView && splitViewFocusNode != null) splitViewFocusNode!,
+      if (hasSplitView) splitViewFocusNode!,
       vlcFocusNode,
     ];
 
+    bool isMountedFocusable(FocusNode n) =>
+        n.context != null && n.canRequestFocus;
+
     KeyEventResult handleDeckKey(FocusNode node, KeyEvent event) {
-      if (event is! KeyDownEvent) return KeyEventResult.ignored;
+      if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+        return KeyEventResult.ignored;
+      }
       onInteraction();
       final idx = deckOrder.indexOf(node);
       if (idx < 0) return KeyEventResult.ignored;
       final key = event.logicalKey;
       if (key == LogicalKeyboardKey.arrowRight) {
-        if (idx + 1 < deckOrder.length && deckOrder[idx + 1].canRequestFocus) {
-          deckOrder[idx + 1].requestFocus();
+        for (int i = idx + 1; i < deckOrder.length; i++) {
+          if (isMountedFocusable(deckOrder[i])) {
+            deckOrder[i].requestFocus();
+            break;
+          }
         }
         return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.arrowLeft) {
-        if (idx - 1 >= 0 && deckOrder[idx - 1].canRequestFocus) {
-          deckOrder[idx - 1].requestFocus();
-        } else if (idx == 0 && backFocusNode.canRequestFocus) {
+        bool moved = false;
+        for (int i = idx - 1; i >= 0; i--) {
+          if (isMountedFocusable(deckOrder[i])) {
+            deckOrder[i].requestFocus();
+            moved = true;
+            break;
+          }
+        }
+        if (!moved && isMountedFocusable(backFocusNode)) {
           backFocusNode.requestFocus();
         }
         return KeyEventResult.handled;
       }
-      if (key == LogicalKeyboardKey.arrowUp) {
+      if (event is KeyDownEvent && key == LogicalKeyboardKey.arrowUp) {
         final seekNode = seekBarFocusNode;
-        if (seekNode != null && seekNode.canRequestFocus) {
+        if (seekNode != null && isMountedFocusable(seekNode)) {
           seekNode.requestFocus();
           return KeyEventResult.handled;
         }
-        if (backFocusNode.canRequestFocus) {
+        if (isMountedFocusable(backFocusNode)) {
           backFocusNode.requestFocus();
         }
         return KeyEventResult.handled;
@@ -5622,12 +5695,25 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
         );
 
     final chips = <Widget>[
+      if (showTransportAndVolume)
+        wrapOrder(
+          _OsdChipButton(
+            focusNode: playFocusNode,
+            icon: isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+            label: isPlaying ? 'Pause' : 'Play',
+            highlight: true,
+            onFocusGained: onInteraction,
+            onKeyEvent: (n, ev) => handleDeckKey(n, ev),
+            onPressed: onPlayPause,
+          ),
+        ),
       if (showLiveZap) ...[
         wrapOrder(
           _OsdChipButton(
             focusNode: prevFocusNode,
             icon: Icons.skip_previous,
             label: 'Prev Ch',
+            onFocusGained: onInteraction,
             onKeyEvent: (n, ev) => handleDeckKey(n, ev),
             onPressed: onPrevChannel,
           ),
@@ -5637,6 +5723,7 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
             focusNode: nextFocusNode,
             icon: Icons.skip_next,
             label: 'Next Ch',
+            onFocusGained: onInteraction,
             onKeyEvent: (n, ev) => handleDeckKey(n, ev),
             onPressed: onNextChannel,
           ),
@@ -5649,6 +5736,7 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
             icon: Icons.skip_previous_rounded,
             label: 'Prev Ep',
             enabled: canPrevEpisode,
+            onFocusGained: onInteraction,
             onKeyEvent: (n, ev) => handleDeckKey(n, ev),
             onPressed: onPrevEpisode,
           ),
@@ -5659,6 +5747,7 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
             icon: Icons.skip_next_rounded,
             label: 'Next Ep',
             enabled: canNextEpisode,
+            onFocusGained: onInteraction,
             onKeyEvent: (n, ev) => handleDeckKey(n, ev),
             onPressed: onNextEpisode,
           ),
@@ -5671,6 +5760,7 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
             icon: isMuted ? Icons.volume_off : Icons.volume_up,
             label: isMuted ? 'Unmute' : 'Mute',
             highlight: isMuted,
+            onFocusGained: onInteraction,
             onKeyEvent: (n, ev) => handleDeckKey(n, ev),
             onPressed: onToggleMute,
           ),
@@ -5680,6 +5770,7 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
           focusNode: sourcesFocusNode,
           icon: Icons.dns_outlined,
           label: 'Sources',
+          onFocusGained: onInteraction,
           onKeyEvent: (n, ev) => handleDeckKey(n, ev),
           onPressed: onOpenSources,
         ),
@@ -5694,6 +5785,7 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
             iconColor: isPinnedForNetwork ? const Color(0xFF00D4FF) : null,
             label: pinVerifyLabel,
             highlight: isPinnedForNetwork,
+            onFocusGained: onInteraction,
             onKeyEvent: (n, ev) => handleDeckKey(n, ev),
             onPressed: onTogglePinVerify ?? () {},
           ),
@@ -5706,6 +5798,7 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
             iconColor: isFavorite ? const Color(0xFFFACC15) : null,
             label: 'Favourite',
             highlight: isFavorite,
+            onFocusGained: onInteraction,
             onKeyEvent: (n, ev) => handleDeckKey(n, ev),
             onPressed: onToggleFavorite ?? () {},
           ),
@@ -5719,6 +5812,7 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
                 : Icons.bookmark_add_outlined,
             label: inWatchlist ? 'In Watchlist' : '+ Watchlist',
             highlight: inWatchlist,
+            onFocusGained: onInteraction,
             onKeyEvent: (n, ev) => handleDeckKey(n, ev),
             onPressed: onToggleWatchlist,
           ),
@@ -5728,6 +5822,7 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
           focusNode: audioFocusNode,
           icon: Icons.audiotrack,
           label: 'Audio',
+          onFocusGained: onInteraction,
           onKeyEvent: (n, ev) => handleDeckKey(n, ev),
           onPressed: onOpenAudio,
         ),
@@ -5737,6 +5832,7 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
           focusNode: subFocusNode,
           icon: Icons.subtitles,
           label: 'Subtitles',
+          onFocusGained: onInteraction,
           onKeyEvent: (n, ev) => handleDeckKey(n, ev),
           onPressed: onOpenSubtitles,
         ),
@@ -5746,11 +5842,12 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
           focusNode: aspectFocusNode,
           icon: Icons.aspect_ratio,
           label: 'Aspect: $aspectLabel',
+          onFocusGained: onInteraction,
           onKeyEvent: (n, ev) => handleDeckKey(n, ev),
           onPressed: onCycleAspect,
         ),
       ),
-      if (showSplitView && splitViewFocusNode != null && onOpenSplitView != null)
+      if (hasSplitView)
         wrapOrder(
           _OsdChipButton(
             focusNode: splitViewFocusNode,
@@ -5759,6 +5856,7 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
                 : Icons.splitscreen_rounded,
             label: splitViewActive ? 'Split View: ON' : 'Split View',
             highlight: splitViewActive,
+            onFocusGained: onInteraction,
             onKeyEvent: (n, ev) => handleDeckKey(n, ev),
             onPressed: onOpenSplitView!,
           ),
@@ -5769,6 +5867,7 @@ class FloxPlayerBottomControlBar extends StatelessWidget {
           icon: Icons.open_in_new,
           label: 'Open in External',
           highlight: true,
+          onFocusGained: onInteraction,
           onKeyEvent: (n, ev) => handleDeckKey(n, ev),
           onPressed: onOpenInVlc,
         ),
@@ -5815,6 +5914,7 @@ class _OsdChipButton extends StatefulWidget {
   final String label;
   final bool highlight;
   final bool enabled;
+  final VoidCallback? onFocusGained;
   final KeyEventResult Function(FocusNode, KeyEvent)? onKeyEvent;
   final VoidCallback onPressed;
 
@@ -5826,6 +5926,7 @@ class _OsdChipButton extends StatefulWidget {
     required this.label,
     this.highlight = false,
     this.enabled = true,
+    this.onFocusGained,
     this.onKeyEvent,
     required this.onPressed,
   });
@@ -5844,36 +5945,58 @@ class _OsdChipButtonState extends State<_OsdChipButton> {
       child: FloxTvFocusable(
         focusNode: widget.focusNode,
         autofocus: widget.autofocus,
-        onFocusChange: (f) => setState(() => _focused = f),
+        scaleOnFocus: 1.0,
+        onFocusChange: (f) {
+          if (mounted) setState(() => _focused = f);
+          if (f) widget.onFocusGained?.call();
+        },
         onKeyEvent: widget.onKeyEvent,
         onTap: widget.enabled ? widget.onPressed : () {},
         child: AnimatedScale(
-        duration: kFloxFocusDuration,
-        scale: _focused ? 1.04 : 1.0,
-        child: AnimatedContainer(
           duration: kFloxFocusDuration,
-          height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          decoration: ShapeDecoration(
-            color: _focused
-                ? kFloxTvFocusFill
-                : widget.highlight
-                    ? kFloxTvAccent.withValues(alpha: 0.18)
-                    : kFloxGlassSurfaceSubtle,
-            shape: FloxSlantedRoundedBorder(
-              radius: 12,
-              slant: kFloxSlantFactor,
-              side: BorderSide(
-                color: _focused
-                    ? Colors.white
-                    : widget.highlight
-                        ? kFloxTvAccent.withValues(alpha: 0.65)
-                        : kFloxHairlineBorder,
-                width: _focused ? 1.8 : 1.0,
+          scale: _focused ? 1.04 : 1.0,
+          child: AnimatedContainer(
+            duration: kFloxFocusDuration,
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: ShapeDecoration(
+              color: _focused
+                  ? kFloxTvFocusFill
+                  : widget.highlight
+                      ? kFloxTvAccent.withValues(alpha: 0.18)
+                      : kFloxGlassSurfaceSubtle,
+              shape: FloxSlantedRoundedBorder(
+                radius: 12,
+                slant: kFloxSlantFactor,
+                side: BorderSide(
+                  color: _focused
+                      ? kFloxTvAccent
+                      : widget.highlight
+                          ? kFloxTvAccent.withValues(alpha: 0.65)
+                          : kFloxHairlineBorder,
+                  width: _focused ? 2.4 : 1.0,
+                ),
               ),
+              shadows: _focused
+                  ? const [
+                      BoxShadow(
+                        color: Color(0x6600D4FF),
+                        blurRadius: 14,
+                        spreadRadius: 4,
+                      ),
+                      BoxShadow(
+                        color: kFloxTvAccent,
+                        blurRadius: 0,
+                        spreadRadius: 3.5,
+                      ),
+                      BoxShadow(
+                        color: kFloxTvGapColor,
+                        blurRadius: 0,
+                        spreadRadius: 2.0,
+                      ),
+                    ]
+                  : null,
             ),
-            shadows: _focused ? const [kFloxTvFocusGlow] : null,
-          ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.center,

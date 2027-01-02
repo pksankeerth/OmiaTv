@@ -54,6 +54,7 @@ void _ensurePointerInterceptorRegistered() {
   ui_web.platformViewRegistry.registerViewFactory(
     _pointerInterceptorViewType,
     (int viewId) => web.HTMLDivElement()
+      ..setAttribute('tabindex', '-1')
       ..style.width = '100%'
       ..style.height = '100%'
       ..style.backgroundColor = 'transparent'
@@ -72,7 +73,9 @@ class FloxPointerInterceptor extends StatelessWidget {
       alignment: Alignment.center,
       children: [
         const Positioned.fill(
-          child: HtmlElementView(viewType: _pointerInterceptorViewType),
+          child: ExcludeFocus(
+            child: HtmlElementView(viewType: _pointerInterceptorViewType),
+          ),
         ),
         child,
       ],
@@ -280,6 +283,7 @@ class FloxWebStreamHandle {
       ..controls = false
       ..autoplay = false
       ..preload = 'auto'
+      ..setAttribute('tabindex', '-1')
       ..setAttribute('playsinline', 'true')
       ..setAttribute('webkit-playsinline', 'true')
       ..style.width = '100%'
@@ -438,7 +442,9 @@ Widget buildWebHlsVideoWidget(
   BoxFit fit = BoxFit.contain,
 }) {
   handle.setBoxFit(fit);
-  return HtmlElementView(viewType: handle.viewType);
+  return ExcludeFocus(
+    child: HtmlElementView(viewType: handle.viewType),
+  );
 }
 
 Future<void> writePersistentAppConfigFile(
