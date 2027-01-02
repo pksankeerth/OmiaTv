@@ -1,11 +1,11 @@
 {
   "app_name": "OmiaTV",
-  "version": "1.9.19",
-  "build_number": "268",
-  "buildNumber": 268,
+  "version": "1.9.20",
+  "build_number": "269",
+  "buildNumber": 269,
   "package_name": "flox",
   "apkUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.19+268/app-release.apk",
+  "apk_url": "https://github.com/pksankeerth/flox/releases/download/v1.9.20+269/app-release.apk",
   "downloadUrl": "https://github.com/pksankeerth/flox/releases/latest/download/app-release.apk",
-  "notes": "v1.9.19+268: OM AI first top-bar icon, Profiles greeting, global Liquid Glass gliding focus, frosted voice+search pill with Fire TV fallback, and multi-universe Sports/Cast/Content search."
+  "notes": "v1.9.20+269: Live TV fast-start buffering & stall switcher, Smart Quality ranking & auto-promotion, metadata badges, and stale filter guard."
 }

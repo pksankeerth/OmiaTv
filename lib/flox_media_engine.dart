@@ -403,6 +403,7 @@ class FloxPlayerService {
   final ValueNotifier<Duration> subtitleSyncOffset =
       ValueNotifier<Duration>(Duration.zero);
   final ValueNotifier<bool> isReconnectingNative = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> isLiveStreamActive = ValueNotifier<bool>(false);
   final ValueNotifier<String?> reconnectingStatus = ValueNotifier<String?>(null);
   final ValueNotifier<String?> errorMessage = ValueNotifier<String?>(null);
   final ValueNotifier<bool> isCompleted = ValueNotifier<bool>(false);
@@ -786,6 +787,7 @@ class FloxPlayerService {
       }
 
       _isLiveStream = effectiveLive;
+      isLiveStreamActive.value = effectiveLive;
       _userDisabledSubtitles = false;
       _userPickedSubtitle = false;
       _userPickedAudio = false;
@@ -1087,6 +1089,7 @@ class FloxPlayerService {
     activeOwnerId.value = '';
     isPlaying.value = false;
     isBuffering.value = false;
+    isLiveStreamActive.value = false;
     isCompleted.value = false;
     firstFrameRendered.value = false;
     errorMessage.value = null;

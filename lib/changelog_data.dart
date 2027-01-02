@@ -13,6 +13,15 @@ class FloxChangelogRelease {
 class FloxChangelogData {
   static const List<FloxChangelogRelease> releases = [
     FloxChangelogRelease(
+      version: 'v1.9.20',
+      title: 'Live TV Fast-Start Buffering, Smart Quality Ranking & Stale Filter Guard',
+      changes: [
+        'Tuned Media3 Live TV buffers (1800ms fast-start, 15s-30s smooth buffer, 3500ms rebuffer), skipped redundant player teardown on native channel switches, deferred background probes during active live playback, and added an ~9s stall auto-reconnect + one-tap Switch to Next Verified Source banner',
+        'Added Smart Quality & Stability ranking (Stability -> Probed/Parsed Resolution & 50/60fps -> Provider Priority) with Best Quality • Stable auto-promotion badges and a Best Quality / Provider Order toggle next to Verified Only',
+        'Added immediate visual reset, _filterRequestId stale-response guard, 180ms search debounce, and short-TTL in-memory filter cache for instant Live TV filter switching',
+      ],
+    ),
+    FloxChangelogRelease(
       version: 'v1.9.19',
       title: 'OM AI Top-Bar First Icon, Profiles Greeting, Liquid Glass Focus & Voice Pill',
       changes: [

@@ -14,6 +14,7 @@ import 'profile_storage.dart';
 import 'services/content_rating_service.dart';
 import 'services/flox_nav_shell.dart';
 import 'services/hybrid_source_engine.dart';
+import 'services/live_channel_aggregator.dart';
 import 'services/parental_control_service.dart';
 import 'services/playback_context_store.dart';
 import 'services/sports_channel_matcher.dart';
@@ -256,7 +257,10 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   static const int _maxVodStallRetries = 3;
   static const int _maxLiveStallRetries = 1;
   static const int _vodStallThresholdTicks = 4; // 12s (4 * 3s) for seekable VOD
-  static const int _liveStallThresholdTicks = 6; // 18s (6 * 3s) live jitter tolerance
+  static const int _liveStallThresholdTicks = 3; // ~9s live stall threshold
+  IptvChannelEntry? _liveStallBackup;
+  final FocusNode _switchBackupFocusNode =
+      FocusNode(debugLabel: 'player_switch_backup');
   static const Map<String, String> _liveDemuxerReconnectFlags = {
     'reconnect': '1',
     'reconnect_streamed': '1',
@@ -612,6 +616,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     unawaited(_player.safeStopAndRelease());
     _rootFocus.dispose();
     _errorVlcFocusNode.dispose();
+    _switchBackupFocusNode.dispose();
     _osdPlayFocusNode.dispose();
     _osdSeekBarFocusNode.dispose();
     _osdPrevFocusNode.dispose();
@@ -1304,10 +1309,12 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
   }) async {
     final gen = ++_openGeneration;
     _cancelLiveRetryWait();
-    try {
-      await _player.stop();
-    } catch (e) {
-      debugPrint('[PlayerScreen] stop() error: $e');
+    if (!(isLive && _player.isAndroidNative)) {
+      try {
+        await _player.stop();
+      } catch (e) {
+        debugPrint('[PlayerScreen] stop() error: $e');
+      }
     }
     if (gen != _openGeneration || !mounted || _exiting) {
       return FloxMediaOpenResult.cancelled();
@@ -1560,6 +1567,7 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
     _userPaused = false;
     _isAutoRecovering = false;
     _stallRetryCount = 0;
+    _liveStallBackup = null;
     _startStallWatchdog(resetPosition: true);
   }
 
@@ -1615,12 +1623,21 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
       return;
     }
     final isLiveTarget = _isLiveWatchdogTarget;
-    final maxRetries =
-        isLiveTarget ? _maxLiveStallRetries : _maxVodStallRetries;
+    final maxRetries = isLiveTarget ? 1 : _maxVodStallRetries;
     if (_stallRetryCount >= maxRetries) {
       _stopStallWatchdog();
       _cancelLiveRetryWait();
       _player.reconnectingStatus.value = null;
+      if (isLiveTarget) {
+        final backup = LiveChannelAggregator.instance.nextVerifiedBackupFor(
+          currentUrl: _activeUrl,
+          channelName: _activeTitle,
+        );
+        if (backup != null && mounted) {
+          setState(() => _liveStallBackup = backup);
+          return;
+        }
+      }
       if (_player.errorMessage.value == null) {
         _player.errorMessage.value = reason;
       }
@@ -4659,6 +4676,37 @@ class _FloxPlayerScreenState extends State<FloxPlayerScreen>
                       );
                     },
                   ),
+
+                  // One-tap Live TV Verified Backup Switcher on mid-stream stall
+                  if (_liveStallBackup != null)
+                    Positioned(
+                      right: 28,
+                      bottom: _showOsd ? 168 : 40,
+                      child: _OsdChipButton(
+                        focusNode: _switchBackupFocusNode,
+                        label:
+                            'Switch to Next Verified Source (${_liveStallBackup!.sourceName.isNotEmpty ? _liveStallBackup!.sourceName : 'Backup'})',
+                        highlight: true,
+                        onPressed: () {
+                          final next = _liveStallBackup!;
+                          setState(() => _liveStallBackup = null);
+                          _resetWatchdogForNewStream();
+                          _activeUrl = next.streamUrl.trim();
+                          _activeTitle = next.name;
+                          _activeChannelEntry = next;
+                          unawaited(
+                            _stopAndOpenStream(
+                              rawUrl: _activeUrl,
+                              ownerId: _ownerId,
+                              channelId: next.id,
+                              isLive: true,
+                              headers: _mergedHeaders,
+                              customHeader: next.customHeader,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
 
                   // Non-blocking Hybrid Auto-Failover Banner
                   if (_hybridBannerMessage != null)

@@ -61,13 +61,13 @@ private class FloxAdaptiveLoadControl : LoadControl {
     private val liveControl = DefaultLoadControl.Builder()
         .setAllocator(sharedAllocator)
         .setBufferDurationsMs(
-            10_000,  // minBufferMs (lean live buffer close to live edge)
-            25_000,  // maxBufferMs
-            2_000,   // bufferForPlaybackMs
-            4_000,   // bufferForPlaybackAfterRebufferMs
+            15_000,  // minBufferMs (smooth live playback on Fire TV Stick)
+            30_000,  // maxBufferMs
+            1_800,   // bufferForPlaybackMs (fast start)
+            3_500,   // bufferForPlaybackAfterRebufferMs
         )
         .setTargetBufferBytes(16 * 1024 * 1024)
-        .setPrioritizeTimeOverSizeThresholds(false)
+        .setPrioritizeTimeOverSizeThresholds(true)
         .setBackBuffer(0, false)
         .build()
 

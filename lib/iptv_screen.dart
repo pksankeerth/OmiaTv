@@ -344,6 +344,11 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   bool _showUnavailableStreams = false;
   int _deadStreamCount = 0;
   bool _isAggregatedMode = false;
+  LiveSortMode _sortMode = LiveSortMode.bestQuality;
+  Set<String> _promotedChannelIds = const {};
+  int _filterRequestId = 0;
+  bool _isFiltering = false;
+  Timer? _searchDebounceTimer;
   List<IptvChannelEntry> _aggPrimaryChannels = const [];
   List<IptvChannelEntry> _aggOtherChannels = const [];
   String _aggPrimaryName = '';
@@ -386,6 +391,8 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       FocusNode(debugLabel: 'flox_live_favorites_chip');
   final FocusNode _verifiedChipFocus =
       FocusNode(debugLabel: 'flox_live_verified_chip');
+  final FocusNode _sortChipFocus =
+      FocusNode(debugLabel: 'flox_live_sort_chip');
   final FocusNode _categoryChipFocus =
       FocusNode(debugLabel: 'flox_live_category_chip');
   final FocusNode _countryChipFocus =
@@ -537,6 +544,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       floxRouteObserver.unsubscribe(this);
       _subscribedRoute = null;
     }
+    _searchDebounceTimer?.cancel();
     _channelScroll.removeListener(_onChannelListScroll);
     _channelScroll.dispose();
     _searchCtrl.dispose();
@@ -564,6 +572,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     _allChannelsChipFocus.dispose();
     _favoritesChipFocus.dispose();
     _verifiedChipFocus.dispose();
+    _sortChipFocus.dispose();
     _categoryChipFocus.dispose();
     _countryChipFocus.dispose();
     _ratingsChipFocus.dispose();
@@ -597,13 +606,18 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
   }
 
   void _onProbeRevision() {
-    if (!mounted || _isExiting) return;
+    if (!mounted || _isExiting || _isFiltering) return;
     if (_isAggregatedMode) {
       final agg = LiveChannelAggregator.instance;
-      final sortedPrimary = agg.sortByHealth(_aggPrimaryChannels);
+      final sortedPrimary = agg.sortByHealth(
+        _aggPrimaryChannels,
+        providerRanks: agg.enabledProviderPriorityRanks(),
+        sortMode: _sortMode,
+      );
       final sortedOther = agg.sortByHealth(
         _aggOtherChannels,
         providerRanks: agg.enabledProviderPriorityRanks(),
+        sortMode: _sortMode,
       );
       setState(() {
         _aggPrimaryChannels = sortedPrimary;
@@ -617,6 +631,22 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     } else {
       setState(() {});
     }
+  }
+
+  void _triggerFilterReload({bool resetScroll = true}) {
+    final reqId = ++_filterRequestId;
+    if (mounted) {
+      setState(() {
+        _isFiltering = true;
+        _channels = const [];
+      });
+    }
+    unawaited(
+      _reloadGroupsAndChannels(
+        resetScroll: resetScroll,
+        requestId: reqId,
+      ),
+    );
   }
 
   bool get _shouldAggregateAcrossProviders =>
@@ -671,6 +701,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
 
   void _onDbUpdated() {
     if (!mounted || _isExiting) return;
+    LiveChannelAggregator.instance.invalidateFilterCache();
     _reloadGroupsAndChannels(resetScroll: _channels.isEmpty);
   }
 
@@ -1107,20 +1138,25 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     }
   }
 
-  Future<void> _reloadGroupsAndChannels({bool resetScroll = true}) async {
+  Future<void> _reloadGroupsAndChannels({
+    bool resetScroll = true,
+    int? requestId,
+  }) async {
     if (!mounted || _isExiting) return;
+    final reqId = requestId ?? ++_filterRequestId;
     if (_sportsOnly &&
         _activeProfile != null &&
         FloxIptvDatabase.isXtreamSource(_activeProfile!) &&
         _lazyCategories.isNotEmpty) {
       await _hydrateSportsLazyCategoriesIfNeeded(_activeProfile!);
-      if (!mounted || _isExiting) return;
+      if (reqId != _filterRequestId || !mounted || _isExiting) return;
     }
     final isCricketQuery = _sportsOnly && _sportsLeague == 'Cricket';
     final effectiveRegion =
         _selectedCountry == 'All Countries' ? 'All Regions' : _selectedCountry;
     if (_verifiedOnly) {
       await VerifiedSportsMatchStore.instance.ensureLoaded();
+      if (reqId != _filterRequestId || !mounted || _isExiting) return;
     }
     if (_shouldAggregateAcrossProviders) {
       final aggRes =
@@ -1133,6 +1169,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
         sportsRegion: effectiveRegion,
         sportsLeague: _sportsLeague,
         search: _searchQuery,
+        sortMode: _sortMode,
         hideDeadWhenVerified: _verifiedOnly,
         showUnavailable: _showUnavailableStreams,
         extraFilter: isCricketQuery
@@ -1144,12 +1181,13 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
             : null,
         limitPerQuery: (isCricketQuery || _verifiedOnly) ? 500 : 250,
       );
+      if (reqId != _filterRequestId || !mounted || _isExiting) return;
       final metaResults = await Future.wait([
         _db.queryLiveGroups(providerName: _selectedProvider),
         _db.getFavoriteIds('live'),
         _db.queryLiveProviders(),
       ]);
-      if (!mounted || _isExiting) return;
+      if (reqId != _filterRequestId || !mounted || _isExiting) return;
       final grp = metaResults[0] as List<FloxGroupCount>;
       final favs = metaResults[1] as Set<String>;
       final provs = metaResults[2] as List<({String providerName, int count})>;
@@ -1166,6 +1204,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       final totalVisible = realChannels.length;
 
       setState(() {
+        _isFiltering = false;
         _providers = provs;
         _groups = grp;
         _favoriteIds = favs;
@@ -1173,6 +1212,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
         _aggPrimaryName = aggRes.primaryProviderName;
         _aggPrimaryChannels = aggRes.primaryChannels;
         _aggOtherChannels = aggRes.otherChannels;
+        _promotedChannelIds = aggRes.promotedChannelIds;
         _deadStreamCount = aggRes.deadChannels.length;
         _channels = combined;
         _totalChannels = totalVisible;
@@ -1233,7 +1273,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
       ),
       _db.queryLiveProviders(),
     ]);
-    if (!mounted || _isExiting) return;
+    if (reqId != _filterRequestId || !mounted || _isExiting) return;
     final grp = results[0] as List<FloxGroupCount>;
     final favs = results[1] as Set<String>;
     final page = results[2] as ({List<IptvChannelEntry> channels, int total});
@@ -1261,9 +1301,11 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
     );
 
     setState(() {
+      _isFiltering = false;
       _isAggregatedMode = false;
       _aggPrimaryChannels = const [];
       _aggOtherChannels = const [];
+      _promotedChannelIds = const {};
       _deadStreamCount = 0;
       _providers = provs;
       final isConfiguredProfile = _selectedProvider == _activeProfile?.name ||
@@ -1670,6 +1712,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
         _allChannelsChipFocus,
         _favoritesChipFocus,
         _verifiedChipFocus,
+        _sortChipFocus,
         if (_showCategoryChip) _categoryChipFocus,
         _countryChipFocus,
         _sportsChipFocus,
@@ -2557,11 +2600,20 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                       onMoveDown: _focusFilterRowFromTopRow,
                       onChanged: (v) {
                         _searchQuery = v.trim();
-                        unawaited(_reloadGroupsAndChannels(resetScroll: true));
+                        _searchDebounceTimer?.cancel();
+                        _searchDebounceTimer = Timer(
+                          const Duration(milliseconds: 180),
+                          () {
+                            if (mounted) {
+                              _triggerFilterReload(resetScroll: true);
+                            }
+                          },
+                        );
                       },
                       onSubmitted: (v) {
+                        _searchDebounceTimer?.cancel();
                         _searchQuery = v.trim();
-                        unawaited(_reloadGroupsAndChannels(resetScroll: true));
+                        _triggerFilterReload(resetScroll: true);
                       },
                       onClear: () {
                         _searchQuery = '';
@@ -2679,7 +2731,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                           _sportsOnly = false;
                           _selectedGroup = 'All';
                         });
-                        unawaited(_reloadGroupsAndChannels(resetScroll: true));
+                        _triggerFilterReload(resetScroll: true);
                       },
                     ),
                     const SizedBox(width: 8),
@@ -2705,7 +2757,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                             _selectedGroup = 'All';
                           }
                         });
-                        unawaited(_reloadGroupsAndChannels(resetScroll: true));
+                        _triggerFilterReload(resetScroll: true);
                       },
                     ),
                     const SizedBox(width: 8),
@@ -2723,7 +2775,29 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                         setState(() {
                           _verifiedOnly = !_verifiedOnly;
                         });
-                        unawaited(_reloadGroupsAndChannels(resetScroll: true));
+                        _triggerFilterReload(resetScroll: true);
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    _LiveChipPill(
+                      focusNode: _sortChipFocus,
+                      icon: Icons.sort_rounded,
+                      label: _sortMode == LiveSortMode.bestQuality
+                          ? 'Best Quality'
+                          : 'Provider Order',
+                      selected: _sortMode == LiveSortMode.bestQuality,
+                      onKeyEvent: (_, event) => _handleFilterRowKey(
+                        filterNodes,
+                        filterIdx(_sortChipFocus),
+                        event,
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _sortMode = _sortMode == LiveSortMode.bestQuality
+                              ? LiveSortMode.providerOrder
+                              : LiveSortMode.bestQuality;
+                        });
+                        _triggerFilterReload(resetScroll: true);
                       },
                     ),
                     const SizedBox(width: 8),
@@ -2781,7 +2855,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                             _selectedGroup = 'All';
                           }
                         });
-                        unawaited(_reloadGroupsAndChannels(resetScroll: true));
+                        _triggerFilterReload(resetScroll: true);
                       },
                     ),
                     const SizedBox(width: 8),
@@ -2806,7 +2880,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                         _focusContentFromFilterRow();
                       },
                       onChanged: () =>
-                          unawaited(_reloadGroupsAndChannels(resetScroll: true)),
+                          _triggerFilterReload(resetScroll: true),
                     ),
                     const SizedBox(width: 8),
                     FloxFontSizeFilterChip(
@@ -2863,9 +2937,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                                   setState(
                                     () => _selectedCountry = mappedCountry,
                                   );
-                                  unawaited(
-                                    _reloadGroupsAndChannels(resetScroll: true),
-                                  );
+                                  _triggerFilterReload(resetScroll: true);
                                 },
                               ),
                             );
@@ -2906,9 +2978,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
                                     _handleSportsSportKey(i, event),
                                 onPressed: () {
                                   setState(() => _sportsLeague = lg);
-                                  unawaited(
-                                    _reloadGroupsAndChannels(resetScroll: true),
-                                  );
+                                  _triggerFilterReload(resetScroll: true);
                                 },
                               ),
                             );
@@ -3033,11 +3103,51 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
           builder: (context, progress, _) {
             final banner = _buildNonBlockingSyncBanner(progress, syncing);
 
-            if ((_loadingChannels || _loadingLazyCategory) &&
+            if ((_isFiltering || _loadingChannels || _loadingLazyCategory) &&
                 _channels.isEmpty) {
               return Column(
                 children: [
                   banner,
+                  if (_isFiltering)
+                    Container(
+                      margin: const EdgeInsets.fromLTRB(10, 10, 10, 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0C121E),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: _accentCyan.withValues(alpha: 0.3),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: _accentCyan,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Filtering $_activeCategoryHeading…',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   Expanded(
                     child: Center(
                       child: Column(
@@ -3248,6 +3358,7 @@ class _FloxIptvScreenState extends State<FloxIptvScreen>
               channel: ch,
               displayName: displayName,
               showProviderPill: showProviderPill,
+              isAutoPromoted: _promotedChannelIds.contains(ch.id),
               resolvedLogoUrl: resolvedLogo,
               focusNode: _focusNodeForChannel(idx, ch.id),
               isPreviewing: _previewChannel != null &&
@@ -3834,6 +3945,7 @@ class _LiveChannelRow extends StatefulWidget {
   final IptvChannelEntry channel;
   final String displayName;
   final bool showProviderPill;
+  final bool isAutoPromoted;
   final String resolvedLogoUrl;
   final FocusNode? focusNode;
   final bool isPreviewing;
@@ -3853,6 +3965,7 @@ class _LiveChannelRow extends StatefulWidget {
     required this.channel,
     required this.displayName,
     this.showProviderPill = false,
+    this.isAutoPromoted = false,
     required this.resolvedLogoUrl,
     this.focusNode,
     required this.isPreviewing,
@@ -4089,6 +4202,32 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
                               ),
                             ),
                           ),
+                          if (widget.isAutoPromoted) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF22C55E)
+                                    .withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(
+                                  color: const Color(0xFF22C55E)
+                                      .withValues(alpha: 0.45),
+                                ),
+                              ),
+                              child: const Text(
+                                'Best Quality • Stable',
+                                style: TextStyle(
+                                  color: Color(0xFF86EFAC),
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
                           if (resBadge.isNotEmpty) ...[
                             const SizedBox(width: 6),
                             Container(
